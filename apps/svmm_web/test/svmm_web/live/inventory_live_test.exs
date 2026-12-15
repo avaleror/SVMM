@@ -381,6 +381,41 @@ defmodule SvmmWeb.InventoryLiveTest do
       assert has_element?(view, "#cap-tuned", "sap-hana")
     end
 
+    test "host page says whether vhostmd can serve SAP VMs", %{conn: conn} do
+      register("a1", "h1",
+        capabilities: %{
+          vhostmd: %{
+            installed: true,
+            active: true,
+            virtio_transport: false,
+            channel_path: "/run/x",
+            libvirt_channel_dir: "/run/x"
+          }
+        }
+      )
+
+      register("a2", "h2",
+        capabilities: %{
+          vhostmd: %{
+            installed: true,
+            active: true,
+            virtio_transport: true,
+            channel_path: "/var/run/x",
+            libvirt_channel_dir: "/run/x"
+          }
+        }
+      )
+
+      register("a3", "h3", capabilities: %{libvirt_version: "10.10.2"})
+
+      {:ok, view, _} = live(conn, ~p"/hosts/h1")
+      assert has_element?(view, "#cap-vhostmd", "virtio transport")
+      {:ok, view, _} = live(conn, ~p"/hosts/h2")
+      assert has_element?(view, "#cap-vhostmd", "ready")
+      {:ok, view, _} = live(conn, ~p"/hosts/h3")
+      assert has_element?(view, "#cap-vhostmd", "unknown")
+    end
+
     test "host page shows disk and shared directory capabilities", %{conn: conn} do
       register("a1", "h1",
         capabilities: %{

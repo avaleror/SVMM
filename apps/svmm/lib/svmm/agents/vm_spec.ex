@@ -18,10 +18,14 @@ defmodule Svmm.Agents.VmSpec do
         source: %{kind: :none | :iso | :pxe, path: ""},
         network: "",
         vnc: true,
-        serial: true
+        serial: true,
+        tuning: nil | %{...},
+        uuid: ""
       }
 
-  Empty `pool` and `network` mean the host's `default`.
+  `uuid` is empty (libvirt assigns one) or the VM's identity in lowercase: the agent writes it on
+  the domain and refuses to define a VM when a domain on the host already has it. Empty `pool` and `network` mean the host's `default`. `tuning` is `nil` or a map, see
+  `Svmm.Agents.VmTuning`.
   """
 
   @min_memory 64 * 1024 * 1024
@@ -41,7 +45,9 @@ defmodule Svmm.Agents.VmSpec do
           source: map(),
           network: String.t(),
           vnc: boolean(),
-          serial: boolean()
+          serial: boolean(),
+          tuning: Svmm.Agents.VmTuning.t() | nil,
+          uuid: String.t()
         }
 
   @doc "The smallest memory the agent accepts, in bytes."
@@ -81,21 +87,40 @@ defmodule Svmm.Agents.VmSpec do
       source: %{kind: source_kind, path: text(params[:source_path])},
       network: text(params[:network]),
       vnc: bool(params[:vnc], true),
-      serial: bool(params[:serial], true)
+      serial: bool(params[:serial], true),
+      tuning: nil,
+      uuid: uuid(params[:uuid])
     }
 
     spec = default_disk_size(spec)
 
-    case errors(spec) do
-      errors when map_size(errors) == 0 -> {:ok, spec}
+    {tuning, tuning_errors} = tuning(params[:tuning], spec)
+
+    case Map.merge(errors(spec), tuning_errors) do
+      errors when map_size(errors) == 0 -> {:ok, %{spec | tuning: tuning}}
       errors -> {:error, errors}
     end
   end
 
   @doc "True when `spec` is already a valid normalized spec."
   @spec valid?(term()) :: boolean()
-  def valid?(%{disk: %{}, source: %{}} = spec), do: errors(spec) == %{}
+  def valid?(%{disk: %{}, source: %{}} = spec),
+    do: errors(spec) == %{} and elem(tuning(Map.get(spec, :tuning), spec), 1) == %{}
+
   def valid?(_), do: false
+
+  # The tuning is checked against the vCPUs and memory of the spec; with those wrong, the other
+  # errors say so and the tuning waits.
+  defp tuning(nil, _spec), do: {nil, %{}}
+
+  defp tuning(raw, %{vcpus: vcpus, memory_bytes: memory}) when vcpus > 0 and memory > 0 do
+    case Svmm.Agents.VmTuning.normalize(raw, vcpus, memory) do
+      {:ok, tuning} -> {tuning, %{}}
+      {:error, errors} -> {nil, errors}
+    end
+  end
+
+  defp tuning(_raw, _spec), do: {nil, %{}}
 
   defp default_disk_size(%{disk: %{kind: kind, size_bytes: 0} = disk} = spec)
        when kind in [:new_qcow2, :new_raw],
@@ -115,6 +140,11 @@ defmodule Svmm.Agents.VmSpec do
       :vcpus,
       is_integer(spec.vcpus) and spec.vcpus in 1..@max_vcpus,
       "between 1 and #{@max_vcpus}"
+    )
+    |> check(
+      :uuid,
+      Map.get(spec, :uuid, "") in ["", nil] or uuid?(spec.uuid),
+      "not a UUID like 123e4567-e89b-12d3-a456-426614174000"
     )
     |> check(:os_variant, spec.os_variant == "" or spec.os_variant =~ @os, "not a valid OS id")
     |> check(:network, spec.network == "" or spec.network =~ @name, "not a valid network name")
@@ -154,7 +184,7 @@ defmodule Svmm.Agents.VmSpec do
         not Enum.member?(Path.split(path), "..") and not String.contains?(path, <<0>>)
 
   @fields ~w(name memory_bytes vcpus os_variant firmware disk_kind disk_size_bytes pool
-             disk_path source_kind source_path network vnc serial)a
+             disk_path source_kind source_path network vnc serial tuning uuid)a
 
   # Keeps the known fields, given as atoms or strings; anything else is ignored.
   defp atomize(params) do
@@ -162,6 +192,15 @@ defmodule Svmm.Agents.VmSpec do
       {field, Map.get(params, field, Map.get(params, Atom.to_string(field)))}
     end
   end
+
+  # The UUID in lowercase, as libvirt writes it. The nil UUID is not an identity.
+  defp uuid(v) when is_binary(v), do: v |> String.trim() |> String.downcase()
+  defp uuid(_), do: ""
+
+  defp uuid?(v),
+    do:
+      v =~ ~r/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/ and
+        v != "00000000-0000-0000-0000-000000000000"
 
   defp text(v) when is_binary(v), do: String.trim(v)
   defp text(_), do: ""

@@ -169,6 +169,35 @@ defmodule Svmm.Grpc.PayloadTest do
              Payload.from_proto(:registration, %Registration{host: %HostHardware{uuid: "u"}})
   end
 
+  test "the vhostmd report is carried, and absent when the agent does not send it" do
+    v = %Svmm.Agent.V1.Vhostmd{
+      installed: true,
+      active: true,
+      virtio_transport: false,
+      channel_path: "/var/run/libvirt/qemu/channel",
+      libvirt_channel_dir: "/run/libvirt/qemu/channel"
+    }
+
+    reg = %Registration{
+      host: %HostHardware{uuid: "u"},
+      capabilities: %HostCapabilities{vhostmd: v}
+    }
+
+    assert %{host: %{capabilities: %{vhostmd: got}}} = Payload.from_proto(:registration, reg)
+
+    assert got == %{
+             installed: true,
+             active: true,
+             virtio_transport: false,
+             channel_path: "/var/run/libvirt/qemu/channel",
+             libvirt_channel_dir: "/run/libvirt/qemu/channel"
+           }
+
+    reg = %Registration{host: %HostHardware{uuid: "u"}, capabilities: %HostCapabilities{}}
+    assert %{host: %{capabilities: caps}} = Payload.from_proto(:registration, reg)
+    refute Map.has_key?(caps, :vhostmd)
+  end
+
   test "libvirt status is mapped; an agent without libvirt has no host and an unknown type" do
     down = %Registration{libvirt_status: :LIBVIRT_STATUS_UNAVAILABLE, libvirt_error: "no socket"}
 

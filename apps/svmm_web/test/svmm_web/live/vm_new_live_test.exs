@@ -158,6 +158,56 @@ defmodule SvmmWeb.VmNewLiveTest do
     assert_redirect(view, "/vms/#{agent}/#{uuid}")
   end
 
+  test "the tuning section is sent with the spec", %{conn: conn} = ctx do
+    {:ok, view, _} = live(conn, ~p"/vms/new")
+
+    view
+    |> form("#create-vm-form",
+      vm:
+        options_form(ctx, %{
+          "vcpus" => "4",
+          "memory_mib" => "2048",
+          "t_sockets" => "1",
+          "t_cores" => "2",
+          "t_threads" => "2",
+          "t_vcpu_pins" => "0=4; 1=5-6",
+          "t_emulator_cpus" => "0-1",
+          "t_hugepage_kib" => "2048",
+          "t_vhostmd" => "true"
+        })
+    )
+    |> render_submit()
+
+    agent = ctx.agent
+    assert_receive {:sent, ^agent, %{action: :create_vm, params: %{spec: %{tuning: t}}}}
+    assert t.sockets == 1 and t.cores == 2 and t.threads == 2
+    assert t.vcpu_pins == [%{vcpu: 0, host_cpus: "4"}, %{vcpu: 1, host_cpus: "5-6"}]
+    assert t.emulator_cpus == "0-1" and t.hugepage_kib == 2048 and t.vhostmd
+    refute t.locked_memory
+  end
+
+  test "a form without tuning sends none", %{conn: conn} = ctx do
+    {:ok, view, _} = live(conn, ~p"/vms/new")
+    view |> form("#create-vm-form", vm: options_form(ctx)) |> render_submit()
+    agent = ctx.agent
+    assert_receive {:sent, ^agent, %{action: :create_vm, params: %{spec: %{tuning: nil}}}}
+  end
+
+  test "tuning errors are shown on its fields and nothing is sent", %{conn: conn} = ctx do
+    {:ok, view, _} = live(conn, ~p"/vms/new")
+
+    html =
+      view
+      |> form("#create-vm-form",
+        vm: options_form(ctx, %{"vcpus" => "4", "t_sockets" => "3", "t_vcpu_pins" => "9=1"})
+      )
+      |> render_submit()
+
+    assert html =~ "must equal the vCPUs"
+    assert html =~ "vCPU number below 4"
+    refute_received {:sent, _, _}
+  end
+
   test "field errors are shown and nothing is sent", %{conn: conn} = ctx do
     {:ok, view, _} = live(conn, ~p"/vms/new")
 

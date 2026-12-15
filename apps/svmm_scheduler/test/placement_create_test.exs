@@ -40,6 +40,79 @@ defmodule SvmmScheduler.PlacementCreateTest do
     assert {:ok, %{host_uuid: "h2", agent_id: "a2"}} = Placement.choose_host(4 * @gib, hosts, vms)
   end
 
+  test "a VM that pins resources goes to a system connection only" do
+    sess = host("sess", 64, [conn("s1", type: :session)])
+    both = host("both", 8, [conn("b-sess", type: :session), conn("b-sys")])
+
+    assert {:ok, %{host_uuid: "both", agent_id: "b-sys"}} =
+             Placement.choose_host(@gib, [sess, both], [], needs_system: true)
+
+    # Without the need, the bigger session-only host wins.
+    assert {:ok, %{host_uuid: "sess"}} = Placement.choose_host(@gib, [sess, both], [])
+
+    assert {:error, :system_connection_required} =
+             Placement.choose_host(@gib, [sess], [], needs_system: true)
+
+    # A named host and a named session connection are refused the same way.
+    assert {:error, :system_connection_required} =
+             Placement.choose_host(@gib, [sess], [], needs_system: true, host_uuid: "sess")
+
+    assert {:error, :system_connection_required} =
+             Placement.choose_host(@gib, [both], [],
+               needs_system: true,
+               host_uuid: "both",
+               agent_id: "b-sess"
+             )
+
+    # An offline host stays offline, not a connection problem.
+    off = host("off", 8, [conn("o1", alive?: false)])
+
+    assert {:error, :no_host_available} =
+             Placement.choose_host(@gib, [off], [], needs_system: true)
+  end
+
+  test "a VM with the vhostmd channel skips hosts whose vhostmd is not ready" do
+    ready = %{
+      installed: true,
+      active: true,
+      virtio_transport: true,
+      channel_path: "/run/x",
+      libvirt_channel_dir: "/run/x"
+    }
+
+    with_vhostmd = fn h, v -> put_in(h.capabilities[:vhostmd], v) end
+
+    big = with_vhostmd.(host("big", 64, [conn("a1")]), %{ready | active: false})
+    good = with_vhostmd.(host("good", 8, [conn("a2")]), ready)
+    old = host("old", 32, [conn("a3")])
+
+    assert {:ok, %{host_uuid: "big"}} = Placement.choose_host(@gib, [big, good, old], [])
+
+    # Without the report, an older agent is given the benefit of the doubt.
+    assert {:ok, %{host_uuid: "old"}} =
+             Placement.choose_host(@gib, [big, good, old], [], needs_vhostmd: true)
+
+    assert {:ok, %{host_uuid: "good"}} =
+             Placement.choose_host(@gib, [big, good], [], needs_vhostmd: true)
+
+    assert {:error, {:vhostmd_unavailable, text}} =
+             Placement.choose_host(@gib, [big], [], needs_vhostmd: true)
+
+    assert text =~ "No host"
+
+    assert {:error, {:vhostmd_unavailable, text}} =
+             Placement.choose_host(@gib, [big, good], [],
+               needs_vhostmd: true,
+               host_uuid: "big"
+             )
+
+    assert text =~ "not running"
+    assert {:ok, _} = Placement.choose_host(@gib, [big], [], host_uuid: "big")
+
+    # A host that is offline stays a different problem.
+    assert {:error, :no_host_available} = Placement.choose_host(@gib, [], [], needs_vhostmd: true)
+  end
+
   test "stopped VMs still reserve their memory" do
     hosts = [host("h1", 8, [conn("a1")])]
     # The VM list does not say whether the VM runs: every VM counts.

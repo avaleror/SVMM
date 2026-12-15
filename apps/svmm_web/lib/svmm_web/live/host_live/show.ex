@@ -912,6 +912,10 @@ defmodule SvmmWeb.HostLive.Show do
               <dd id="cap-tuned">{present(@host.capabilities[:tuned_profile])}</dd>
             </div>
             <div class="flex justify-between px-4 py-2">
+              <dt class="text-base-content/60">vhostmd (SAP host metrics)</dt>
+              <dd id="cap-vhostmd">{vhostmd_text(@host)}</dd>
+            </div>
+            <div class="flex justify-between px-4 py-2">
               <dt class="text-base-content/60">Tools found</dt>
               <dd id="cap-tools">{names(@host.capabilities[:available_tools])}</dd>
             </div>
@@ -1244,6 +1248,14 @@ defmodule SvmmWeb.HostLive.Show do
 
       _ ->
         "unknown"
+    end
+  end
+
+  defp vhostmd_text(host) do
+    case Svmm.Vhostmd.status(host) do
+      :ready -> "ready"
+      :unknown -> "unknown"
+      {:not_ready, _reason, text} -> text
     end
   end
 

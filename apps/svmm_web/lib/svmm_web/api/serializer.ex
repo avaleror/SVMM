@@ -24,6 +24,7 @@ defmodule SvmmWeb.API.Serializer do
       cpu_vendor: Map.get(h, :cpu_vendor, ""),
       os: Map.get(h, :os, %{}),
       tuned_profile: get_in(h, [:capabilities, :tuned_profile]),
+      vhostmd: vhostmd(h),
       capabilities: Map.get(h, :capabilities, %{}),
       cpu_count: h.cpu_count,
       memory_bytes: Map.get(h, :memory_bytes),
@@ -31,6 +32,15 @@ defmodule SvmmWeb.API.Serializer do
       limited_visibility: h.limited_visibility?,
       connections: Enum.map(h.connections, &connection/1)
     }
+  end
+
+  # `status` is ready, not_ready or unknown (the agent does not report it); `problem` says why not.
+  defp vhostmd(h) do
+    case Svmm.Vhostmd.status(h) do
+      :ready -> %{status: "ready", problem: nil}
+      :unknown -> %{status: "unknown", problem: nil}
+      {:not_ready, _reason, text} -> %{status: "not_ready", problem: text}
+    end
   end
 
   def connection(c) do

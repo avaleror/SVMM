@@ -251,7 +251,42 @@ defmodule Svmm.Grpc.CommandEncoder do
       source: %VmSpec.InstallSource{kind: source_kind(spec.source.kind), path: spec.source.path},
       network: spec.network,
       vnc: spec.vnc,
-      serial: spec.serial
+      serial: spec.serial,
+      tuning: tuning(Map.get(spec, :tuning)),
+      uuid: Map.get(spec, :uuid, "")
+    }
+  end
+
+  defp tuning(nil), do: nil
+
+  defp tuning(t) do
+    %VmSpec.Tuning{
+      sockets: t.sockets,
+      cores: t.cores,
+      threads: t.threads,
+      vcpu_pins: Enum.map(t.vcpu_pins, &%VmSpec.VcpuPin{vcpu: &1.vcpu, host_cpus: &1.host_cpus}),
+      emulator_cpus: t.emulator_cpus,
+      iothreads: t.iothreads,
+      iothread_pins:
+        Enum.map(
+          t.iothread_pins,
+          &%VmSpec.IothreadPin{iothread: &1.iothread, host_cpus: &1.host_cpus}
+        ),
+      numa_cells:
+        Enum.map(
+          t.numa_cells,
+          &%VmSpec.NumaCell{
+            id: &1.id,
+            vcpus: &1.vcpus,
+            memory_bytes: &1.memory_bytes,
+            host_node: &1.host_node
+          }
+        ),
+      hugepage_kib: t.hugepage_kib,
+      locked_memory: t.locked_memory,
+      no_balloon: t.no_balloon,
+      cpu_cache_passthrough: t.cpu_cache_passthrough,
+      vhostmd: t.vhostmd
     }
   end
 

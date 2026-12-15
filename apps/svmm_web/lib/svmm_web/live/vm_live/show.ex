@@ -1023,8 +1023,7 @@ defmodule SvmmWeb.VmLive.Show do
         The graphical console will not open: this VM's VNC listens on {@vnc_exposed}, so anyone on
         the network could reach it without SVMM's login, and the agent refuses to relay it. Set
         <code>listen</code>
-        to <code>127.0.0.1</code>
-        (or use a unix socket) in the VM's graphics
+        to <code>127.0.0.1</code> (or use a unix socket) in the VM's graphics
         device and restart the VM. The serial console is not affected.
       </p>
 

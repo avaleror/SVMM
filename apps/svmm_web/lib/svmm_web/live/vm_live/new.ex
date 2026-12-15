@@ -38,6 +38,17 @@ defmodule SvmmWeb.VmLive.New do
     "os_variant" => "",
     "vnc" => "true",
     "serial" => "true",
+    "t_sockets" => "",
+    "t_cores" => "",
+    "t_threads" => "",
+    "t_vcpu_pins" => "",
+    "t_emulator_cpus" => "",
+    "t_iothreads" => "",
+    "t_hugepage_kib" => "0",
+    "t_locked_memory" => "false",
+    "t_no_balloon" => "false",
+    "t_cache" => "false",
+    "t_vhostmd" => "false",
     "xml" => "",
     "host" => "",
     "start" => "true"
@@ -288,12 +299,42 @@ defmodule SvmmWeb.VmLive.New do
       source_path: params["source_path"],
       network: params["network"],
       vnc: params["vnc"],
-      serial: params["serial"]
+      serial: params["serial"],
+      tuning: tuning(params)
     }
 
     case VmSpec.normalize(attrs) do
       {:ok, spec} -> {:ok, {:spec, spec}}
       {:error, errors} -> {:error, form_errors(errors)}
+    end
+  end
+
+  # The tuning section of the form as a tuning map. "0=4; 1=5-6" pins vCPU 0 to CPU 4 and vCPU 1
+  # to CPUs 5 and 6 (";" because a CPU list has commas). NUMA cells are for the REST API.
+  defp tuning(params) do
+    %{
+      sockets: params["t_sockets"],
+      cores: params["t_cores"],
+      threads: params["t_threads"],
+      vcpu_pins: parse_pins(params["t_vcpu_pins"], "vcpu"),
+      emulator_cpus: params["t_emulator_cpus"],
+      iothreads: params["t_iothreads"],
+      hugepage_kib: params["t_hugepage_kib"],
+      locked_memory: params["t_locked_memory"],
+      no_balloon: params["t_no_balloon"],
+      cpu_cache_passthrough: params["t_cache"],
+      vhostmd: params["t_vhostmd"]
+    }
+  end
+
+  defp parse_pins(text, key) do
+    for entry <- String.split(text || "", ";", trim: true),
+        entry = String.trim(entry),
+        entry != "" do
+      case String.split(entry, "=", parts: 2) do
+        [n, cpus] -> %{key => String.trim(n), "host_cpus" => String.trim(cpus)}
+        _ -> %{key => "", "host_cpus" => entry}
+      end
     end
   end
 
@@ -309,6 +350,11 @@ defmodule SvmmWeb.VmLive.New do
     Enum.map(errors, fn
       {:memory_bytes, _} -> {:memory_mib, "At least 64 MiB."}
       {:disk_size, _} -> {:disk_size_gib, "Enter a size in GiB."}
+      {:tuning_topology, m} -> {:t_cores, m}
+      {:tuning_vcpu_pins, m} -> {:t_vcpu_pins, m}
+      {:tuning_emulator_cpus, m} -> {:t_emulator_cpus, m}
+      {:tuning_iothreads, m} -> {:t_iothreads, m}
+      {:tuning_hugepage_kib, m} -> {:t_hugepage_kib, m}
       other -> other
     end)
   end
@@ -391,6 +437,13 @@ defmodule SvmmWeb.VmLive.New do
 
   defp schedule_error(:insufficient_memory),
     do: "No host has enough free memory for this VM. Lower the memory or choose a host."
+
+  defp schedule_error({:vhostmd_unavailable, text}),
+    do: "This VM needs the vhostmd channel (host metrics for SAP). #{text}"
+
+  defp schedule_error(:system_connection_required),
+    do:
+      "This VM pins CPUs or reserves memory, which needs a system libvirt connection, and no host offers one."
 
   defp schedule_error(:unknown_host), do: "That host no longer exists, or is not one you can use."
 
@@ -593,6 +646,52 @@ defmodule SvmmWeb.VmLive.New do
             <.input field={@form[:network]} label="Network (default: default)" />
             <.input field={@form[:vnc]} type="checkbox" label="Graphical console (VNC)" />
             <.input field={@form[:serial]} type="checkbox" label="Serial console" />
+            <details id="tuning" class="sm:col-span-2 mt-2 rounded-lg border border-base-300 p-3">
+              <summary class="cursor-pointer text-sm font-medium">
+                Tuning: pinning, huge pages, vhostmd (SAP and other pinned workloads)
+              </summary>
+              <p class="mt-2 text-xs text-base-content/60">
+                Pinning, huge pages and locked memory need a system libvirt connection; the agent checks
+                the CPUs and the huge page size against the host before it creates anything. NUMA
+                cells are set through the REST API.
+              </p>
+              <div class="grid gap-x-4 sm:grid-cols-3">
+                <.input field={@form[:t_sockets]} type="number" min="0" label="Sockets" />
+                <.input field={@form[:t_cores]} type="number" min="0" label="Cores per socket" />
+                <.input field={@form[:t_threads]} type="number" min="0" label="Threads per core" />
+              </div>
+              <div class="grid gap-x-4 sm:grid-cols-2">
+                <.input
+                  field={@form[:t_vcpu_pins]}
+                  label="vCPU pins (vCPU=host CPUs; ...)"
+                  placeholder="0=4; 1=5; 2=6-7"
+                />
+                <.input
+                  field={@form[:t_emulator_cpus]}
+                  label="Emulator threads on host CPUs"
+                  placeholder="0-1"
+                />
+                <.input field={@form[:t_iothreads]} type="number" min="0" label="I/O threads" />
+                <.input
+                  field={@form[:t_hugepage_kib]}
+                  type="select"
+                  label="Huge pages"
+                  options={[{"None", "0"}, {"2 MiB", "2048"}, {"1 GiB", "1048576"}]}
+                />
+              </div>
+              <.input field={@form[:t_locked_memory]} type="checkbox" label="Lock memory in RAM" />
+              <.input field={@form[:t_no_balloon]} type="checkbox" label="No memory balloon" />
+              <.input
+                field={@form[:t_cache]}
+                type="checkbox"
+                label="Show the guest the host cache topology"
+              />
+              <.input
+                field={@form[:t_vhostmd]}
+                type="checkbox"
+                label="vhostmd channel (host metrics for SAP)"
+              />
+            </details>
           </fieldset>
 
           <div :if={!@options?} id="xml-panel">

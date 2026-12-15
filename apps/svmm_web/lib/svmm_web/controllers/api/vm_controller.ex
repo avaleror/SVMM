@@ -36,7 +36,7 @@ defmodule SvmmWeb.API.VmController do
 
   @doc """
   Creates a VM: `{"vm": {name, memory_mib, vcpus, disk_kind, disk_size_gib, ...}}` or
-  `{"xml": "<domain>..."}`, with optional `host_uuid` (and `agent_id`, to use that host's session connection), `cluster_id` and `start`. Answers 202
+  `{"xml": "<domain>..."}`, with optional `host_uuid` (and `agent_id`, to use that host's session connection), `cluster_id` (with `host_uuid`, the host must be in that cluster, else 422) and `start`. Answers 202
   with the command; its result has the new VM's uuid.
   """
   def create(conn, params) do
@@ -238,8 +238,14 @@ defmodule SvmmWeb.API.VmController do
     cond do
       is_binary(host) and host != "" ->
         case fetch_host(conn, host) do
-          {:ok, _} -> {:ok, [host_uuid: host] ++ agent_pin(params)}
-          _ -> {:error, {:invalid, %{host_uuid: "unknown host"}}}
+          {:ok, h} ->
+            # Both given: they must agree, so a mistake in either is not silently ignored.
+            if cluster in [nil, ""] or h.cluster_id == cluster,
+              do: {:ok, [host_uuid: host] ++ agent_pin(params)},
+              else: {:error, {:invalid, %{cluster_id: "the host is not in this cluster"}}}
+
+          _ ->
+            {:error, {:invalid, %{host_uuid: "unknown host"}}}
         end
 
       is_binary(cluster) and cluster != "" ->
@@ -286,7 +292,9 @@ defmodule SvmmWeb.API.VmController do
       source_path: vm["source_path"],
       network: vm["network"],
       vnc: vm["vnc"],
-      serial: vm["serial"]
+      serial: vm["serial"],
+      tuning: vm["tuning"],
+      uuid: vm["uuid"]
     }
 
     case VmSpec.normalize(attrs) do

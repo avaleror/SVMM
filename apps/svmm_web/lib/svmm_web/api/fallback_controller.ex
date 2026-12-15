@@ -46,6 +46,24 @@ defmodule SvmmWeb.API.FallbackController do
   def call(conn, {:error, {:fencing, reason}}),
     do: error(conn, 502, "fencing_failed", Svmm.Fencing.describe(reason))
 
+  def call(conn, {:error, {:vhostmd_unavailable, text}}),
+    do:
+      error(
+        conn,
+        409,
+        "invalid_state",
+        "This VM needs the vhostmd channel (host metrics for SAP). #{text}"
+      )
+
+  def call(conn, {:error, :system_connection_required}),
+    do:
+      error(
+        conn,
+        409,
+        "invalid_state",
+        "This VM pins CPUs or reserves memory, which needs a system libvirt connection; the host has only a session one."
+      )
+
   def call(conn, {:error, reason})
       when reason in [:host_offline, :not_connected, :no_transport, :no_host_available],
       do: error(conn, 503, "unavailable", "The host or its agent is not available (#{reason}).")

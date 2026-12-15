@@ -899,6 +899,115 @@ defmodule SvmmWeb.APITest do
       byname = Map.delete(ok, "host_uuid")
       assert call(conn, :post, "/api/v1/vms", power, byname).status in [202, 422]
     end
+
+    test "host_uuid and cluster_id must agree", %{conn: conn, users: u, vm_a: vm_a} = ctx do
+      secret = token(u, "admin")
+      vm = %{"name" => "pick-1", "memory_mib" => 1024, "vcpus" => 1, "disk_kind" => "new_qcow2"}
+
+      wrong = %{"vm" => vm, "host_uuid" => vm_a.host, "cluster_id" => ctx.b.id}
+      resp = call(conn, :post, "/api/v1/vms", secret, wrong)
+      assert %{"cluster_id" => _} = json_response(resp, 422)["error"]["fields"]
+      refute_received {:sent, _, %{action: :create_vm}}
+
+      right = %{wrong | "cluster_id" => ctx.a.id}
+      assert call(conn, :post, "/api/v1/vms", secret, right).status == 202
+      assert_receive {:sent, _, %{action: :create_vm}}
+
+      # Either alone still works, and an empty cluster_id is the same as none.
+      assert call(conn, :post, "/api/v1/vms", secret, %{wrong | "cluster_id" => ""}).status == 202
+    end
+
+    test "a VM with the vhostmd channel is refused on a host without a working vhostmd",
+         %{conn: conn, users: u, vm_a: vm_a} do
+      secret = token(u, "admin")
+
+      send_event(vm_a.agent, :registration, %{
+        connection_type: :system,
+        user: "",
+        agent_version: "0.4.0",
+        host: %{
+          uuid: vm_a.host,
+          hostname: "kvm-a",
+          os: %{},
+          cpu_model: "x",
+          cpu_count: 1,
+          capabilities: %{
+            vhostmd: %{
+              installed: true,
+              active: false,
+              virtio_transport: true,
+              channel_path: "/run/x",
+              libvirt_channel_dir: "/run/x"
+            }
+          }
+        }
+      })
+
+      vm = %{
+        "name" => "sap-v",
+        "memory_mib" => 1024,
+        "vcpus" => 1,
+        "disk_kind" => "new_qcow2",
+        "tuning" => %{"vhostmd" => true}
+      }
+
+      body = %{"vm" => vm, "host_uuid" => vm_a.host}
+      resp = call(conn, :post, "/api/v1/vms", secret, body)
+      assert json_response(resp, 409)["error"]["message"] =~ "vhostmd service is not running"
+      refute_received {:sent, _, %{action: :create_vm}}
+
+      # Without the channel the same host is fine.
+      body = put_in(body, ["vm", "tuning"], %{})
+      assert call(conn, :post, "/api/v1/vms", secret, body).status == 202
+
+      host = json_response(call(conn, :get, "/api/v1/hosts/#{vm_a.host}", secret), 200)["host"]
+      assert %{"status" => "not_ready", "problem" => "The vhostmd service" <> _} = host["vhostmd"]
+    end
+
+    test "creating a VM with a UUID", %{conn: conn, users: u, vm_a: vm_a} do
+      secret = token(u, "admin")
+      vm = %{"name" => "id-1", "memory_mib" => 1024, "vcpus" => 1, "disk_kind" => "new_qcow2"}
+
+      uuid = "123E4567-e89b-12d3-a456-426614174000"
+      body = %{"vm" => Map.put(vm, "uuid", uuid), "host_uuid" => vm_a.host}
+      assert call(conn, :post, "/api/v1/vms", secret, body).status == 202
+      assert_receive {:sent, _, %{action: :create_vm, params: %{spec: %{uuid: sent}}}}
+      assert sent == "123e4567-e89b-12d3-a456-426614174000"
+
+      body = %{body | "vm" => Map.put(vm, "uuid", "nope")}
+      resp = call(conn, :post, "/api/v1/vms", secret, body)
+      assert %{"uuid" => _} = json_response(resp, 422)["error"]["fields"]
+    end
+
+    test "creating a VM with tuning", %{conn: conn, users: u, vm_a: vm_a} do
+      secret = token(u, "admin")
+
+      vm = %{
+        "name" => "sap-1",
+        "memory_mib" => 2048,
+        "vcpus" => 4,
+        "disk_kind" => "new_qcow2",
+        "tuning" => %{
+          "vcpu_pins" => [%{"vcpu" => 0, "host_cpus" => "4"}],
+          "numa_cells" => [%{"id" => 0, "vcpus" => "0-3", "memory_mib" => 2048, "host_node" => 0}],
+          "hugepage_kib" => 2048,
+          "vhostmd" => true
+        }
+      }
+
+      resp = call(conn, :post, "/api/v1/vms", secret, %{"vm" => vm, "host_uuid" => vm_a.host})
+      assert json_response(resp, 202)["command"]["id"]
+      assert_receive {:sent, _, %{action: :create_vm, params: %{spec: %{tuning: t}}}}
+      assert t.hugepage_kib == 2048 and t.vhostmd
+      assert [%{id: 0, memory_bytes: 2_147_483_648, host_node: 0}] = t.numa_cells
+
+      bad =
+        put_in(vm, ["tuning", "numa_cells"], [%{"id" => 0, "vcpus" => "0-1", "memory_mib" => 1}])
+
+      resp = call(conn, :post, "/api/v1/vms", secret, %{"vm" => bad, "host_uuid" => vm_a.host})
+      assert %{"tuning_numa_cells" => _} = json_response(resp, 422)["error"]["fields"]
+      refute_received {:sent, _, %{action: :create_vm}}
+    end
   end
 
   describe "volumes" do

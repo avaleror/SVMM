@@ -335,8 +335,23 @@ defmodule Svmm.Grpc.Payload do
       tuned_profile: c.tuned_profile,
       image_formats: c.image_formats
     }
+    |> put_vhostmd(c.vhostmd)
     |> put_domain(c.domain)
     |> put_domain_error(c.domain_error)
+  end
+
+  # Left out when the agent does not report it (an older one, or a session connection), so that it
+  # reads as unknown and not as "not installed".
+  defp put_vhostmd(caps, nil), do: caps
+
+  defp put_vhostmd(caps, v) do
+    Map.put(caps, :vhostmd, %{
+      installed: v.installed,
+      active: v.active,
+      virtio_transport: v.virtio_transport,
+      channel_path: v.channel_path,
+      libvirt_channel_dir: v.libvirt_channel_dir
+    })
   end
 
   # What a guest can use. Left out when the agent could not say, so that the feature

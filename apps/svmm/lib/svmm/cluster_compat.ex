@@ -42,6 +42,7 @@ defmodule Svmm.ClusterCompat do
     {"shared directories (virtiofs)", :error, {:gate, :shared_directories}},
     {"disk image formats", :error, :image_formats},
     {"helper tools", :error, :available_tools},
+    {"vhostmd (host metrics for SAP)", :warning, :vhostmd},
     {"CPU model", :warning, :cpu_model},
     {"CPU generation", :warning, :cpu_generation},
     {"hypervisor version", :warning, :hypervisor_version},
@@ -134,6 +135,14 @@ defmodule Svmm.ClusterCompat do
     case host.capabilities[:hardware_virtualization] do
       v when is_boolean(v) -> v
       _ -> :unknown
+    end
+  end
+
+  defp value(host, :vhostmd) do
+    case Svmm.Vhostmd.status(host) do
+      :ready -> true
+      :unknown -> :unknown
+      {:not_ready, _, _} -> false
     end
   end
 

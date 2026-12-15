@@ -17,6 +17,7 @@ defmodule SvmmScheduler do
   """
 
   alias Svmm.Agents
+  alias Svmm.Agents.VmTuning
   alias Svmm.Console
   alias Svmm.Inventory
   alias SvmmScheduler.Placement
@@ -30,6 +31,8 @@ defmodule SvmmScheduler do
           | :host_not_found
           | :no_host_available
           | :insufficient_memory
+          | :system_connection_required
+          | {:vhostmd_unavailable, String.t()}
           | :too_many_sessions
           | :unknown_action
           | :invalid_params
@@ -86,14 +89,20 @@ defmodule SvmmScheduler do
   def create_vm(source, opts \\ []) do
     start = Keyword.get(opts, :start, false)
 
-    {action, params, memory} =
+    {action, params, memory, tuning} =
       case source do
         {:xml, xml} ->
-          {:define_vm, %{xml: xml, start: start, new: true}, 0}
+          {:define_vm, %{xml: xml, start: start, new: true}, 0, nil}
 
         {:spec, spec} ->
-          {:create_vm, %{spec: spec, start: start}, Map.get(spec, :memory_bytes, 0)}
+          {:create_vm, %{spec: spec, start: start}, Map.get(spec, :memory_bytes, 0),
+           Map.get(spec, :tuning)}
       end
+
+    opts =
+      opts
+      |> Keyword.put(:needs_system, VmTuning.needs_system?(tuning))
+      |> Keyword.put(:needs_vhostmd, !!(tuning && tuning.vhostmd))
 
     with {:ok, %{agent_id: agent_id, host_uuid: host_uuid}} <-
            Placement.choose_host(memory, Inventory.list_hosts(), Inventory.list_vms(), opts),

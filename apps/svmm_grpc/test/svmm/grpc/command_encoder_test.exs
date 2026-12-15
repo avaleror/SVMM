@@ -108,6 +108,59 @@ defmodule Svmm.Grpc.CommandEncoderTest do
     assert wire.vnc and wire.serial
   end
 
+  test "create_vm carries the tuning" do
+    {:ok, spec} =
+      Svmm.Agents.VmSpec.normalize(%{
+        name: "sap",
+        memory_bytes: 2 * 1_073_741_824,
+        vcpus: 4,
+        tuning: %{
+          sockets: 1,
+          cores: 2,
+          threads: 2,
+          vcpu_pins: [%{vcpu: 0, host_cpus: "4"}],
+          emulator_cpus: "0-1",
+          iothreads: 1,
+          iothread_pins: [%{iothread: 1, host_cpus: "2"}],
+          numa_cells: [%{id: 0, vcpus: "0-3", memory_mib: 2048, host_node: 1}],
+          hugepage_kib: 2048,
+          locked_memory: true,
+          vhostmd: true
+        }
+      })
+
+    assert {:ok, ev} = encode(:create_vm, %{spec: spec, start: false})
+    assert {:ok, %{spec: %{tuning: t}}} = Events.parse_create_vm(ev)
+    assert {t.sockets, t.cores, t.threads} == {1, 2, 2}
+    assert [%{vcpu: 0, host_cpus: "4"}] = t.vcpu_pins
+    assert t.emulator_cpus == "0-1" and t.iothreads == 1
+    assert [%{iothread: 1, host_cpus: "2"}] = t.iothread_pins
+    assert [%{id: 0, vcpus: "0-3", memory_bytes: 2_147_483_648, host_node: 1}] = t.numa_cells
+    assert t.hugepage_kib == 2048 and t.locked_memory and t.vhostmd
+    refute t.no_balloon or t.cpu_cache_passthrough
+
+    assert {:ok, %{spec: %{uuid: ""}}} = Events.parse_create_vm(ev)
+
+    {:ok, with_uuid} =
+      Svmm.Agents.VmSpec.normalize(%{
+        name: "u",
+        memory_bytes: 1_073_741_824,
+        vcpus: 1,
+        uuid: "123E4567-e89b-12d3-a456-426614174000"
+      })
+
+    assert {:ok, ev} = encode(:create_vm, %{spec: with_uuid, start: false})
+
+    assert {:ok, %{spec: %{uuid: "123e4567-e89b-12d3-a456-426614174000"}}} =
+             Events.parse_create_vm(ev)
+
+    {:ok, plain} =
+      Svmm.Agents.VmSpec.normalize(%{name: "p", memory_bytes: 1_073_741_824, vcpus: 1})
+
+    assert {:ok, ev} = encode(:create_vm, %{spec: plain, start: false})
+    assert {:ok, %{spec: %{tuning: nil}}} = Events.parse_create_vm(ev)
+  end
+
   test "create_network and network_action" do
     assert {:ok, ev} =
              encode(:create_network, %{

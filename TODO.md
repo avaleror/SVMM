@@ -4,18 +4,17 @@ Items marked *(spec)* come from the Cockpit machines specification in `../docs/c
 (summary and rules: `SVMM_ARCHITECTURE.md` section 22). Describe behaviour in our own words, do not
 copy its text. *(new)* means the spec itself says Cockpit does not have it.
 
-## Up next (as of 2026-12-10)
+## Up next (as of 2026-12-15)
 
-Ordered; the detail is in the sections below.
+Ordered; the detail is in the sections below. Done since 2026-12-10: the documentation, the CI fix, the proto v0.3.0 pin and the lab update are committed and green; the lab was used for the first real create-VM and snapshot run (2026-12-10, session connection), which fixed the snapshot-support parser bug and added the early refusal of an internal snapshot of a running VM without memory. Done on 2026-12-15 (not committed when this was written): `tuning` and `uuid` pass through the server (spec, encoder, REST, create form), the scheduler needs a system connection for pinning and keeps a vhostmd VM off a host known to lack it, the agent reports vhostmd (checked on the lab against the real package and service), REST refuses a `host_uuid` outside the given `cluster_id`, and the dependencies were updated.
 
-1. **Commit the documentation** of 2026-12-10 (wiki pages Storage and SAP workloads, Developer guide, READMEs, TODO) and the removal of the diagnostic CI step. The CI fix, the proto v0.3.0 pins and the LiveView security update are committed and green.
-2. **Lab** (updated 2026-12-10 to `8fbcba3`, agent `5daf46c`, proto v0.3.0, libvirt bindings 12010): the real agents run the new build, the host profile captured with it is identical to the one before except live values, and the UI pages load. Still to do there: the first real snapshot, only on a VM named disposable; NFS and iSCSI pools (the lab has none).
-3. **Pass `tuning` through the server** (`Svmm.Agents.VmSpec`, encoder, REST `POST /vms`, create form, `docs/rest_api.yaml`) so the SAP settings are reachable. Then: the agent reports whether `vhostmd` runs, and the scheduler keeps a vhostmd VM off a host without it (section 6).
-4. **NFS and upload** (section 4): default volume format by pool type, NFS owner/group/mode in `create_pool`, timeouts on pool operations, download from a URL, the streamed upload tunnel (proto v0.4.0), iSCSI pools and block disks; test on real NFS and iSCSI (not done: the lab has none). The setup is documented in the wiki page *Storage*.
-5. **SAP profile and placement** (section 6): capability gates (IOMMU, VFIO, huge pages configured, TuneD), exclusive CPU and device accounting, pinned versus cluster-managed workloads, the SAP profile in the create form.
-6. **Workloads and failover** (section 6): workload store and reactive reconciler, cluster-managed restart, cordon and drain, `migrate_vm`, automatic use of fencing.
-7. **Dependency updates:** `ekv` 0.4.10 and `durable_server` 0.1.9 (test the storage layer first), `gettext`, `libcluster`, `lazy_html`; the `hex_core` advisories come through the dev-only `sbom` tool.
-8. **Packaging and security:** RPM and systemd units, SBOM in the release, `svmm pki` and `svmm-agent enroll`, certificate renewal, replica security (sections 7 and 9).
+1. **Proto v0.4.0 is tagged** (`HostCapabilities.vhostmd`, `VmSpec.uuid`, protoc 37.0; proto CI green) and the agent and the server are pinned to it and pass their checks; what remains is to commit the agent and server changes and the wiki, and to deploy to the lab (`git pull --ff-only` in the three clones, build, `redeploy-agents.sh`, `start-dev.sh`).
+2. **Lab, real checks** (needs the release deployed): a guest that reads the host metrics (`vm-dump-metrics -i` in a VM with the channel; vhostmd runs on the lab with the virtio transport added by hand), a pinned VM with huge pages on the system connection, snapshot revert and delete, autostart, the create form on a system connection, `delete_vm`, CD-ROM and NIC changes (still mocks only).
+3. **NFS and upload** (section 4): download from a URL first (agent, checksum), then the streamed upload tunnel (next proto release); default volume format by pool type, NFS owner/group/mode in `create_pool`, timeouts on pool operations, iSCSI pools and block disks; test on real NFS first, iSCSI after.
+4. **SAP profile and placement** (section 6): capability gates (IOMMU, VFIO, huge pages configured, TuneD), exclusive CPU and device accounting, pinned versus cluster-managed workloads, the SAP profile in the create form; the VM page shows the vhostmd channel; raw XML checked for it.
+5. **Workloads and failover** (section 6): workload store and reactive reconciler (identity is the VM `uuid`; a generation counter in the domain metadata marks each incarnation; `<genid/>` on x86 VMs to notice a revert or clone outside SVMM; `<hwuuid>` for a licensed hardware identity needs libvirt 11.7 and SLES 16.0 has 11.4, so refuse it with a clear error until then), cluster-managed restart, cordon and drain, `migrate_vm`, automatic use of fencing.
+6. **`svmmctl`** (`../svmmctl`, README only so far): the basics over the REST API with a token as the only authentication; see its README.
+7. **Packaging and security:** RPM and systemd units, SBOM in the release, `svmm pki` and `svmm-agent enroll`, certificate renewal, replica security (sections 7 and 9).
 
 Documentation: the wiki pages *Storage*, *SAP workloads* and the CI and release section of the *Developer guide* describe what exists and what was tested; `SVMM_ARCHITECTURE.md` §21.29 has the design notes.
 
@@ -161,10 +160,11 @@ Documentation: the wiki pages *Storage*, *SAP workloads* and the CI and release 
 - [ ] VM spec and XML builder: PCI and GPU passthrough (`hostdev`, VFIO, SR-IOV), IOMMU group aware; by PCI address when pinned, by device class and count when cluster-managed
 - [ ] Exclusive CPU and device accounting in the scheduler; CPU pinning and NUMA force a pinned workload (SAP), passthrough works in both modes but excludes the VM from live migration
 - [ ] UI: pinning and passthrough in Create VM; held CPUs and devices on the VM and host pages
-- [ ] SAP host monitoring with `vhostmd` (mandatory for SAP). SAP's rule for the libvirt XML: the domain XML builder must configure a communication channel into the guest, preferably a **virtio-serial UNIX channel** (`<channel type='unix'><target type='virtio' name='org.github.vhostmd.1'/></channel>`), or else a **read-only shared-memory virtual disk**
+- [~] SAP host monitoring with `vhostmd` (mandatory for SAP). SAP's rule for the libvirt XML: the domain XML builder must configure a communication channel into the guest, preferably a **virtio-serial UNIX channel** (`<channel type='unix'><target type='virtio' name='org.github.vhostmd.1'/></channel>`), or else a **read-only shared-memory virtual disk**
   - [x] Domain XML builder: `VmSpec.Tuning.vhostmd` adds the virtio-serial unix channel `org.github.vhostmd.1` (libvirt chooses the socket path); `domainxml.HasVhostmd` tells whether a definition has it. The read-only shared-memory disk alternative is not built
-  - [ ] Agent reports whether `vhostmd` is installed and running (an entry in the host's available tools, and a capability gate)
-  - [ ] A VM that asks for it is not placed on a host without a running `vhostmd`; the VM page shows the channel is attached
+  - [x] The agent reports whether `vhostmd` is installed, running, has the virtio transport on and looks where libvirt makes the sockets (proto v0.4.0, `HostCapabilities.vhostmd`); host page, REST and the cluster check show it. Tried on the lab (Leap 16.1) against the real package and service; no guest read the metrics yet
+  - [x] A VM that asks for it is not placed on a host known to lack a working `vhostmd` (an agent that does not report it is allowed)
+  - [ ] The VM page shows that the channel is attached
   - [ ] `define_vm` with raw XML: tell the operator when an SAP workload's XML lacks the channel or the disk
   - [x] SVMM does not install or configure `vhostmd`; the host setup, the operating systems that have it and the traps (virtio transport off by default, `channel_path` differs by libvirt version) are documented in the wiki page SAP-workloads
 - [ ] A "SAP" VM profile that sets what SAP needs in one choice: pinned workload, CPU pinning and NUMA, huge pages, `host-passthrough`, vhostmd metrics (shown only on hosts that can do all of it)
@@ -216,9 +216,9 @@ CI runs on all three repos (2026-12-10). Actions are on the current majors (chec
 
 - [x] Tagged `svmm-proto` v0.1.0 and pinned the agent (`go.mod`) and the server (`apps/svmm_grpc/mix.exs`) to it; next tags are cut when the contract changes. (Original note: tag `svmm-proto` (for example `v0.1.0`, after pushing the commits with the new events) and pin both consumers to it: in `svmm-agent` run `go mod edit -dropreplace github.com/virtmm/svmm-proto` and `go get github.com/virtmm/svmm-proto@v0.1.0`; in `apps/svmm_grpc/mix.exs` replace the `path:` dependency with the git tag. The `replace => ../svmm-proto` line fails in CI because only one repo is checked out. Local development of both side by side then uses an uncommitted `go.work`
 - [x] `svmm-agent` workflow: install `libvirt-dev` and `pkg-config` before `make lint` / `make test` (the agent builds with CGO against libvirt)
-- [x] `svmm-proto` workflow: pin the protoc version (`arduino/setup-protoc` `version:`) to the one that wrote the committed files (`libprotoc 36.2`, recorded in the generated headers), or `make check` fails on the header line
+- [x] `svmm-proto` workflow: pin the protoc version (`arduino/setup-protoc` `version:`) to the one that wrote the committed files (`libprotoc 36.2`, now 37.0 since 2026-12-15, recorded in the generated headers), or `make check` fails on the header line
 - [x] CI workflow for `SVMM` (`mix format --check-formatted`, `mix precommit`, Elixir 1.20 / OTP 29): added; the cluster test (a second BEAM node) needed `epmd` running on the runner, now started by the workflow and the test helper; remove the "Diagnose Erlang distribution" step from the workflow once the run is green
-- [ ] Bump `ekv` 0.4.10 and `durable_server` 0.1.9 (storage layer: test first), `phoenix_live_view` 1.2.16 and the other Hex minor updates
+- [x] Dependencies of 2026-12-15: `ekv` 0.4.10, `durable_server` 0.1.9, `bandit`, `gettext`, `libcluster`, `phoenix`, `phoenix_live_view` 1.2.18, `plug`, `cowboy`, and grpc-go 1.86.0 in the agent and the proto (`mix precommit` and the agent tests pass; only `hex_core` through `sbom` is left with an advisory). `gun` 2.9 is not allowed by the `grpc` requirement
 
 
 ## UI follow-ups (design only)

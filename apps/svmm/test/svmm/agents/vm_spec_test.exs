@@ -21,7 +21,9 @@ defmodule Svmm.Agents.VmSpecTest do
              source: %{kind: :none, path: ""},
              network: "",
              vnc: true,
-             serial: true
+             serial: true,
+             tuning: nil,
+             uuid: ""
            }
   end
 
@@ -88,5 +90,22 @@ defmodule Svmm.Agents.VmSpecTest do
     {:ok, spec} = VmSpec.normalize(params())
     assert VmSpec.valid?(spec)
     refute VmSpec.valid?(%{spec | name: ""})
+  end
+
+  test "the UUID is optional, lowercased, and a real one" do
+    assert {:ok, %{uuid: ""}} = VmSpec.normalize(params())
+
+    assert {:ok, %{uuid: "123e4567-e89b-12d3-a456-426614174000"} = spec} =
+             VmSpec.normalize(params(%{uuid: " 123E4567-E89B-12D3-A456-426614174000 "}))
+
+    assert VmSpec.valid?(spec)
+
+    for bad <- [
+          "nope",
+          "123e4567e89b12d3a456426614174000",
+          "00000000-0000-0000-0000-000000000000"
+        ] do
+      assert {:error, %{uuid: _}} = VmSpec.normalize(params(%{uuid: bad}))
+    end
   end
 end
