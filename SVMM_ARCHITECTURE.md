@@ -1321,6 +1321,21 @@ Delivery is at-most-once: no retries, no queue for offline agents. Still to be r
 4. Add API-tier controllers calling `Svmm.Agents.command/3`.
 5. *(Future)* `apps/svmm_integration` ACL for the external Commanded system.
 
+### 21.30 Images from outside: download and security of uploads
+
+An ISO or qcow2 file is untrusted input that the hypervisor parses, and a qcow2 can point to other files. Only administrators bring images in (`POST .../volumes/:name/download` is admin-only, audited as `volume.download`). The rules, which hold for every way an image gets into a pool:
+
+1. **The image itself.** The agent runs `qemu-img info --output=json` on the file before it is a volume (`internal/imagecheck`). It refuses: a backing file or an external data file (a qcow2 can name `/etc/shadow` or another VM's disk, and the guest would read it through the hypervisor); a format that differs from the declared one (a "raw" file that is really a qcow2 is the same attack, so the format is never probed and trusted, and a volume is always attached with its format stated); an "iso" without an ISO 9660 header; a format other than `qcow2`, `raw` or `iso`. A missing `qemu-img` refuses the download (fail closed). qemu-img runs unprivileged-parsing-wise on a temporary file; keep qemu patched.
+2. **The channel.** The file is written under a hidden temporary name in the pool directory, checked, given 0644, and only then linked to its final name (`link` fails if the name exists, so nothing is overwritten and no half-written image is ever a volume). The name is validated (`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`), never a path. A failed or cancelled download removes its file. The agent stops at the limit (the command's `max_bytes`, 64 GiB at most, and the free space of the pool), with or without a `Content-Length`.
+3. **The URL (SSRF).** The agent downloads, so the URL is a way into the network of the host. Only `https`, no user or password in the URL, no proxy variables, at most 5 redirects and each one `https`. The address is checked on every connection, after name resolution (so a redirect or a DNS answer that changes cannot get round it): loopback, private (RFC 1918, unique local), link-local (cloud metadata is 169.254.169.254), carrier-grade NAT, multicast, unspecified and reserved ranges are refused. Certificates are verified (TLS 1.2 at least). The server also refuses a URL that is not `https` before sending it.
+4. **Integrity.** A SHA-256 is required (64 hex digits). The digest is computed while the file is written and compared at the end.
+5. **Who.** Administrators only, on every cluster. Narrower token scopes (not built) would allow, for example, a token that may only download.
+6. **Not done, and a rule for the streamed upload when it is built:** the browser-to-agent tunnel must run only over a TLS link with client certificates (refuse it when `GRPC_TLS=false`), stream in chunks (the server holds nothing), carry the SHA-256, write to a temporary name and use the same checks as the download.
+7. **Not done:** the same `qemu-img` gate for images that are put into a pool by hand or already there, for clone and for a path-based disk attach. Today SVMM trusts what is in a pool; the attach and clone paths should call `imagecheck` with the declared format.
+
+Tested with mocks and a local TLS server only (checksum, limits, redirects, private addresses, a qcow2 with a backing file, a raw that is a qcow2, no leftover files); not yet on a real libvirt host or a real mirror.
+
+
 ## 22. Feature catalogue derived from the Cockpit machines specification
 
 `docs/cockpit-spec/` describes, behaviour by behaviour, what the Cockpit VM manager (cockpit-machines)
@@ -1944,7 +1959,7 @@ The `shared_directories` gate (`Svmm.Capabilities`) uses them when the agent rep
    - **Network:** the virtual networks and host bridges of every host of a cluster (name, mode, subnet, bridge, link, MTU), and the hosts a VM cannot start or migrate to because its network is missing.
    - **Storage:** a pool that should be shared is defined identically on every host (source, target, mounted, free space).
 2. *VM disks and shared directories in the UI*: add, edit and detach a disk, add and remove a virtiofs share. The gates and capabilities are done, so the forms can offer only what the host reports. Needs the XML builder (`<filesystem>`, `<memoryBacking>`) and agent commands, like the NIC ones.
-3. *Volumes*: create, resize, clone and convert, plus upload and download of images.
+3. *Volumes*: create, resize, clone and convert, plus download from a URL (§21.30) and, not yet, upload.
 4. *Network editing and discovery*: NIC source picker from the host's bridges (now reported), DHCP leases, static DHCP entries, a duplicate IP or MAC warning from the discovered addresses, search VMs by IP.
 5. *Monitoring*: pool capacity alerts, over-commit warning for thin images, disk I/O in the usage report.
 6. *Later*: more pool types (LVM, iSCSI, Ceph, ZFS), snapshots and backups, NIC options (MTU, VLAN, bandwidth, macvtap, Open vSwitch), IPv6 and port forwarding.
@@ -1955,7 +1970,7 @@ The `shared_directories` gate (`Svmm.Capabilities`) uses them when the agent rep
 * Commands `:change_disk` (add: volume, path or new image; edit: cache, discard, io, bus, readonly, shareable; remove with `delete_image`), `:change_filesystem` (virtiofs, saved definition of a shut-off VM; the agent adds a memfd shared memory backing) and `:change_volume` (create with optional backing, resize grow-only, live through `virDomainBlockResize` when a running VM uses it, clone with format conversion). All go through `SvmmScheduler.submit/2`; VM actions are placed on the VM's agent, `:change_volume` needs `agent_id`. Parameters are allow-listed in `Svmm.Agents.Command`.
 * The agent answers a volume command with `{"path"}` in the result data, then sends the pool's volumes again and the resources report, so the page updates by itself.
 * UI: `SvmmWeb.DeviceComponents` (disk forms, shared directories) on the VM page, gated by `Svmm.Capabilities`; the host page has New volume, Resize or clone. REST: `/vms/:agent_id/:uuid/disks`, `/filesystems`, and `POST` on `/connections/:agent_id/pools/:pool/volumes`, `/resize`, `/clone`.
-* **Not done**: upload and download of images (needs a bulk stream, no message exists), controller model and iothread, volume convert in place.
+* **Not done**: streamed upload from the browser (see §21.30; download from a URL is done), controller model and iothread, volume convert in place.
 
 **Tried on a real libvirt host** (lab.local, libvirt 12.4, QEMU 11, system and session agents, TLS; steps in the wiki Installation guide, section 5). What it found, all fixed:
 

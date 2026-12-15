@@ -726,6 +726,24 @@ defmodule SvmmWeb.APITest do
 
       assert call(conn, :post, pools <> "/d.qcow2/resize", secret, %{}).status == 422
 
+      dl = %{
+        "url" => "https://example.com/d.iso",
+        "sha256" => String.duplicate("a", 64),
+        "format" => "iso"
+      }
+
+      assert call(conn, :post, pools <> "/d.iso/download", secret, dl).status == 202
+
+      assert_receive {:sent, _,
+                      %{params: %{op: :download, name: "d.iso", url: "https://example.com/d.iso"}}}
+
+      assert call(conn, :post, pools <> "/d.iso/download", secret, %{dl | "url" => "http://x/d"}).status ==
+               422
+
+      # Only an administrator makes an agent fetch from the network.
+      assert call(conn, :post, pools <> "/d.iso/download", token(u, "power_user"), dl).status ==
+               403
+
       assert call(conn, :post, pools, token(u, "viewer"), %{
                "name" => "x",
                "capacity_bytes" => 1

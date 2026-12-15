@@ -223,7 +223,10 @@ defmodule Svmm.Grpc.CommandEncoder do
       capacity_bytes: p.capacity_bytes,
       backing: p.backing,
       new_name: p.new_name,
-      new_pool: p.new_pool
+      new_pool: p.new_pool,
+      url: p.url,
+      sha256: p.sha256,
+      max_bytes: p.max_bytes
     }
 
     {:ok, Events.new_change_volume(id, cmd)}
@@ -320,6 +323,7 @@ defmodule Svmm.Grpc.CommandEncoder do
   defp volume_op(:create), do: :OP_CREATE
   defp volume_op(:resize), do: :OP_RESIZE
   defp volume_op(:clone), do: :OP_CLONE
+  defp volume_op(:download), do: :OP_DOWNLOAD
 
   defp interface_op(:add), do: :OP_ADD
   defp interface_op(:edit), do: :OP_EDIT

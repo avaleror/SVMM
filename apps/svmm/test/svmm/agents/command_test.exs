@@ -400,6 +400,36 @@ defmodule Svmm.Agents.CommandTest do
                  new_pool: "q"
                })
 
+      sha = String.duplicate("A", 64)
+
+      dl = %{
+        op: :download,
+        pool: "p",
+        name: "d.iso",
+        format: "iso",
+        url: "https://example.com/d.iso",
+        sha256: sha
+      }
+
+      assert {:ok, %{params: %{op: :download, sha256: lower, max_bytes: 0, capacity_bytes: 0}}} =
+               Command.build("c", :change_volume, dl)
+
+      assert lower == String.downcase(sha)
+
+      for bad <- [
+            %{dl | url: "http://example.com/d.iso"},
+            %{dl | url: "file:///etc/passwd"},
+            %{dl | url: "https://user:pw@example.com/d.iso"},
+            %{dl | url: "https://"},
+            %{dl | sha256: ""},
+            %{dl | sha256: "abc"},
+            %{dl | format: "vmdk"},
+            %{dl | format: ""},
+            Map.put(dl, :max_bytes, -1)
+          ] do
+        assert {:error, :invalid_params} = Command.build("c", :change_volume, bad), inspect(bad)
+      end
+
       for bad <- [
             %{op: :create, pool: "p", name: "v"},
             %{op: :resize, pool: "p", name: "v", capacity_bytes: 0},

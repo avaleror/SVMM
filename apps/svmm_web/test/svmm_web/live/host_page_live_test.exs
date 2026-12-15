@@ -757,4 +757,131 @@ defmodule SvmmWeb.HostPageLiveTest do
       assert has_element?(view, "#fencing-result", "ipmitool is not installed")
     end
   end
+
+  describe "downloading an image into a pool" do
+    defp more_pools(ctx) do
+      pool = fn name, type, path ->
+        %{
+          name: name,
+          uuid: "u-#{name}",
+          active: true,
+          persistent: true,
+          autostart: true,
+          type: type,
+          path: path,
+          capacity_bytes: 100_000_000_000,
+          allocation_bytes: 10_000_000_000,
+          volume_count: 0
+        }
+      end
+
+      send_event(ctx.agent, :host_resources, %{
+        networks: [],
+        pools: [
+          pool.("images", "dir", "/var/lib/libvirt/images"),
+          pool.("nas", "netfs", "/mnt/nas"),
+          pool.("vg0", "logical", "/dev/vg0"),
+          %{pool.("off", "dir", "/srv/off") | active: false}
+        ]
+      })
+    end
+
+    defp image(ctx, pool, extra \\ %{}) do
+      Map.merge(
+        %{
+          "agent" => ctx.agent,
+          "pool" => pool,
+          "format" => "iso",
+          "name" => "debian.iso",
+          "url" => "https://mirror.example.org/debian.iso",
+          "sha256" => String.duplicate("a", 64)
+        },
+        extra
+      )
+    end
+
+    test "the pool is chosen from the pools that keep files, and each says where it is",
+         %{
+           conn: conn
+         } = ctx do
+      setup_host(ctx, :running)
+      more_pools(ctx)
+      {:ok, view, _} = live(conn, ~p"/hosts/#{ctx.host}")
+      form = "#image-download-#{ctx.agent}"
+
+      assert has_element?(view, "#{form}-pool option[value=images]", "local")
+      assert has_element?(view, "#{form}-pool option[value=nas]", "shared")
+      refute has_element?(view, "#{form}-pool option[value=vg0]")
+      refute has_element?(view, "#{form}-pool option[value=off]")
+
+      pools = "#pools-#{ctx.agent}"
+      assert has_element?(view, "#{pools}-images-where", "local")
+      assert has_element?(view, "#{pools}-nas-where", "shared")
+      refute has_element?(view, "#{pools}-images-holds")
+    end
+
+    test "submitting sends the download to the agent of that pool", %{conn: conn} = ctx do
+      setup_host(ctx, :running)
+      more_pools(ctx)
+      {:ok, view, _} = live(conn, ~p"/hosts/#{ctx.host}")
+
+      view
+      |> form("#image-download-#{ctx.agent}-form", image: image(ctx, "nas"))
+      |> render_submit()
+
+      agent = ctx.agent
+
+      assert_receive {:sent, ^agent,
+                      %{
+                        action: :change_volume,
+                        params: %{
+                          op: :download,
+                          pool: "nas",
+                          name: "debian.iso",
+                          format: "iso",
+                          url: "https://mirror.example.org/debian.iso"
+                        }
+                      }}
+    end
+
+    test "a bad address is refused before it is sent", %{conn: conn} = ctx do
+      setup_host(ctx, :running)
+      more_pools(ctx)
+      {:ok, view, _} = live(conn, ~p"/hosts/#{ctx.host}")
+
+      html =
+        render_hook(view, "image_download", %{
+          "image" => image(ctx, "nas", %{"url" => "http://mirror.example.org/debian.iso"})
+        })
+
+      assert html =~ "The request is not valid."
+      refute_receive {:sent, _, _}
+    end
+
+    test "a pool that keeps no files, or an unknown one, is not accepted", %{conn: conn} = ctx do
+      setup_host(ctx, :running)
+      more_pools(ctx)
+      {:ok, view, _} = live(conn, ~p"/hosts/#{ctx.host}")
+
+      for pool <- ["vg0", "off", "nope"] do
+        html = render_hook(view, "image_download", %{"image" => image(ctx, pool)})
+        assert html =~ "cannot take a download"
+      end
+
+      refute_receive {:sent, _, _}
+    end
+
+    test "only an administrator sees the form or can send the event", %{conn: conn} = ctx do
+      setup_host(ctx, :running)
+      more_pools(ctx)
+      {:ok, cluster} = Svmm.Inventory.create_cluster("dl-#{ctx.host}")
+      :ok = Svmm.Inventory.assign_host(ctx.host, cluster.id)
+      %{conn: conn} = log_in_as(conn, ["power_user"], [cluster.id])
+      {:ok, view, _} = live(conn, ~p"/hosts/#{ctx.host}")
+
+      refute has_element?(view, "#image-download-#{ctx.agent}")
+      render_hook(view, "image_download", %{"image" => image(ctx, "nas")})
+      refute_receive {:sent, _, _}
+    end
+  end
 end

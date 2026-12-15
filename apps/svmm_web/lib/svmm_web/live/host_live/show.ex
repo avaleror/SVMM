@@ -341,6 +341,28 @@ defmodule SvmmWeb.HostLive.Show do
         capacity_bytes: gib(v["size_gb"])
       })
 
+  # Admin only (see `SvmmWeb.Permissions`): the agent fetches from the network.
+  def handle_event("image_download", %{"image" => i}, socket) do
+    %{"agent" => agent, "pool" => pool} = i
+
+    with true <- socket.assigns.admin?,
+         true <- pool_known?(socket, agent, pool),
+         true <- file_pool?(socket, agent, pool) do
+      submit_volume(socket, :change_volume, %{
+        agent_id: agent,
+        op: :download,
+        pool: pool,
+        name: String.trim(i["name"] || ""),
+        format: i["format"] || "",
+        url: String.trim(i["url"] || ""),
+        sha256: String.trim(i["sha256"] || ""),
+        max_bytes: 0
+      })
+    else
+      _ -> {:noreply, put_flash(socket, :error, "That storage pool cannot take a download.")}
+    end
+  end
+
   def handle_event("volume_resize", %{"volume" => v}, socket),
     do: change_volume(socket, v, %{op: :resize, capacity_bytes: gib(v["size_gb"])})
 
@@ -433,6 +455,16 @@ defmodule SvmmWeb.HostLive.Show do
 
       {:error, reason} ->
         {:noreply, put_flash(socket, :error, "The request was not sent (#{inspect(reason)}).")}
+    end
+  end
+
+  defp file_pool?(socket, agent_id, pool) do
+    case Enum.find(socket.assigns.host.connections, &(&1.agent_id == agent_id)) do
+      %{resources: %{pools: pools}} ->
+        Enum.any?(SvmmWeb.ResourceComponents.file_pools(pools), &(&1.name == pool))
+
+      _ ->
+        false
     end
   end
 
@@ -1098,6 +1130,12 @@ defmodule SvmmWeb.HostLive.Show do
               formats={Svmm.Capabilities.volume_formats(@host.capabilities)}
               volume_users={volume_users(@vms, conn)}
               now={@now}
+            />
+            <.image_download_form
+              :if={@admin? and conn.alive? and conn.libvirt_status == :ok}
+              id={"image-download-#{conn.agent_id}"}
+              agent_id={conn.agent_id}
+              pools={conn.resources.pools}
             />
             <.pool_form
               :if={@operate? and manage?(conn)}

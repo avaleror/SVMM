@@ -90,6 +90,7 @@ defmodule SvmmWeb.Router do
     post "/connections/:agent_id/pools/:pool/volumes", VolumeController, :create
     post "/connections/:agent_id/pools/:pool/volumes/:name/resize", VolumeController, :resize
     post "/connections/:agent_id/pools/:pool/volumes/:name/clone", VolumeController, :clone
+    post "/connections/:agent_id/pools/:pool/volumes/:name/download", VolumeController, :download
     delete "/connections/:agent_id/pools/:pool/volumes/:name", VolumeController, :delete
 
     post "/connections/:agent_id/networks", NetworkController, :create

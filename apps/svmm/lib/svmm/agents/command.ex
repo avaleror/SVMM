@@ -44,8 +44,9 @@ defmodule Svmm.Agents.Command do
       `discard`, `io` (allow-listed, `""` is the default), `readonly` and `shareable` (`nil` leaves it), `delete_image` (`:remove`).
     * `:change_filesystem` - `vm_uuid`, `op` (`:add` or `:remove`), `source_dir` (absolute), `target` (the mount tag), `readonly`;
       the saved definition of a shut-off VM only (virtiofs).
-    * `:change_volume` - `op` (`:create`, `:resize` or `:clone`), `pool`, `name`, `format`, `capacity_bytes` (`:create`, `:resize`),
+    * `:change_volume` - `op` (`:create`, `:resize`, `:clone` or `:download`), `pool`, `name`, `format`, `capacity_bytes` (`:create`, `:resize`),
       `backing` (`:create`; a volume of the same pool, by name or path), `new_name` and `new_pool` (`:clone`, optional `format` converts).
+      `:download` fetches `url` (https only) into the volume `name` of a file pool: `format` (`qcow2`, `raw` or `iso`), `sha256` (64 hex digits) and optional `max_bytes` are required/accepted.
     * `:set_autostart` - `vm_uuid`, `autostart` (boolean, required); the VM must be persistent.
     * `:undefine_vm` - `vm_uuid`, `require_shutoff` (default `true`), `remove_nvram`, `remove_snapshot_metadata`, `remove_managed_save`
       (booleans, default `false`): removes only the saved definition, the disks stay.
@@ -139,7 +140,7 @@ defmodule Svmm.Agents.Command do
   @disk_caches ["", "default", "none", "writeback", "writethrough", "directsync", "unsafe"]
   @disk_discards ["", "default", "unmap", "ignore"]
   @disk_ios ["", "default", "native", "threads", "io_uring"]
-  @volume_ops [:create, :resize, :clone]
+  @volume_ops [:create, :resize, :clone, :download]
   @max_bytes 1_099_511_627_776 * 64
   @word ~r/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
   @format ~r/^[a-z0-9]{1,16}$/
@@ -163,6 +164,27 @@ defmodule Svmm.Agents.Command do
 
   def build(_id, action, _params) when action in @actions, do: {:error, :invalid_params}
   def build(_id, _action, _params), do: {:error, :unknown_action}
+
+  # A download names a https URL (no password in it), the SHA-256 the file must have and what the
+  # file is. The agent checks all of it again; refusing here saves a round trip.
+  defp download_params(:download, format, params) do
+    url = Map.get(params, :url, "")
+    sha = Map.get(params, :sha256, "")
+    max = Map.get(params, :max_bytes, 0)
+
+    with true <- format in ~w(qcow2 raw iso),
+         true <- is_binary(url) and byte_size(url) <= 2048,
+         %URI{scheme: "https", host: host, userinfo: nil} when host not in [nil, ""] <-
+           URI.parse(url),
+         true <- is_binary(sha) and Regex.match?(~r/^[0-9a-fA-F]{64}$/, sha),
+         true <- is_integer(max) and max >= 0 and max <= @max_bytes do
+      {:ok, %{url: url, sha256: String.downcase(sha), max_bytes: max}}
+    else
+      _ -> :error
+    end
+  end
+
+  defp download_params(_op, _format, _params), do: {:ok, %{url: "", sha256: "", max_bytes: 0}}
 
   defp normalize(:ping, params) do
     case Map.get(params, :echo, "") do
@@ -406,14 +428,15 @@ defmodule Svmm.Agents.Command do
          true <- format == "" or Regex.match?(@format, format),
          cap when is_integer(cap) and cap >= 0 and cap <= @max_bytes <-
            Map.get(params, :capacity_bytes, 0),
-         true <- op == :clone or cap > 0,
+         true <- op in [:clone, :download] or cap > 0,
          backing when is_binary(backing) <- Map.get(params, :backing, ""),
          true <-
            backing == "" or (op == :create and (path?(backing) or Regex.match?(@word, backing))),
          new_name when is_binary(new_name) <- Map.get(params, :new_name, ""),
          true <- op != :clone or Regex.match?(@word, new_name),
          new_pool when is_binary(new_pool) <- Map.get(params, :new_pool, ""),
-         true <- new_pool == "" or Regex.match?(@word, new_pool) do
+         true <- new_pool == "" or Regex.match?(@word, new_pool),
+         {:ok, download} <- download_params(op, format, params) do
       {:ok,
        %{
          op: op,
@@ -424,7 +447,8 @@ defmodule Svmm.Agents.Command do
          backing: backing,
          new_name: new_name,
          new_pool: new_pool
-       }}
+       }
+       |> Map.merge(download)}
     else
       _ -> {:error, :invalid_params}
     end

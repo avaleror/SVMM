@@ -269,7 +269,12 @@ defmodule Svmm.Grpc.CommandEncoderTest do
     assert {:ok, %{op: :OP_ADD, source_dir: "/srv", target: "d", readonly: true}} =
              Events.parse_change_filesystem(ev)
 
-    for {op, wire} <- [create: :OP_CREATE, resize: :OP_RESIZE, clone: :OP_CLONE] do
+    for {op, wire} <- [
+          create: :OP_CREATE,
+          resize: :OP_RESIZE,
+          clone: :OP_CLONE,
+          download: :OP_DOWNLOAD
+        ] do
       assert {:ok, ev} =
                encode(:change_volume, %{
                  op: op,
@@ -279,12 +284,35 @@ defmodule Svmm.Grpc.CommandEncoderTest do
                  capacity_bytes: 5,
                  backing: "",
                  new_name: "w",
-                 new_pool: "q"
+                 new_pool: "q",
+                 url: "",
+                 sha256: "",
+                 max_bytes: 0
                })
 
       assert {:ok, %{op: ^wire, pool: "p", capacity_bytes: 5, new_name: "w"}} =
                Events.parse_change_volume(ev)
     end
+
+    assert {:ok, ev} =
+             encode(:change_volume, %{
+               op: :download,
+               pool: "p",
+               name: "d.iso",
+               format: "iso",
+               capacity_bytes: 0,
+               backing: "",
+               new_name: "",
+               new_pool: "",
+               url: "https://example.com/d.iso",
+               sha256: String.duplicate("a", 64),
+               max_bytes: 99
+             })
+
+    assert {:ok, %{url: "https://example.com/d.iso", max_bytes: 99, format: "iso"} = cmd} =
+             Events.parse_change_volume(ev)
+
+    assert cmd.sha256 == String.duplicate("a", 64)
   end
 
   test "snapshot, autostart and undefine commands" do

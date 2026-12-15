@@ -100,7 +100,7 @@ defmodule SvmmWeb.ResourceComponents do
             id={"#{@id}-#{net.name}-detail"}
             class="hidden bg-base-200/30"
           >
-            <td colspan="9" class="px-4 py-3">
+            <td colspan="8" class="px-4 py-3">
               <dl class="grid gap-x-6 gap-y-1 text-xs sm:grid-cols-2">
                 <div>
                   <dt class="inline text-base-content/60">UUID:</dt><dd class="inline font-mono">
@@ -391,6 +391,124 @@ defmodule SvmmWeb.ResourceComponents do
   end
 
   attr :id, :string, required: true
+  attr :agent_id, :string, required: true
+
+  attr :pools, :list,
+    required: true,
+    doc: "the pools of the connection; only file pools are offered"
+
+  @doc """
+  The form that has the agent download an ISO or an image into a pool (event "image_download").
+  Only active pools that keep files (directory, `fs`, NFS) are offered, each with where it is, whether
+  it is shared and how much room it has.
+  """
+  def image_download_form(assigns) do
+    assigns = assign(assigns, :options, Enum.map(file_pools(assigns.pools), &pool_option/1))
+
+    ~H"""
+    <details
+      :if={@options != []}
+      phx-mounted={JS.ignore_attributes(["open"])}
+      id={@id}
+      class="mt-3 rounded-xl border border-base-300 p-3"
+    >
+      <summary class="cursor-pointer text-sm font-medium">Download an ISO or an image</summary>
+      <p class="mt-2 text-xs text-base-content/60">
+        The host fetches the file itself (https only, never from a private address) into the pool you
+        choose, checks its SHA-256 and that it really is the format you say, and refuses a qcow2
+        that points to other files. On a shared pool (NFS) every host that mounts it sees the file.
+      </p>
+      <.form
+        for={to_form(%{"agent" => @agent_id, "format" => "iso"}, as: :image)}
+        id={"#{@id}-form"}
+        phx-submit="image_download"
+        class="mt-3 grid gap-x-4 gap-y-2 sm:grid-cols-2"
+      >
+        <input type="hidden" name="image[agent]" value={@agent_id} />
+        <label class="text-sm">
+          Store it in
+          <select
+            name="image[pool]"
+            id={"#{@id}-pool"}
+            class="mt-1 block w-full rounded-md border border-base-300 bg-base-100 px-2 py-1"
+          >
+            <option :for={{label, value} <- @options} value={value}>{label}</option>
+          </select>
+        </label>
+        <label class="text-sm">
+          Kind of file
+          <select
+            name="image[format]"
+            id={"#{@id}-format"}
+            class="mt-1 block w-full rounded-md border border-base-300 bg-base-100 px-2 py-1"
+          >
+            <option value="iso">ISO (CD/DVD image)</option>
+            <option value="qcow2">qcow2 disk image</option>
+            <option value="raw">raw disk image</option>
+          </select>
+        </label>
+        <label class="text-sm sm:col-span-2">
+          Address (https)
+          <input
+            type="url"
+            name="image[url]"
+            id={"#{@id}-url"}
+            required
+            placeholder="https://mirror.example.org/debian-13.iso"
+            class="mt-1 block w-full rounded-md border border-base-300 bg-base-100 px-2 py-1"
+          />
+        </label>
+        <label class="text-sm">
+          Name of the volume
+          <input
+            type="text"
+            name="image[name]"
+            id={"#{@id}-name"}
+            required
+            autocomplete="off"
+            placeholder="debian-13.iso"
+            class="mt-1 block w-full rounded-md border border-base-300 bg-base-100 px-2 py-1"
+          />
+        </label>
+        <label class="text-sm">
+          SHA-256 (required)
+          <input
+            type="text"
+            name="image[sha256]"
+            id={"#{@id}-sha256"}
+            required
+            autocomplete="off"
+            pattern="[0-9a-fA-F]{64}"
+            class="mt-1 block w-full rounded-md border border-base-300 bg-base-100 px-2 py-1 font-mono text-xs"
+          />
+        </label>
+        <div class="sm:col-span-2">
+          <button
+            type="submit"
+            id={"#{@id}-submit"}
+            class="rounded-md border border-primary bg-primary px-3 py-1 text-sm text-primary-content"
+          >
+            Download
+          </button>
+        </div>
+      </.form>
+    </details>
+    """
+  end
+
+  @file_pool_types ~w(dir fs netfs)
+
+  @doc "The pools a file can be downloaded into: active and keeping files in a directory."
+  @spec file_pools([map()]) :: [map()]
+  def file_pools(pools), do: Enum.filter(pools, &(&1.active and &1.type in @file_pool_types))
+
+  defp pool_option(pool) do
+    where = if Svmm.Storage.shared?(pool), do: "shared", else: "local"
+    free = Format.bytes(max(pool.capacity_bytes - pool.allocation_bytes, 0))
+    {"#{pool.name} (#{pool.type}, #{where}, #{blank(pool.path)}, #{free} free)", pool.name}
+  end
+
+  attr :id, :string, required: true
   attr :pools, :list, required: true
   # Pool name => the VMs with a disk in it.
   attr :users, :map, default: %{}
@@ -418,6 +536,7 @@ defmodule SvmmWeb.ResourceComponents do
             <th class="px-4 py-2">Name</th>
             <th class="px-4 py-2">State</th>
             <th class="px-4 py-2">Type</th>
+            <th class="px-4 py-2">Where</th>
             <th class="px-4 py-2">Path</th>
             <th class="px-4 py-2">Used</th>
             <th class="px-4 py-2 text-right">Volumes</th>
@@ -431,6 +550,11 @@ defmodule SvmmWeb.ResourceComponents do
               <.active_badge active={pool.active} autostart={pool.autostart} />
             </td>
             <td class="px-4 py-2">{blank(pool.type)}</td>
+            <td class="px-4 py-2" id={"#{@id}-#{pool.name}-where"}>
+              <span class={[Svmm.Storage.shared?(pool) && "font-medium text-info"]}>
+                {if Svmm.Storage.shared?(pool), do: "shared", else: "local"}
+              </span>
+            </td>
             <td class="px-4 py-2 font-mono text-xs">{blank(pool.path)}</td>
             <td class="px-4 py-2">
               <.usage_bar
@@ -454,7 +578,7 @@ defmodule SvmmWeb.ResourceComponents do
             id={"#{@id}-#{pool.name}-detail"}
             class="hidden bg-base-200/30"
           >
-            <td colspan="8" class="px-4 py-3">
+            <td colspan="9" class="px-4 py-3">
               <div
                 :if={@manage and @agent_id}
                 id={"#{@id}-#{dom_name(pool.name)}-actions"}
