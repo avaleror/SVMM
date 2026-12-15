@@ -2,6 +2,8 @@ defmodule SvmmWeb.HostLive.Index do
   @moduledoc "All hosts with liveness, connection types and capacity."
   use SvmmWeb, :live_view
 
+  on_mount {SvmmWeb.ListFilters, :hosts}
+
   alias Svmm.Inventory
   alias Svmm.Inventory.Query
   alias SvmmWeb.Format
@@ -34,10 +36,8 @@ defmodule SvmmWeb.HostLive.Index do
 
   @impl true
   def handle_event("filter", %{"filters" => filters}, socket) do
-    {:noreply, push_patch(socket, to: ~p"/hosts?#{reject_blank(filters)}")}
+    {:noreply, push_patch(socket, to: SvmmWeb.ListFilters.hosts_path(filters))}
   end
-
-  defp reject_blank(map), do: map |> Enum.reject(fn {_k, v} -> v in [nil, ""] end) |> Map.new()
 
   defp load(socket) do
     now = DateTime.utc_now()
@@ -66,6 +66,8 @@ defmodule SvmmWeb.HostLive.Index do
         title="Hosts"
         subtitle={"#{@shown} of #{@total} hosts. A host is alive when an agent has been heard from recently."}
       />
+
+      <SvmmWeb.ListFilters.scope_chips chips={@scope_chips} />
 
       <form id="host-filters" phx-change="filter" class="mb-4 flex flex-wrap items-end gap-3">
         <div>

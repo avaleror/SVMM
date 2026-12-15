@@ -40,6 +40,7 @@ defmodule SvmmWeb.Permissions do
   }
 
   @admin_events %{
+    SvmmWeb.ClusterLive.Show => ~w(move_to_default),
     SvmmWeb.ClusterLive.Index => ~w(create edit cancel_edit rename delete),
     SvmmWeb.HostLive.Show => ~w(assign fencing_save fencing_remove fencing_status fencing_power),
     SvmmWeb.UserLive.Index => :all

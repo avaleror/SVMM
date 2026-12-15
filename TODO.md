@@ -233,6 +233,8 @@ CI runs on all three repos (2026-12-10). Actions are on the current majors (chec
 - [ ] Capabilities for every guest architecture and machine type (done in the agent: `guests` and `guest_machines`); the UI does not use them yet to offer other architectures when creating a VM
 - [x] REST API for virtual networks (create, start, stop, delete, autostart)
 - [ ] A way to check that networks and pools match across a cluster
+- [x] Cluster page lists its hosts (state, VMs, CPUs, memory, vhostmd) with links to the VM list filtered by cluster and by host; an admin moves a host to Default after a confirmation. List filters live in the URL (`SvmmWeb.ListFilters`, one builder for every link, a removable chip per cluster or host). The old link `?filters[cluster]=` from the cluster page never filtered (the lists read `?cluster=`); fixed.
+- [ ] Try to fix configuration errors from the cluster page (not built, design only): make a network or storage pool the same on every host (define the missing network, start the inactive one, create the pool), as a preview of what will be done and then commands through the scheduler; also bring a host back to health. Findings that cannot be fixed by SVMM stay as advice.
 - [ ] Rate-limit failed token authentication; JWT/OIDC to replace API tokens; token scopes narrower than a role
 
 ## Found on the real libvirt host (see architecture §21.21)

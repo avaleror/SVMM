@@ -9,6 +9,7 @@ defmodule SvmmWeb.ClusterLive.Show do
   alias Svmm.{ClusterCheck, Inventory}
   alias Svmm.Auth.Policy
   alias SvmmWeb.Format
+  alias SvmmWeb.ListFilters
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
@@ -19,6 +20,7 @@ defmodule SvmmWeb.ClusterLive.Show do
            socket
            |> assign(cluster: cluster, page_title: cluster.name)
            |> assign(:operate?, Policy.allowed?(socket.assigns.principal, :operate))
+           |> assign(:admin?, Policy.allowed?(socket.assigns.principal, :admin))
            |> load()}
         else
           {:ok, not_found(socket)}
@@ -39,6 +41,26 @@ defmodule SvmmWeb.ClusterLive.Show do
   def handle_info(:reload, socket), do: {:noreply, load(socket)}
 
   @impl true
+  def handle_event("move_to_default", %{"uuid" => uuid}, socket) do
+    cluster = socket.assigns.cluster
+
+    cond do
+      not socket.assigns.admin? ->
+        {:noreply, put_flash(socket, :error, "Only an administrator can move a host.")}
+
+      cluster.id == Svmm.Topology.default_cluster_id() ->
+        {:noreply, socket}
+
+      not Enum.any?(socket.assigns.members, &(&1.host.uuid == uuid)) ->
+        {:noreply, put_flash(socket, :error, "That host is not in this cluster.")}
+
+      true ->
+        # Without a Default cluster (switched off) the host becomes unassigned.
+        :ok = Inventory.assign_host(uuid, Svmm.Topology.ensure_default_cluster())
+        {:noreply, socket |> put_flash(:info, "Host moved to the Default cluster.") |> load()}
+    end
+  end
+
   def handle_event("adopt_all", _params, socket) do
     {:ok, n} =
       Inventory.adopt_cluster(socket.assigns.cluster.id, socket.assigns.current_user.username)
@@ -54,12 +76,43 @@ defmodule SvmmWeb.ClusterLive.Show do
     externals =
       Enum.count(Inventory.list_vms(), &(&1.cluster_id == id and &1.origin == :external))
 
+    members = for h <- Map.values(hosts), h.cluster_id == id, do: h
+    vms = Enum.filter(Inventory.list_vms(), &(&1.cluster_id == id))
+
     assign(socket,
       findings: findings,
       externals: externals,
+      members:
+        members
+        |> Enum.sort_by(&String.downcase(&1.hostname || &1.uuid))
+        |> Enum.map(&member(&1, vms)),
+      vm_total: length(vms),
       resources: Svmm.ClusterResources.for_cluster(id),
       host_names: host_names(hosts)
     )
+  end
+
+  # A host of the cluster with the VMs on it: how many, and how many SVMM manages.
+  defp member(host, vms) do
+    own = Enum.filter(vms, &(&1.host_uuid == host.uuid))
+
+    %{
+      host: host,
+      name: host.hostname |> blank_to(host.uuid),
+      vms: length(own),
+      managed: Enum.count(own, &(&1.origin == :managed)),
+      vhostmd: Svmm.Vhostmd.status(host)
+    }
+  end
+
+  defp vhostmd_text(:ready), do: "ready"
+  defp vhostmd_text({:not_ready, _reason, text}), do: text
+  defp vhostmd_text(:unknown), do: "unknown"
+
+  defp move_confirm(m) do
+    "Move #{m.name} to the Default cluster? It has #{m.managed} managed VM(s) (#{m.vms} in all). " <>
+      "The VMs stay on the host and stay visible, but the cluster features stop applying to it: " <>
+      "no checks and no automatic placement."
   end
 
   defp host_names(hosts),
@@ -99,6 +152,85 @@ defmodule SvmmWeb.ClusterLive.Show do
         no checks, no automatic placement and no migration. Create a VM here by choosing its host.
       </p>
 
+      <section id="cluster-hosts" class="mt-2 mb-6" aria-labelledby="cluster-hosts-title">
+        <div class="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+          <h2
+            id="cluster-hosts-title"
+            class="text-sm font-semibold uppercase tracking-wide text-base-content/60"
+          >
+            Hosts
+          </h2>
+          <.link
+            id="cluster-vms-link"
+            navigate={ListFilters.vms_path(%{"cluster" => @cluster.id})}
+            class="text-sm text-primary hover:underline"
+          >
+            {@vm_total} VM(s) in this cluster &rarr;
+          </.link>
+        </div>
+        <.empty_state
+          :if={@members == []}
+          id="cluster-hosts-empty"
+          message="No host in this cluster."
+        />
+        <div :if={@members != []} class="overflow-x-auto rounded-xl border border-base-300">
+          <table class="w-full text-sm" id="cluster-hosts-table">
+            <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/60">
+              <tr>
+                <th class="px-4 py-2">Host</th>
+                <th class="px-4 py-2">State</th>
+                <th class="px-4 py-2 text-right">VMs</th>
+                <th class="px-4 py-2 text-right">CPUs</th>
+                <th class="px-4 py-2 text-right">Memory</th>
+                <th class="px-4 py-2">vhostmd</th>
+                <th
+                  :if={@admin? and @cluster.id != Svmm.Topology.default_cluster_id()}
+                  class="px-4 py-2"
+                >
+                </th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-base-300">
+              <tr :for={m <- @members} id={"cluster-host-#{m.host.uuid}"}>
+                <td class="px-4 py-2 font-medium">
+                  <.link navigate={~p"/hosts/#{m.host.uuid}"} class="hover:underline">{m.name}</.link>
+                </td>
+                <td class="px-4 py-2">
+                  <.alive_badge alive={m.host.alive?} goodbye={m.host.goodbye} />
+                </td>
+                <td class="px-4 py-2 text-right tabular-nums">
+                  <.link
+                    id={"cluster-host-vms-#{m.host.uuid}"}
+                    navigate={ListFilters.vms_path(%{"host" => m.host.uuid})}
+                    class="hover:underline"
+                  >
+                    {m.vms}
+                  </.link>
+                </td>
+                <td class="px-4 py-2 text-right tabular-nums">{m.host.cpu_count}</td>
+                <td class="px-4 py-2 text-right tabular-nums">{Format.bytes(m.host.memory_bytes)}</td>
+                <td class="px-4 py-2 text-base-content/70">{vhostmd_text(m.vhostmd)}</td>
+                <td
+                  :if={@admin? and @cluster.id != Svmm.Topology.default_cluster_id()}
+                  class="px-4 py-2 text-right"
+                >
+                  <button
+                    type="button"
+                    id={"move-#{m.host.uuid}"}
+                    phx-click="move_to_default"
+                    phx-value-uuid={m.host.uuid}
+                    data-confirm={move_confirm(m)}
+                    class="rounded-md border border-base-300 px-3 py-1 hover:bg-base-200"
+                  >
+                    Move to Default
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
       <div
         :if={@externals > 0}
         id="externals"
@@ -107,7 +239,7 @@ defmodule SvmmWeb.ClusterLive.Show do
         <span>
           {@externals} VM(s) of this cluster were not made by SVMM.
           <.link
-            navigate={~p"/vms?filters[cluster]=#{@cluster.id}&filters[origin]=external"}
+            navigate={ListFilters.vms_path(%{"cluster" => @cluster.id, "origin" => "external"})}
             class="underline"
           >
             Show them

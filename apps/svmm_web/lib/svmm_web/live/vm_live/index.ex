@@ -2,6 +2,8 @@ defmodule SvmmWeb.VmLive.Index do
   @moduledoc "All VMs, filterable and sortable, with totals per state."
   use SvmmWeb, :live_view
 
+  on_mount {SvmmWeb.ListFilters, :vms}
+
   alias Svmm.Inventory
   alias Svmm.Inventory.Query
   alias SvmmWeb.Format
@@ -49,15 +51,8 @@ defmodule SvmmWeb.VmLive.Index do
     {:noreply, push_patch(socket, to: vms_path(socket.assigns.filters, {col, dir}))}
   end
 
-  defp vms_path(filters, {col, dir}) do
-    params =
-      filters
-      |> Enum.reject(fn {_k, v} -> v in [nil, ""] end)
-      |> Map.new()
-      |> Map.merge(%{"sort" => col, "dir" => Atom.to_string(dir)})
-
-    ~p"/vms?#{params}"
-  end
+  defp vms_path(filters, {col, dir}),
+    do: SvmmWeb.ListFilters.vms_path(filters, %{"sort" => col, "dir" => Atom.to_string(dir)})
 
   defp load(socket) do
     principal = socket.assigns.principal
@@ -134,6 +129,8 @@ defmodule SvmmWeb.VmLive.Index do
           <.state_badge state={state} /> <span class="tabular-nums">{count}</span>
         </span>
       </div>
+
+      <SvmmWeb.ListFilters.scope_chips chips={@scope_chips} />
 
       <form id="vm-filters" phx-change="filter" class="mb-4 flex flex-wrap items-end gap-3">
         <div>
