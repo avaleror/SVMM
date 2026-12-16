@@ -308,6 +308,10 @@ defmodule SvmmWeb.HostLive.Show do
           target_path: String.trim(params["target_path"] || ""),
           source_host: String.trim(params["source_host"] || ""),
           source_dir: String.trim(params["source_dir"] || ""),
+          nfs_version: nfs_version(params["nfs_version"]),
+          owner: String.trim(params["owner"] || ""),
+          group: String.trim(params["group"] || ""),
+          mode: String.trim(params["mode"] || ""),
           autostart: params["autostart"] == "true",
           start: params["start"] == "true"
         }
@@ -415,6 +419,10 @@ defmodule SvmmWeb.HostLive.Show do
       _ -> {:noreply, put_flash(socket, :error, "That action is not available right now.")}
     end
   end
+
+  defp nfs_version("3"), do: 3
+  defp nfs_version("4"), do: 4
+  defp nfs_version(_), do: 0
 
   defp change_volume(socket, v, params) do
     %{"agent" => agent, "pool" => pool} = v

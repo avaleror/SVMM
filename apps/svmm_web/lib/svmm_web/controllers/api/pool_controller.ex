@@ -13,7 +13,8 @@ defmodule SvmmWeb.API.PoolController do
 
   @doc """
   Defines a storage pool on a connection: `{"name", "type": "dir"|"netfs", "target_path",
-  "source_host", "source_dir", "autostart", "start"}`. Answers 202 with the command.
+  "source_host", "source_dir", "nfs_version" (3 or 4), "owner", "group", "mode", "autostart",
+  "start"}`. Answers 202 with the command.
   """
   def create(conn, %{"agent_id" => agent_id} = params) do
     conn = audit(conn, "pool.create", "#{agent_id}/#{params["name"]}", %{type: params["type"]})
@@ -29,6 +30,10 @@ defmodule SvmmWeb.API.PoolController do
              target_path: params["target_path"],
              source_host: params["source_host"] || "",
              source_dir: params["source_dir"] || "",
+             nfs_version: params["nfs_version"] || 0,
+             owner: params["owner"] || "",
+             group: params["group"] || "",
+             mode: params["mode"] || "",
              autostart: params["autostart"] == true,
              start: params["start"] == true
            }) do

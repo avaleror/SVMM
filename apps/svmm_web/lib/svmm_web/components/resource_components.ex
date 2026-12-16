@@ -374,6 +374,19 @@ defmodule SvmmWeb.ResourceComponents do
           placeholder="nas.example.org"
         />
         <.input field={@form[:source_dir]} label="NFS export (NFS only)" placeholder="/export/vms" />
+        <.input
+          field={@form[:nfs_version]}
+          type="select"
+          label="NFS version (NFS only)"
+          options={[{"Let the mount choose", ""}, {"NFSv3", "3"}, {"NFSv4", "4"}]}
+        />
+        <.input
+          field={@form[:owner]}
+          label="Owner of the directory (numeric, optional)"
+          placeholder="107"
+        />
+        <.input field={@form[:group]} label="Group (numeric, optional)" placeholder="107" />
+        <.input field={@form[:mode]} label="Mode (octal, optional)" placeholder="0755" />
         <div class="flex flex-wrap items-center gap-x-6 sm:col-span-2">
           <.input field={@form[:autostart]} type="checkbox" label="Autostart" />
           <.input field={@form[:start]} type="checkbox" label="Start now" />

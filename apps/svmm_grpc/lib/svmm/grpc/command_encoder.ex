@@ -105,6 +105,10 @@ defmodule Svmm.Grpc.CommandEncoder do
       target_path: params.target_path,
       source_host: params.source_host,
       source_dir: params.source_dir,
+      nfs_version: params.nfs_version,
+      owner: params.owner,
+      group: params.group,
+      mode: params.mode,
       autostart: params.autostart,
       start: params.start
     }

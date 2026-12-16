@@ -159,6 +159,10 @@ defmodule SvmmWeb.PoolManageLiveTest do
         "target_path" => "/mnt/share",
         "source_host" => "nas.lan",
         "source_dir" => "/export",
+        "nfs_version" => "3",
+        "owner" => " 107 ",
+        "group" => "107",
+        "mode" => "0770",
         "autostart" => "true",
         "start" => "false"
       }
@@ -173,6 +177,10 @@ defmodule SvmmWeb.PoolManageLiveTest do
              target_path: "/mnt/share",
              source_host: "nas.lan",
              source_dir: "/export",
+             nfs_version: 3,
+             owner: "107",
+             group: "107",
+             mode: "0770",
              autostart: true,
              start: false
            } = params

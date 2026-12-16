@@ -196,12 +196,25 @@ defmodule Svmm.Grpc.CommandEncoderTest do
                target_path: "/mnt/p",
                source_host: "nas",
                source_dir: "/e",
+               nfs_version: 3,
+               owner: "107",
+               group: "107",
+               mode: "0770",
                autostart: true,
                start: true
              })
 
     assert {:ok,
-            %{name: "p", type: :TYPE_NETFS, source_host: "nas", autostart: true, start: true}} =
+            %{
+              name: "p",
+              type: :TYPE_NETFS,
+              source_host: "nas",
+              nfs_version: 3,
+              owner: "107",
+              mode: "0770",
+              autostart: true,
+              start: true
+            }} =
              Events.parse_create_pool(ev)
 
     for {op, wire} <- [

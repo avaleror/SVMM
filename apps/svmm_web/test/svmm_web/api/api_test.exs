@@ -816,6 +816,24 @@ defmodule SvmmWeb.APITest do
         "start" => true
       }
 
+      assert call(
+               conn,
+               :post,
+               base,
+               secret,
+               Map.merge(body, %{"nfs_version" => 3, "owner" => "107", "mode" => "0770"})
+             ).status == 202
+
+      assert_receive {:sent, ^agent,
+                      %{
+                        action: :create_pool,
+                        params: %{nfs_version: 3, owner: "107", mode: "0770"}
+                      }}
+
+      for bad <- [%{"nfs_version" => 5}, %{"owner" => "qemu"}, %{"mode" => "rwx"}] do
+        assert call(conn, :post, base, secret, Map.merge(body, bad)).status == 422
+      end
+
       assert call(conn, :post, base, secret, body).status == 202
 
       assert_receive {:sent, ^agent,

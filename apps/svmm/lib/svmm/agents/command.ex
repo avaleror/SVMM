@@ -31,7 +31,9 @@ defmodule Svmm.Agents.Command do
     * `:network_action` - `name` and `op` (`:start`, `:stop`, `:delete`, `:autostart_on` or
       `:autostart_off`); acts on a virtual network. Deleting an active one is refused by the agent.
     * `:create_pool` - `name`, `type` (`:dir` or `:netfs`), `target_path` (absolute), `source_host` and
-      `source_dir` (NFS only), `autostart`, `start` (booleans, default `false`); defines a storage pool.
+      `source_dir` and `nfs_version` (`3` or `4`; NFS only, default 0 = the mount negotiates),
+      `owner`, `group` (numeric ids) and `mode` (octal, e.g. "0755") of the target directory (all optional),
+      `autostart`, `start` (booleans, default `false`); defines a storage pool.
     * `:pool_action` - `name` and `op` (`:start`, `:stop`, `:delete`, `:autostart_on`, `:autostart_off` or
       `:refresh`), `delete_volumes` (boolean, default `false`, with `:delete`). The agent refuses to
       delete a pool a VM has a disk in.
@@ -164,6 +166,21 @@ defmodule Svmm.Agents.Command do
 
   def build(_id, action, _params) when action in @actions, do: {:error, :invalid_params}
   def build(_id, _action, _params), do: {:error, :unknown_action}
+
+  # Owner and group are numeric ids, the mode is octal; all optional.
+  defp pool_permissions(params) do
+    owner = Map.get(params, :owner, "")
+    group = Map.get(params, :group, "")
+    mode = Map.get(params, :mode, "")
+
+    with true <- is_binary(owner) and (owner == "" or Regex.match?(~r/^\d{1,10}$/, owner)),
+         true <- is_binary(group) and (group == "" or Regex.match?(~r/^\d{1,10}$/, group)),
+         true <- is_binary(mode) and (mode == "" or Regex.match?(~r/^0?[0-7]{3,4}$/, mode)) do
+      {:ok, %{owner: owner, group: group, mode: mode}}
+    else
+      _ -> :error
+    end
+  end
 
   # A download names a https URL (no password in it), the SHA-256 the file must have and what the
   # file is. The agent checks all of it again; refusing here saves a round trip.
@@ -309,12 +326,15 @@ defmodule Svmm.Agents.Command do
          true <- dir == "" or path?(dir),
          true <- type == :netfs or (host == "" and dir == ""),
          true <- type == :dir or (host != "" and dir != ""),
+         nfs when nfs in [0, 3, 4] <- Map.get(params, :nfs_version, 0),
+         true <- type == :netfs or nfs == 0,
+         {:ok, perms} <- pool_permissions(params),
          {:ok, flags} <- booleans(params, [:autostart, :start]) do
       {:ok,
-       Map.merge(
-         %{name: name, type: type, target_path: target, source_host: host, source_dir: dir},
-         flags
-       )}
+       %{name: name, type: type, target_path: target, source_host: host, source_dir: dir}
+       |> Map.put(:nfs_version, nfs)
+       |> Map.merge(perms)
+       |> Map.merge(flags)}
     else
       _ -> {:error, :invalid_params}
     end

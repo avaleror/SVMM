@@ -548,3 +548,41 @@ defmodule Svmm.Agents.CommandTest do
     end
   end
 end
+
+defmodule Svmm.Agents.CommandPoolOptionsTest do
+  use ExUnit.Case, async: true
+
+  alias Svmm.Agents.Command
+
+  @nfs %{name: "nas", type: :netfs, target_path: "/mnt/nas", source_host: "h", source_dir: "/e"}
+
+  test "an NFS pool may name its version and the permissions of the target directory" do
+    assert {:ok, %{params: %{nfs_version: 0, owner: "", group: "", mode: ""}}} =
+             Command.build("c", :create_pool, @nfs)
+
+    assert {:ok, %{params: %{nfs_version: 3, owner: "107", group: "7", mode: "0770"}}} =
+             Command.build(
+               "c",
+               :create_pool,
+               Map.merge(@nfs, %{nfs_version: 3, owner: "107", group: "7", mode: "0770"})
+             )
+  end
+
+  test "a version or permission that makes no sense is refused" do
+    for bad <- [
+          %{nfs_version: 5},
+          %{nfs_version: "3"},
+          %{owner: "qemu"},
+          %{group: "-1"},
+          %{mode: "rwx"},
+          %{mode: "0789"},
+          %{owner: 107}
+        ] do
+      assert {:error, :invalid_params} = Command.build("c", :create_pool, Map.merge(@nfs, bad)),
+             inspect(bad)
+    end
+
+    dir = %{name: "d", type: :dir, target_path: "/srv/d", nfs_version: 3}
+    assert {:error, :invalid_params} = Command.build("c", :create_pool, dir)
+  end
+end
