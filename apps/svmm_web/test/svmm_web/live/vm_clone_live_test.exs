@@ -124,7 +124,9 @@ defmodule SvmmWeb.VmCloneLiveTest do
         }
       })
 
-    assert_redirect(view, ~p"/vms/#{agent}/#{new_uuid}")
+    # The agent answers before it reports the new VM: the page waits for it.
+    add_vm(agent, new_uuid, "the-copy", :shutoff)
+    assert_redirect(view, ~p"/vms/#{agent}/#{new_uuid}", 2000)
   end
 
   test "a name that is taken is refused without sending anything", %{conn: conn} = ctx do

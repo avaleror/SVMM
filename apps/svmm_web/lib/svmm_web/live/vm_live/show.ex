@@ -94,6 +94,12 @@ defmodule SvmmWeb.VmLive.Show do
   @impl true
   def handle_info(:reload, socket), do: {:noreply, load(socket)}
 
+  def handle_info({:go_to_clone, tries}, %{assigns: %{clone_uuid: uuid}} = socket)
+      when is_binary(uuid),
+      do: {:noreply, go_to_clone(socket, tries)}
+
+  def handle_info({:go_to_clone, _tries}, socket), do: {:noreply, socket}
+
   # The agent's answer to a saved XML edit.
   def handle_info({:command_updated, %{id: id, status: status} = record}, socket)
       when status != :pending do
@@ -144,13 +150,26 @@ defmodule SvmmWeb.VmLive.Show do
 
     socket
     |> put_flash(:info, text)
-    |> push_navigate(to: ~p"/vms/#{socket.assigns.agent_id}/#{socket.assigns.clone_uuid}")
+    |> go_to_clone(0)
   end
 
   defp clone_result(socket, record) do
     socket
     |> assign(clone_command: nil, clone_uuid: nil)
     |> put_flash(:error, "The VM was not cloned: " <> (failure_text(record) || "no answer."))
+  end
+
+  # The agent answers before it reports the new VM, so the page of the clone may not exist yet:
+  # wait for it (up to 10 s) rather than land on "VM not found".
+  defp go_to_clone(socket, tries) do
+    %{agent_id: agent_id, clone_uuid: uuid} = socket.assigns
+
+    if tries >= 20 or Inventory.get_vm(agent_id, uuid) != nil do
+      push_navigate(socket, to: ~p"/vms/#{agent_id}/#{uuid}")
+    else
+      Process.send_after(self(), {:go_to_clone, tries + 1}, 500)
+      socket
+    end
   end
 
   defp deleted_text(name, data) do
@@ -298,13 +317,15 @@ defmodule SvmmWeb.VmLive.Show do
   defp snapshot_result(socket, %{action: action, status: :ok}) when action in @snapshot_actions,
     do: put_flash(socket, :info, "#{action_label(%{action: action})}: done.")
 
-  defp snapshot_result(socket, %{action: action} = record) when action in @snapshot_actions,
-    do:
-      put_flash(
-        socket,
-        :error,
-        "#{action_label(%{action: action})} failed: " <> (failure_text(record) || "no answer.")
-      )
+  # A command still running (progress updates) is not a failure.
+  defp snapshot_result(socket, %{action: action, status: status} = record)
+       when action in @snapshot_actions and status in [:error, :timeout],
+       do:
+         put_flash(
+           socket,
+           :error,
+           "#{action_label(%{action: action})} failed: " <> (failure_text(record) || "no answer.")
+         )
 
   defp snapshot_result(socket, _record), do: socket
 

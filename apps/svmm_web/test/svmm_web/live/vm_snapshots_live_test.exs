@@ -199,6 +199,29 @@ defmodule SvmmWeb.VmSnapshotsLiveTest do
                     %{action: :delete_snapshot, params: %{name: "base", with_children: true}}}
   end
 
+  test "a progress update of a running snapshot command is not shown as a failure",
+       %{conn: conn} = ctx do
+    vm(ctx, %{snapshot_count: 1, state: :shutoff})
+    snapshots(ctx, [{"ext", "", "external"}])
+    {:ok, view, _} = open(conn, ctx)
+
+    view |> form("#revert-ext") |> render_submit()
+    assert_receive {:sent, agent, %{action: :revert_snapshot} = cmd}
+
+    :ok =
+      Svmm.Agents.Commands.progress(cmd.id, agent, %{
+        message: "Working",
+        step: "x",
+        percent: 10,
+        step_index: 1,
+        step_count: 2
+      })
+
+    refute render(view) =~ "no answer"
+    :ok = Svmm.Agents.Commands.complete(cmd.id, agent, %{status: :ok, data: %{}})
+    assert render(view) =~ "done"
+  end
+
   test "an external snapshot is refused while the VM runs", %{conn: conn} = ctx do
     vm(ctx, %{snapshot_count: 1, state: :running})
     snapshots(ctx, [{"ext", "", "external"}])
