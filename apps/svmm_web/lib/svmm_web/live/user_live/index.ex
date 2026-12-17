@@ -38,7 +38,7 @@ defmodule SvmmWeb.UserLive.Index do
   end
 
   defp top_role(%{roles: roles}),
-    do: Policy.principal(%{username: "", roles: roles}).role || "viewer"
+    do: Policy.principal(%{username: "", roles: roles, clusters: []}).role || "viewer"
 
   @impl true
   def handle_info(:reload, socket), do: {:noreply, load(socket)}

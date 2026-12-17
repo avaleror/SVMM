@@ -351,30 +351,33 @@ defmodule Svmm.ClusterCheck do
   defp bridge_findings(views, uses) do
     wanted = uses |> Enum.flat_map(& &1.bridges) |> Enum.uniq()
 
-    Enum.flat_map(wanted, fn bridge ->
-      present =
-        for v <- views, i <- v.interfaces, i.name == bridge and i.kind == "bridge", do: {v, i}
+    Enum.flat_map(wanted, &bridge_findings(&1, views, uses))
+  end
 
-      missing = views -- Enum.map(present, &elem(&1, 0))
-      stuck = vms_using(uses, :bridges, bridge, missing)
+  defp bridge_findings(bridge, views, uses) do
+    present =
+      for v <- views, i <- v.interfaces, i.name == bridge and i.kind == "bridge", do: {v, i}
 
-      missing_f =
-        if missing == [] or v_without_interfaces?(missing) do
-          []
-        else
-          [
-            finding(
-              if(stuck == [], do: :warning, else: :error),
-              :bridge_missing,
-              bridge,
-              "Bridge #{bridge} does not exist on #{names(missing)}." <> stuck_text(stuck),
-              Enum.map(missing, & &1.uuid)
-            )
-          ]
-        end
+    missing = views -- Enum.map(present, &elem(&1, 0))
+    stuck = vms_using(uses, :bridges, bridge, missing)
 
-      missing_f ++ bridge_state_findings(bridge, present)
-    end)
+    bridge_missing(bridge, missing, stuck) ++ bridge_state_findings(bridge, present)
+  end
+
+  defp bridge_missing(bridge, missing, stuck) do
+    if missing == [] or v_without_interfaces?(missing) do
+      []
+    else
+      [
+        finding(
+          if(stuck == [], do: :warning, else: :error),
+          :bridge_missing,
+          bridge,
+          "Bridge #{bridge} does not exist on #{names(missing)}." <> stuck_text(stuck),
+          Enum.map(missing, & &1.uuid)
+        )
+      ]
+    end
   end
 
   # An agent that does not report host interfaces tells nothing about bridges.
@@ -427,29 +430,33 @@ defmodule Svmm.ClusterCheck do
   defp pool_findings(views) do
     names = views |> Enum.flat_map(& &1.pools) |> Enum.map(& &1.name) |> Enum.uniq()
 
-    Enum.flat_map(names, fn name ->
-      having = for v <- views, p <- v.pools, p.name == name, do: {v, p}
-      missing = views -- Enum.map(having, &elem(&1, 0))
-      shared? = Enum.any?(having, fn {_v, p} -> Svmm.Storage.shared?(p) end)
+    Enum.flat_map(names, &pool_findings(&1, views))
+  end
 
-      missing_f =
-        if missing != [] and (shared? or length(having) > 1) do
-          [
-            finding(
-              if(shared?, do: :warning, else: :info),
-              :pool_missing,
-              name,
-              "Storage pool #{name} is not defined on #{names(missing)}, but is on #{names(Enum.map(having, &elem(&1, 0)))}." <>
-                if(shared?, do: " A VM using it cannot start or move there.", else: ""),
-              Enum.map(missing, & &1.uuid)
-            )
-          ]
-        else
-          []
-        end
+  defp pool_findings(name, views) do
+    having = for v <- views, p <- v.pools, p.name == name, do: {v, p}
+    missing = views -- Enum.map(having, &elem(&1, 0))
+    shared? = Enum.any?(having, fn {_v, p} -> Svmm.Storage.shared?(p) end)
 
-      missing_f ++ pool_mismatch(name, having) ++ pool_state(name, having)
-    end)
+    pool_missing(name, having, missing, shared?) ++
+      pool_mismatch(name, having) ++ pool_state(name, having)
+  end
+
+  defp pool_missing(name, having, missing, shared?) do
+    if missing != [] and (shared? or length(having) > 1) do
+      [
+        finding(
+          if(shared?, do: :warning, else: :info),
+          :pool_missing,
+          name,
+          "Storage pool #{name} is not defined on #{names(missing)}, but is on #{names(Enum.map(having, &elem(&1, 0)))}." <>
+            if(shared?, do: " A VM using it cannot start or move there.", else: ""),
+          Enum.map(missing, & &1.uuid)
+        )
+      ]
+    else
+      []
+    end
   end
 
   defp pool_mismatch(name, having) do

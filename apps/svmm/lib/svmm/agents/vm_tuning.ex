@@ -71,11 +71,13 @@ defmodule Svmm.Agents.VmTuning do
 
   def normalize(_raw, _vcpus, _memory), do: {:error, %{tuning: "must be an object"}}
 
-  defp empty?(t),
-    do:
-      t.sockets == 0 and t.cores == 0 and t.threads == 0 and t.vcpu_pins == [] and
-        t.emulator_cpus == "" and t.iothreads == 0 and t.iothread_pins == [] and
-        t.numa_cells == [] and t.hugepage_kib == 0 and not Enum.any?(@flags, &t[&1])
+  @zero_fields [:sockets, :cores, :threads, :iothreads, :hugepage_kib]
+  @empty_lists [:vcpu_pins, :iothread_pins, :numa_cells]
+
+  defp empty?(t) do
+    Enum.all?(@zero_fields, &(t[&1] == 0)) and Enum.all?(@empty_lists, &(t[&1] == [])) and
+      t.emulator_cpus == "" and not Enum.any?(@flags, &t[&1])
+  end
 
   defp errors(t, vcpus, memory) do
     %{}
@@ -215,22 +217,19 @@ defmodule Svmm.Agents.VmTuning do
     for %{} = c <- list do
       c = Map.new(c, fn {k, v} -> {to_string(k), v} end)
 
-      memory =
-        cond do
-          c["memory_bytes"] != nil -> int(c["memory_bytes"])
-          true -> int(c["memory_mib"]) * 1_048_576
-        end
-
       %{
         id: int(c["id"], -1),
         vcpus: text(c["vcpus"]),
-        memory_bytes: memory,
+        memory_bytes: cell_memory(c),
         host_node: if(c["host_node"] in [nil, ""], do: nil, else: int(c["host_node"], -1))
       }
     end
   end
 
   defp cells(_), do: []
+
+  defp cell_memory(%{"memory_bytes" => bytes}) when bytes != nil, do: int(bytes)
+  defp cell_memory(c), do: int(c["memory_mib"]) * 1_048_576
 
   defp text(v) when is_binary(v), do: String.trim(v)
   defp text(_), do: ""

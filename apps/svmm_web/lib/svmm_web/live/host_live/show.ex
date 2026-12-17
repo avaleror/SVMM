@@ -500,12 +500,17 @@ defmodule SvmmWeb.HostLive.Show do
     vms
     |> Enum.filter(&(&1.agent_id == conn.agent_id))
     |> Enum.flat_map(fn vm ->
-      case VmDevices.parse(vm.xml) do
-        {:ok, %{disks: disks}} -> for d <- disks, d.source != "", do: {d.source, vm}
-        _ -> []
-      end
+      for d <- devices_of(vm).disks, d.source != "", do: {d.source, vm}
     end)
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  end
+
+  # The disks and interfaces of a VM's definition (none when it cannot be read).
+  defp devices_of(vm) do
+    case VmDevices.parse(vm.xml) do
+      {:ok, devices} -> devices
+      _ -> %{disks: [], interfaces: []}
+    end
   end
 
   defp submit_network(socket, action, params) do
@@ -546,13 +551,8 @@ defmodule SvmmWeb.HostLive.Show do
     vms
     |> Enum.filter(&(&1.agent_id == conn.agent_id))
     |> Enum.flat_map(fn vm ->
-      case VmDevices.parse(vm.xml) do
-        {:ok, %{interfaces: interfaces}} ->
-          for net <- nets, Enum.any?(interfaces, &uses?(&1, net)), do: {net.name, vm}
-
-        _ ->
-          []
-      end
+      interfaces = devices_of(vm).interfaces
+      for net <- nets, Enum.any?(interfaces, &uses?(&1, net)), do: {net.name, vm}
     end)
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     |> Map.new(fn {name, users} ->
@@ -567,13 +567,8 @@ defmodule SvmmWeb.HostLive.Show do
     vms
     |> Enum.filter(&(&1.agent_id == conn.agent_id))
     |> Enum.flat_map(fn vm ->
-      case VmDevices.parse(vm.xml) do
-        {:ok, %{disks: disks}} ->
-          for pool <- pools, Enum.any?(disks, &in_pool?(&1.source, pool)), do: {pool.name, vm}
-
-        _ ->
-          []
-      end
+      disks = devices_of(vm).disks
+      for pool <- pools, Enum.any?(disks, &in_pool?(&1.source, pool)), do: {pool.name, vm}
     end)
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end

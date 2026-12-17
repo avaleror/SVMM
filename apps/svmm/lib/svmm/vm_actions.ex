@@ -40,7 +40,11 @@ defmodule Svmm.VmActions do
   Checks an edited definition of `vm`: it must parse, keep the name and the UUID, and not
   leave VNC open to the network.
   """
-  @spec check_edit(String.t(), %{name: String.t(), uuid: String.t()}) ::
+  @spec check_edit(String.t(), %{
+          :name => String.t(),
+          :uuid => String.t(),
+          optional(atom()) => term()
+        }) ::
           :ok | {:error, String.t()}
   def check_edit(xml, vm) do
     case Svmm.VmDevices.identity(xml) do
@@ -77,29 +81,28 @@ defmodule Svmm.VmActions do
       Svmm.Inventory.list_vms()
       |> Enum.filter(&(&1.agent_id == vm.agent_id and &1.uuid != vm.uuid))
       |> Enum.flat_map(fn other ->
-        case Svmm.VmDevices.parse(other.xml) do
-          {:ok, %{disks: disks}} -> for d <- disks, d.source != "", do: {d.source, other.name}
-          _ -> []
-        end
+        for d <- file_sources(other), do: {d.source, other.name}
       end)
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
 
+    for d <- file_sources(vm), d.type == "file" do
+      users = Map.get(others, d.source, [])
+
+      %{
+        path: d.source,
+        target: d.target,
+        checked?: users == [] and d.device == "disk" and not d.readonly? and not d.shareable?,
+        taken?: users != [],
+        note: delete_note(d, users)
+      }
+    end
+  end
+
+  # The disks of a VM's definition that have a source (none when it cannot be read).
+  defp file_sources(vm) do
     case Svmm.VmDevices.parse(vm.xml) do
-      {:ok, %{disks: disks}} ->
-        for d <- disks, d.type == "file", d.source != "" do
-          users = Map.get(others, d.source, [])
-
-          %{
-            path: d.source,
-            target: d.target,
-            checked?: users == [] and d.device == "disk" and not d.readonly? and not d.shareable?,
-            taken?: users != [],
-            note: delete_note(d, users)
-          }
-        end
-
-      _ ->
-        []
+      {:ok, %{disks: disks}} -> Enum.filter(disks, &(&1.source != ""))
+      _ -> []
     end
   end
 

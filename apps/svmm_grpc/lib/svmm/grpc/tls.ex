@@ -21,28 +21,7 @@ defmodule Svmm.Grpc.TLS do
   @spec credential(map()) :: {:ok, GRPC.Credential.t() | nil} | {:error, String.t()}
   def credential(config) do
     if Svmm.Config.grpc_tls?(config) do
-      files = Svmm.Config.grpc_tls_files(config)
-
-      case Enum.reject(files, fn {_name, path} -> readable?(path) end) do
-        [] ->
-          {:ok,
-           GRPC.Credential.new(
-             ssl: [
-               certfile: to_charlist(files.cert),
-               keyfile: to_charlist(files.key),
-               cacertfile: to_charlist(files.ca),
-               verify: :verify_peer,
-               fail_if_no_peer_cert: true,
-               versions: [:"tlsv1.3"]
-             ]
-           )}
-
-        missing ->
-          {:error,
-           "the agent channel needs TLS but these files cannot be read: " <>
-             Enum.map_join(missing, ", ", fn {name, path} -> "#{name} (#{path})" end) <>
-             ". Set GRPC_TLS_CERT, GRPC_TLS_KEY and GRPC_TLS_CA, or GRPC_TLS=false for development."}
-      end
+      config |> Svmm.Config.grpc_tls_files() |> tls_files()
     else
       Logger.warning(
         "The agent channel has no TLS (GRPC_TLS=false): anyone who can reach the port can " <>
@@ -51,6 +30,32 @@ defmodule Svmm.Grpc.TLS do
 
       {:ok, nil}
     end
+  end
+
+  defp tls_files(files) do
+    case Enum.reject(files, fn {_name, path} -> readable?(path) end) do
+      [] -> {:ok, tls_credential(files)}
+      missing -> {:error, missing_files_message(missing)}
+    end
+  end
+
+  defp tls_credential(files) do
+    GRPC.Credential.new(
+      ssl: [
+        certfile: to_charlist(files.cert),
+        keyfile: to_charlist(files.key),
+        cacertfile: to_charlist(files.ca),
+        verify: :verify_peer,
+        fail_if_no_peer_cert: true,
+        versions: [:"tlsv1.3"]
+      ]
+    )
+  end
+
+  defp missing_files_message(missing) do
+    "the agent channel needs TLS but these files cannot be read: " <>
+      Enum.map_join(missing, ", ", fn {name, path} -> "#{name} (#{path})" end) <>
+      ". Set GRPC_TLS_CERT, GRPC_TLS_KEY and GRPC_TLS_CA, or GRPC_TLS=false for development."
   end
 
   @doc """

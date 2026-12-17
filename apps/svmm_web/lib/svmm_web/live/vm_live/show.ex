@@ -385,21 +385,24 @@ defmodule SvmmWeb.VmLive.Show do
   defp device_opts(vm) do
     host = Inventory.get_host(vm.host_uuid || "")
     caps = host && host.capabilities
-
-    connection =
-      host && Enum.find(host.connections, &(&1.agent_id == vm.agent_id))
-
+    connection = host && Enum.find(host.connections, &(&1.agent_id == vm.agent_id))
     type = (connection && connection.connection_type) || :system
-    buses = ((caps || %{})[:domain] || %{})[:disk_bus_types]
 
     %{
       disk?: Svmm.Capabilities.allowed?(caps, :add_disk, type),
       share?: Svmm.Capabilities.allowed?(caps, :shared_directories, type),
       share_reason: Svmm.Capabilities.reason(:shared_directories),
-      buses: if(buses in [nil, []], do: ~w(virtio sata scsi), else: buses),
+      buses: disk_buses(caps),
       formats: Svmm.Capabilities.volume_formats(caps),
       pools: for(%{resources: %{pools: pools}} <- [connection], p <- pools, do: p.name)
     }
+  end
+
+  defp disk_buses(caps) do
+    case ((caps || %{})[:domain] || %{})[:disk_bus_types] do
+      buses when buses in [nil, []] -> ~w(virtio sata scsi)
+      buses -> buses
+    end
   end
 
   # A running VM only takes disks on buses libvirt can hot-plug.
@@ -500,7 +503,10 @@ defmodule SvmmWeb.VmLive.Show do
       |> Map.merge(%{format: d["format"] || "", bus: d["bus"] || "", cache: d["cache"] || ""})
       |> Map.put(
         :size_bytes,
-        with({n, _} when n > 0 <- size, do: n * 1_073_741_824, else: (_ -> 0))
+        case size do
+          {n, _} when n > 0 -> n * 1_073_741_824
+          _ -> 0
+        end
       )
 
     submit_device(socket, :change_disk, "Disk", normalize_default(params))

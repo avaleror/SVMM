@@ -152,8 +152,7 @@ defmodule Svmm.Config do
       is_nil(addr) and "SERVER_IP (or DNS_CLUSTER_QUERY) is required: the address of the primary",
       not valid_long_name?(name) and
         "NODE_NAME must be <name>@<ip or fully qualified host>, not #{name}",
-      role == :primary and addr != nil and name != nil and to_string(name) != "primary@#{addr}" and
-        "a primary's NODE_NAME must be primary@#{addr}: replicas look for exactly that",
+      primary_name_problem(role, addr, name),
       byte_size(cookie) < @min_cookie and
         "ERLANG_COOKIE is required, at least #{@min_cookie} characters (openssl rand -base64 32)",
       is_nil(config["EKV_DATA_DIR"]) and
@@ -161,6 +160,13 @@ defmodule Svmm.Config do
     ]
     |> Enum.filter(& &1)
   end
+
+  defp primary_name_problem(:primary, addr, name) when addr != nil and name != nil do
+    to_string(name) != "primary@#{addr}" and
+      "a primary's NODE_NAME must be primary@#{addr}: replicas look for exactly that"
+  end
+
+  defp primary_name_problem(_role, _addr, _name), do: false
 
   defp valid_long_name?(nil), do: false
 

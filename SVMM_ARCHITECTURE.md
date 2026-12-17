@@ -966,12 +966,19 @@ defp aliases do
       "esbuild svmm_web --minify",
       "phx.digest"
     ],
-    precommit: ["compile --warnings-as-errors", "deps.unlock --unused", "format", "test"]
+    precommit: [
+      "compile --warnings-as-errors",
+      "deps.unlock --unused",
+      "format",
+      "credo",
+      "dialyzer",
+      "test"
+    ]
   ]
 end
 ```
 
-Run `mix precommit` before committing. It compiles with warnings-as-errors, removes unused deps, formats code, and runs all tests.
+Run `mix precommit` before committing. It compiles with warnings-as-errors, removes unused deps, formats code, runs `credo` and `dialyzer` (the first run builds the PLT, a few minutes; `.dialyzer_ignore.exs` lists the unknown `GRPC.*` types the grpc library does not export) and runs all tests.
 
 ---
 

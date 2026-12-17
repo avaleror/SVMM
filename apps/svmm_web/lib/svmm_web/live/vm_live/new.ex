@@ -178,19 +178,21 @@ defmodule SvmmWeb.VmLive.New do
     params =
       socket.assigns.params |> Map.merge(submitted) |> Map.reject(&unused?/1)
 
-    socket = assign(socket, failure: nil, error: nil)
+    create(assign(socket, failure: nil, error: nil), params)
+  end
 
-    if socket.assigns.command do
-      {:noreply, socket}
-    else
-      refused = gate_errors(params, socket.assigns.hosts)
+  # A create already under way is not started twice.
+  defp create(%{assigns: %{command: command}} = socket, _params) when command != nil,
+    do: {:noreply, socket}
 
-      # A locked form is a picture of the XML, so the XML is what gets created.
-      case source(if(socket.assigns.form_locked?, do: %{params | "tab" => "xml"}, else: params)) do
-        {:ok, source} when refused == [] -> {:noreply, submit(socket, params, source)}
-        {:ok, _source} -> {:noreply, assign_form(socket, params, refused)}
-        {:error, errors} -> {:noreply, assign_form(socket, params, errors ++ refused)}
-      end
+  defp create(socket, params) do
+    refused = gate_errors(params, socket.assigns.hosts)
+
+    # A locked form is a picture of the XML, so the XML is what gets created.
+    case source(if(socket.assigns.form_locked?, do: %{params | "tab" => "xml"}, else: params)) do
+      {:ok, source} when refused == [] -> {:noreply, submit(socket, params, source)}
+      {:ok, _source} -> {:noreply, assign_form(socket, params, refused)}
+      {:error, errors} -> {:noreply, assign_form(socket, params, errors ++ refused)}
     end
   end
 

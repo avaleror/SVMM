@@ -11,7 +11,7 @@ defmodule Svmm.Grpc.TLSTest do
 
   setup do
     # RSA and SHA-256: the defaults of the test data (ECDSA, SHA-1) have no TLS 1.3 signature scheme.
-    rsa = [digest: :sha256, key: {:rsa, 2048, 65537}]
+    rsa = [digest: :sha256, key: {:rsa, 2048, 65_537}]
 
     chains =
       :public_key.pkix_test_data(%{

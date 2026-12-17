@@ -220,19 +220,20 @@ defmodule Svmm.Console do
   # Ends the session: tells the attached sides and forgets everything about it.
   defp drop(state, id) do
     case Map.pop(state.sessions, id) do
-      {nil, _} ->
-        state
-
-      {session, sessions} ->
-        for side <- [:browser, :agent] do
-          :ets.delete(@table, {id, side})
-          if pid = Map.get(session, side), do: send(pid, {:console_closed, id})
-        end
-
-        monitors = state.monitors |> Enum.reject(fn {_ref, sid} -> sid == id end) |> Map.new()
-        by_key = Map.delete(state.by_key, session.agent_key)
-        %{state | sessions: sessions, monitors: monitors, by_key: by_key}
+      {nil, _} -> state
+      {session, sessions} -> close_session(state, id, session, sessions)
     end
+  end
+
+  defp close_session(state, id, session, sessions) do
+    for side <- [:browser, :agent] do
+      :ets.delete(@table, {id, side})
+      if pid = Map.get(session, side), do: send(pid, {:console_closed, id})
+    end
+
+    monitors = state.monitors |> Enum.reject(fn {_ref, sid} -> sid == id end) |> Map.new()
+    by_key = Map.delete(state.by_key, session.agent_key)
+    %{state | sessions: sessions, monitors: monitors, by_key: by_key}
   end
 
   # A session must be fully attached soon after it is created.

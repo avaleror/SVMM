@@ -110,18 +110,15 @@ defmodule SvmmWeb.UserAuth do
     %{principal: principal} = socket.assigns
     view = socket.view
 
-    cond do
-      not SvmmWeb.Permissions.event_allowed?(principal, view, event) ->
-        audit_event(principal, view, event, params, :denied)
+    if SvmmWeb.Permissions.event_allowed?(principal, view, event) do
+      if SvmmWeb.Permissions.audited?(view, event),
+        do: audit_event(principal, view, event, params, :ok)
 
-        {:halt,
-         Phoenix.LiveView.put_flash(socket, :error, "Your role does not allow that action.")}
+      {:cont, socket}
+    else
+      audit_event(principal, view, event, params, :denied)
 
-      true ->
-        if SvmmWeb.Permissions.audited?(view, event),
-          do: audit_event(principal, view, event, params, :ok)
-
-        {:cont, socket}
+      {:halt, Phoenix.LiveView.put_flash(socket, :error, "Your role does not allow that action.")}
     end
   end
 

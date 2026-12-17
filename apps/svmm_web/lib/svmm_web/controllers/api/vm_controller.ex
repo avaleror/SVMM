@@ -270,38 +270,42 @@ defmodule SvmmWeb.API.VmController do
   defp agent_pin(_params), do: []
 
   defp placement(conn, params) do
-    p = principal(conn)
     host = params["host_uuid"]
     cluster = params["cluster_id"]
 
     cond do
-      is_binary(host) and host != "" ->
-        case fetch_host(conn, host) do
-          {:ok, h} ->
-            # Both given: they must agree, so a mistake in either is not silently ignored.
-            if cluster in [nil, ""] or h.cluster_id == cluster,
-              do: {:ok, [host_uuid: host] ++ agent_pin(params)},
-              else: {:error, {:invalid, %{cluster_id: "the host is not in this cluster"}}}
-
-          _ ->
-            {:error, {:invalid, %{host_uuid: "unknown host"}}}
-        end
-
-      is_binary(cluster) and cluster != "" ->
-        if Svmm.Auth.Policy.sees_cluster?(p, cluster),
-          do: {:ok, [cluster_id: cluster]},
-          else: {:error, {:invalid, %{cluster_id: "unknown cluster"}}}
-
-      p.clusters == :all ->
-        {:ok, []}
-
-      length(p.clusters) == 1 ->
-        {:ok, [cluster_id: hd(p.clusters)]}
-
-      true ->
-        {:error, {:invalid, %{cluster_id: "or host_uuid is required: you have several clusters"}}}
+      present?(host) -> host_placement(conn, host, cluster, params)
+      present?(cluster) -> cluster_placement(principal(conn), cluster)
+      true -> default_placement(principal(conn))
     end
   end
+
+  defp present?(value), do: is_binary(value) and value != ""
+
+  defp host_placement(conn, host, cluster, params) do
+    case fetch_host(conn, host) do
+      {:ok, h} ->
+        # Both given: they must agree, so a mistake in either is not silently ignored.
+        if cluster in [nil, ""] or h.cluster_id == cluster,
+          do: {:ok, [host_uuid: host] ++ agent_pin(params)},
+          else: {:error, {:invalid, %{cluster_id: "the host is not in this cluster"}}}
+
+      _ ->
+        {:error, {:invalid, %{host_uuid: "unknown host"}}}
+    end
+  end
+
+  defp cluster_placement(principal, cluster) do
+    if Svmm.Auth.Policy.sees_cluster?(principal, cluster),
+      do: {:ok, [cluster_id: cluster]},
+      else: {:error, {:invalid, %{cluster_id: "unknown cluster"}}}
+  end
+
+  defp default_placement(%{clusters: :all}), do: {:ok, []}
+  defp default_placement(%{clusters: [only]}), do: {:ok, [cluster_id: only]}
+
+  defp default_placement(_principal),
+    do: {:error, {:invalid, %{cluster_id: "or host_uuid is required: you have several clusters"}}}
 
   defp source(%{"xml" => xml}) when is_binary(xml) do
     cond do

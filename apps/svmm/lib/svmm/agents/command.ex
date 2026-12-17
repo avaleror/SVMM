@@ -406,18 +406,14 @@ defmodule Svmm.Agents.Command do
   defp normalize(:change_disk, params) do
     with {:ok, uuid} <- vm_uuid(params),
          op when op in @disk_ops <- Map.get(params, :op),
-         target when is_binary(target) <- Map.get(params, :target, ""),
-         true <- (target == "" and op == :add) or Regex.match?(~r/^[a-z]{2,5}$/, target),
-         pool when is_binary(pool) <- Map.get(params, :pool, ""),
-         true <- pool == "" or match?({:ok, _}, text_param(params, :pool)),
-         volume when is_binary(volume) <- Map.get(params, :volume, ""),
-         true <- volume == "" or match?({:ok, _}, text_param(params, :volume)),
-         path when is_binary(path) <- Map.get(params, :path, ""),
-         true <- path == "" or path?(path),
+         {:ok, target} <- optional_text(params, :target, &Regex.match?(~r/^[a-z]{2,5}$/, &1)),
+         true <- target != "" or op == :add,
+         {:ok, pool} <- optional_text(params, :pool, &plain_text?/1),
+         {:ok, volume} <- optional_text(params, :volume, &plain_text?/1),
+         {:ok, path} <- optional_text(params, :path, &path?/1),
          size when is_integer(size) and size >= 0 and size <= @max_bytes <-
            Map.get(params, :size_bytes, 0),
-         format when is_binary(format) <- Map.get(params, :format, ""),
-         true <- format == "" or Regex.match?(@format, format),
+         {:ok, format} <- optional_text(params, :format, &Regex.match?(@format, &1)),
          bus when bus in @disk_buses <- Map.get(params, :bus, ""),
          cache when cache in @disk_caches <- Map.get(params, :cache, ""),
          discard when discard in @disk_discards <- Map.get(params, :discard, ""),
@@ -469,18 +465,15 @@ defmodule Svmm.Agents.Command do
     with op when op in @volume_ops <- Map.get(params, :op),
          {:ok, pool} <- text_param(params, :pool),
          {:ok, name} <- text_param(params, :name),
-         format when is_binary(format) <- Map.get(params, :format, ""),
-         true <- format == "" or Regex.match?(@format, format),
+         {:ok, format} <- optional_text(params, :format, &Regex.match?(@format, &1)),
          cap when is_integer(cap) and cap >= 0 and cap <= @max_bytes <-
            Map.get(params, :capacity_bytes, 0),
          true <- op in [:clone, :download] or cap > 0,
-         backing when is_binary(backing) <- Map.get(params, :backing, ""),
-         true <-
-           backing == "" or (op == :create and (path?(backing) or Regex.match?(@word, backing))),
-         new_name when is_binary(new_name) <- Map.get(params, :new_name, ""),
-         true <- op != :clone or Regex.match?(@word, new_name),
-         new_pool when is_binary(new_pool) <- Map.get(params, :new_pool, ""),
-         true <- new_pool == "" or Regex.match?(@word, new_pool),
+         {:ok, backing} <-
+           optional_text(params, :backing, &(op == :create and (path?(&1) or word?(&1)))),
+         {:ok, new_name} <- optional_text(params, :new_name, &word?/1),
+         true <- op != :clone or new_name != "",
+         {:ok, new_pool} <- optional_text(params, :new_pool, &word?/1),
          {:ok, download} <- download_params(op, format, params) do
       {:ok,
        %{
@@ -624,6 +617,20 @@ defmodule Svmm.Agents.Command do
   end
 
   # A pool, volume or drive name: short, with no path separator or control characters.
+  # A string param that may be left out (""), and otherwise must satisfy `valid?`.
+  defp optional_text(params, key, valid?) do
+    case Map.get(params, key, "") do
+      "" -> {:ok, ""}
+      value when is_binary(value) -> if valid?.(value), do: {:ok, value}, else: :error
+      _ -> :error
+    end
+  end
+
+  defp word?(value), do: Regex.match?(@word, value)
+
+  defp plain_text?(value),
+    do: byte_size(value) in 1..255 and not String.contains?(value, ["/", <<0>>, "\n"])
+
   defp text_param(params, key) do
     case Map.get(params, key) do
       value when is_binary(value) and byte_size(value) in 1..255 ->

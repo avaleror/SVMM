@@ -285,12 +285,8 @@ defmodule Svmm.Inventory do
     cluster_id = host && host.cluster_id
     state = VmStates.get(vm.agent_id, vm.uuid)
 
-    # `xml` is the saved definition, as every consumer expects (edit, devices, checks); the agent
-    # sends the running one in `xml` and the saved one in `inactive_xml` when they differ.
-    saved = if Map.get(vm, :inactive_xml) in [nil, ""], do: vm.xml, else: vm.inactive_xml
-
     Map.merge(vm, %{
-      xml: saved,
+      xml: saved_xml(vm),
       live_xml: vm.xml,
       state: state,
       host_uuid: host && host.uuid,
@@ -299,14 +295,22 @@ defmodule Svmm.Inventory do
       cluster_name: cluster_name(cluster_id, ctx),
       connection_type: conn && conn.connection_type,
       alive?: alive?,
-      usage:
-        if(alive? and state in [:running, :blocked],
-          do: VmUsage.get(vm.agent_id, vm.uuid, ctx.now)
-        ),
+      usage: usage(vm, alive?, state, ctx),
       effective_state: if(alive?, do: state, else: :unknown_host_offline)
     })
     |> put_origin(ctx)
   end
+
+  # `xml` is the saved definition, as every consumer expects (edit, devices, checks); the agent
+  # sends the running one in `xml` and the saved one in `inactive_xml` when they differ.
+  defp saved_xml(vm) do
+    if Map.get(vm, :inactive_xml) in [nil, ""], do: vm.xml, else: vm.inactive_xml
+  end
+
+  defp usage(vm, true, state, ctx) when state in [:running, :blocked],
+    do: VmUsage.get(vm.agent_id, vm.uuid, ctx.now)
+
+  defp usage(_vm, _alive?, _state, _ctx), do: nil
 
   # `origin`: `:managed` or `:external` (see `Svmm.Workloads`); `origin_source` says why.
   defp put_origin(vm, ctx) do

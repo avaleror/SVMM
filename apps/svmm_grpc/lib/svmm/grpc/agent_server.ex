@@ -141,46 +141,34 @@ defmodule Svmm.Grpc.AgentServer do
     end
   end
 
+  # The plain events: the parser of each CloudEvent type and the kind it becomes.
+  defp plain_events do
+    %{
+      Events.type_heartbeat() => {&Events.parse_heartbeat/1, :heartbeat},
+      Events.type_registration() => {&Events.parse_registration/1, :registration},
+      Events.type_vm() => {&Events.parse_vm/1, :vm},
+      Events.type_vm_sync_complete() => {&Events.parse_vm_sync_complete/1, :vm_sync_complete},
+      Events.type_vm_usage() => {&Events.parse_vm_usage/1, :vm_usage},
+      Events.type_host_resources() => {&Events.parse_host_resources/1, :host_resources},
+      Events.type_vm_addresses() => {&Events.parse_vm_addresses/1, :vm_addresses},
+      Events.type_goodbye() => {&Events.parse_goodbye/1, :goodbye},
+      Events.type_vm_snapshots() => {&Events.parse_vm_snapshots/1, :vm_snapshots},
+      Events.type_pool_volumes() => {&Events.parse_pool_volumes/1, :pool_volumes}
+    }
+  end
+
   defp decode(type, ev) do
+    case Map.fetch(plain_events(), type) do
+      {:ok, {parse, kind}} -> ev |> parse.() |> wrap(kind)
+      :error -> decode_command(type, ev)
+    end
+  end
+
+  defp decode_command(type, ev) do
     cond do
-      type == Events.type_heartbeat() ->
-        ev |> Events.parse_heartbeat() |> wrap(:heartbeat)
-
-      type == Events.type_registration() ->
-        ev |> Events.parse_registration() |> wrap(:registration)
-
-      type == Events.type_vm() ->
-        ev |> Events.parse_vm() |> wrap(:vm)
-
-      type == Events.type_vm_sync_complete() ->
-        ev |> Events.parse_vm_sync_complete() |> wrap(:vm_sync_complete)
-
-      type == Events.type_vm_usage() ->
-        ev |> Events.parse_vm_usage() |> wrap(:vm_usage)
-
-      type == Events.type_host_resources() ->
-        ev |> Events.parse_host_resources() |> wrap(:host_resources)
-
-      type == Events.type_vm_addresses() ->
-        ev |> Events.parse_vm_addresses() |> wrap(:vm_addresses)
-
-      type == Events.type_goodbye() ->
-        ev |> Events.parse_goodbye() |> wrap(:goodbye)
-
-      type == Events.type_vm_snapshots() ->
-        ev |> Events.parse_vm_snapshots() |> wrap(:vm_snapshots)
-
-      type == Events.type_pool_volumes() ->
-        ev |> Events.parse_pool_volumes() |> wrap(:pool_volumes)
-
-      type == Events.type_command_result() ->
-        decode_result(ev)
-
-      type == Events.type_command_progress() ->
-        decode_progress(ev)
-
-      true ->
-        :unsupported
+      type == Events.type_command_result() -> decode_result(ev)
+      type == Events.type_command_progress() -> decode_progress(ev)
+      true -> :unsupported
     end
   end
 

@@ -174,34 +174,34 @@ defmodule SvmmScheduler.Placement do
         &Map.update(&2, &1.host_uuid, &1.memory_bytes, fn n -> n + &1.memory_bytes end)
       )
 
-    capable =
-      for host <- hosts,
-          host.cluster_id != default_cluster(),
-          cluster_id == nil or host.cluster_id == cluster_id,
-          conn = usable_connection(host),
-          conn != nil,
-          buildable?(host) do
-        %{host: host, conn: conn, free: free_memory(host, used)}
-      end
-
+    capable = capable_hosts(hosts, used, cluster_id)
     candidates = Enum.filter(capable, &(not vhostmd? or Svmm.Vhostmd.usable?(&1.host)))
-
     fitting = Enum.filter(candidates, &(memory_bytes == 0 or &1.free >= memory_bytes))
 
-    case {candidates, fitting} do
-      {[], _} when vhostmd? and capable != [] ->
-        {:error, {:vhostmd_unavailable, "No host has a working vhostmd."}}
+    choose(candidates, fitting, vhostmd? and capable != [])
+  end
 
-      {[], _} ->
-        {:error, :no_host_available}
-
-      {_, []} ->
-        {:error, :insufficient_memory}
-
-      {_, fitting} ->
-        best = Enum.max_by(fitting, &{kvm?(&1.host), &1.free, &1.host.uuid})
-        {:ok, %{host_uuid: best.host.uuid, agent_id: best.conn.agent_id}}
+  defp capable_hosts(hosts, used, cluster_id) do
+    for host <- hosts,
+        host.cluster_id != default_cluster(),
+        cluster_id == nil or host.cluster_id == cluster_id,
+        conn = usable_connection(host),
+        conn != nil,
+        buildable?(host) do
+      %{host: host, conn: conn, free: free_memory(host, used)}
     end
+  end
+
+  # `vhostmd_only?`: there are capable hosts, but none has a working vhostmd.
+  defp choose([], _fitting, true),
+    do: {:error, {:vhostmd_unavailable, "No host has a working vhostmd."}}
+
+  defp choose([], _fitting, false), do: {:error, :no_host_available}
+  defp choose(_candidates, [], _vhostmd_only?), do: {:error, :insufficient_memory}
+
+  defp choose(_candidates, fitting, _vhostmd_only?) do
+    best = Enum.max_by(fitting, &{kvm?(&1.host), &1.free, &1.host.uuid})
+    {:ok, %{host_uuid: best.host.uuid, agent_id: best.conn.agent_id}}
   end
 
   defp vhostmd_ok(_host, false), do: :ok
@@ -251,21 +251,17 @@ defmodule SvmmScheduler.Placement do
       Enum.filter(vms, fn vm -> vm.uuid == uuid and (pin == nil or vm.agent_id == pin) end)
 
     case candidates do
-      [] ->
-        {:error, :vm_not_found}
-
-      [%{alive?: true, connection_type: type}]
-      when action == :open_console and type != :system and kind != :serial ->
-        {:error, :console_unsupported}
-
-      [%{alive?: true, agent_id: agent_id}] ->
-        {:ok, agent_id}
-
-      [_offline] ->
-        {:error, :host_offline}
-
-      _several ->
-        {:error, :ambiguous_vm}
+      [] -> {:error, :vm_not_found}
+      [%{alive?: true} = vm] -> reachable(vm, action, kind)
+      [_offline] -> {:error, :host_offline}
+      _several -> {:error, :ambiguous_vm}
     end
   end
+
+  # A console of a session connection is not offered, except the serial one.
+  defp reachable(%{connection_type: type}, :open_console, kind)
+       when type != :system and kind != :serial,
+       do: {:error, :console_unsupported}
+
+  defp reachable(%{agent_id: agent_id}, _action, _kind), do: {:ok, agent_id}
 end
