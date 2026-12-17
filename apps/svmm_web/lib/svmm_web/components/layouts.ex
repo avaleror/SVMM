@@ -17,6 +17,8 @@ defmodule SvmmWeb.Layouts do
     {:clusters, "Clusters", "/clusters", :read},
     {:hosts, "Hosts", "/hosts", :read},
     {:vms, "VMs", "/vms", :view},
+    {:networks, "Networks", "/networks", :read},
+    {:storage, "Storage", "/storage", :read},
     {:users, "Users", "/admin/users", :admin}
   ]
 
@@ -79,7 +81,7 @@ defmodule SvmmWeb.Layouts do
               (@active == :server && "bg-base-200 text-base-content") || "text-base-content/60"
             ]}
           >
-            Infrastructure
+            Control Plane
           </.link>
           <.link
             navigate={~p"/account/password"}

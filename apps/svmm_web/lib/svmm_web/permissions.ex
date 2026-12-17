@@ -24,6 +24,8 @@ defmodule SvmmWeb.Permissions do
     SvmmWeb.ClusterLive.Show => :read,
     SvmmWeb.HostLive.Index => :read,
     SvmmWeb.HostLive.Show => :read,
+    SvmmWeb.NetworkLive.Index => :read,
+    SvmmWeb.StorageLive.Index => :read,
     SvmmWeb.VmLive.Index => :view,
     SvmmWeb.VmLive.New => :manage,
     SvmmWeb.VmLive.Show => :view,
@@ -33,6 +35,8 @@ defmodule SvmmWeb.Permissions do
   @open_events %{
     SvmmWeb.VmLive.Index => :all,
     SvmmWeb.HostLive.Index => :all,
+    SvmmWeb.NetworkLive.Index => :all,
+    SvmmWeb.StorageLive.Index => :all,
     SvmmWeb.VmLive.Show => ~w(open_console close_console console_ended),
     SvmmWeb.VmLive.Console => :all,
     SvmmWeb.AccountLive.Tokens => :all,

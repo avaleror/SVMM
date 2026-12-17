@@ -54,6 +54,8 @@ defmodule SvmmWeb.Router do
       live "/clusters/:id", ClusterLive.Show
       live "/hosts", HostLive.Index
       live "/hosts/:uuid", HostLive.Show
+      live "/networks", NetworkLive.Index
+      live "/storage", StorageLive.Index
       live "/vms", VmLive.Index
       live "/vms/new", VmLive.New
       live "/vms/:agent_id/:uuid", VmLive.Show
