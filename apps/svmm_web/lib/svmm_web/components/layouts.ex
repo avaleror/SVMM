@@ -23,6 +23,34 @@ defmodule SvmmWeb.Layouts do
   ]
 
   @doc """
+  The layout of every signed-in page: the topology tree (clusters, hosts and VMs the user may
+  see) on the left, the page next to it. `LiveRefresh` keeps `@tree` and `@tree_selection` current.
+  Without a tree (a page outside `LiveRefresh`) the page is shown alone.
+  """
+  def shell(assigns) do
+    assigns = assign_new(assigns, :tree, fn -> nil end)
+    assigns = assign_new(assigns, :tree_selection, fn -> nil end)
+
+    ~H"""
+    <div :if={@tree} class="lg:grid lg:grid-cols-[16rem_minmax(0,1fr)]">
+      <div class="hidden lg:block">
+        <div class="sticky top-0 max-h-screen overflow-y-auto">
+          <SvmmWeb.TreeComponents.hierarchy_tree
+            clusters={@tree.clusters}
+            unassigned_hosts={@tree.unassigned_hosts}
+            current_selection={@tree_selection}
+          />
+        </div>
+      </div>
+      <div class="min-w-0">{@inner_content}</div>
+    </div>
+    <%= if !@tree do %>
+      {@inner_content}
+    <% end %>
+    """
+  end
+
+  @doc """
   Renders the app layout: top navigation, the logged-in user and the page content.
 
   ## Examples

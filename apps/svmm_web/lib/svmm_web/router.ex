@@ -40,6 +40,7 @@ defmodule SvmmWeb.Router do
     pipe_through [:browser, :require_authenticated_user]
 
     live_session :authenticated,
+      layout: {SvmmWeb.Layouts, :shell},
       on_mount: [
         {SvmmWeb.UserAuth, :require_authenticated},
         {SvmmWeb.UserAuth, :authorize},

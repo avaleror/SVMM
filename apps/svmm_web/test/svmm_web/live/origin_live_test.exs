@@ -64,12 +64,12 @@ defmodule SvmmWeb.OriginLiveTest do
     refute has_element?(view, "#origin-#{ctx.own}")
 
     view |> form("#vm-filters", %{"filters" => %{"origin" => "managed"}}) |> render_change()
-    assert has_element?(view, "a", "ours")
-    refute has_element?(view, "a", "outsider")
+    assert has_element?(view, "main a", "ours")
+    refute has_element?(view, "main a", "outsider")
 
     view |> form("#vm-filters", %{"filters" => %{"origin" => "external"}}) |> render_change()
-    assert has_element?(view, "a", "outsider")
-    refute has_element?(view, "a", "ours")
+    assert has_element?(view, "main a", "outsider")
+    refute has_element?(view, "main a", "ours")
   end
 
   test "the VM page says where the VM came from and adopts it", %{conn: conn} = ctx do

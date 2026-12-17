@@ -22,29 +22,51 @@ defmodule SvmmWeb.TreeComponents do
     ~H"""
     <aside
       id="tree-sidebar"
+      phx-hook=".TreeState"
       class="flex flex-col border-r border-base-300 bg-base-100/50 text-sm transition-all"
     >
       <div class="flex items-center justify-between border-b border-base-300 px-3 py-2 text-xs font-semibold uppercase tracking-wider text-base-content/60">
         <span>Topology Tree</span>
+        <button
+          type="button"
+          id="tree-toggle"
+          data-tree-toggle
+          aria-controls="tree-body"
+          aria-expanded="true"
+          title="Hide or show the tree"
+          class="rounded px-1.5 py-0.5 normal-case tracking-normal hover:bg-base-200"
+        >
+          Hide
+        </button>
       </div>
 
-      <div class="flex-1 overflow-y-auto p-2 space-y-1">
+      <div id="tree-body" class="flex-1 overflow-y-auto p-2 space-y-1">
         <%= if @clusters == [] and @unassigned_hosts == [] do %>
           <div class="p-4 text-center text-xs text-base-content/50">
             No clusters or hosts yet.
           </div>
         <% else %>
-          <div :for={cluster <- @clusters} id={"tree-cluster-#{cluster.id}"} class="space-y-0.5">
-            <div
+          <details
+            :for={cluster <- @clusters}
+            id={"tree-cluster-#{cluster.id}"}
+            data-tree-id={"cluster-#{cluster.id}"}
+            open
+            class="group/cluster space-y-0.5"
+          >
+            <summary
               data-selected={selected?(@current_selection, :cluster, cluster.id) && "true"}
               class={[
-                "group flex items-center justify-between rounded-md px-2 py-1.5 transition-colors",
+                "flex cursor-pointer list-none items-center gap-1 rounded-md px-2 py-1.5 transition-colors [&::-webkit-details-marker]:hidden",
                 selected?(@current_selection, :cluster, cluster.id) &&
                   "bg-primary/10 text-primary font-medium",
                 !selected?(@current_selection, :cluster, cluster.id) &&
                   "hover:bg-base-200 text-base-content/80"
               ]}
             >
+              <.icon
+                name="hero-chevron-right"
+                class="size-3 shrink-0 text-base-content/40 transition-transform group-open/cluster:rotate-90"
+              />
               <.link
                 navigate={~p"/clusters/#{cluster.id}"}
                 class="flex items-center gap-1.5 min-w-0 flex-1"
@@ -55,25 +77,31 @@ defmodule SvmmWeb.TreeComponents do
               <span class="text-xs text-base-content/40 tabular-nums">
                 {length(Map.get(cluster, :hosts, []))}
               </span>
-            </div>
+            </summary>
 
             <!-- Hosts under cluster -->
             <div class="ml-3 pl-2 border-l border-base-300/60 space-y-0.5">
-              <div
+              <details
                 :for={host <- Map.get(cluster, :hosts, [])}
                 id={"tree-host-#{host.uuid}"}
-                class="space-y-0.5"
+                data-tree-id={"host-#{host.uuid}"}
+                open
+                class="group/host space-y-0.5"
               >
-                <div
+                <summary
                   data-selected={selected?(@current_selection, :host, host.uuid) && "true"}
                   class={[
-                    "flex items-center justify-between rounded-md px-2 py-1 transition-colors text-xs",
+                    "flex cursor-pointer list-none items-center gap-1 rounded-md px-2 py-1 transition-colors text-xs [&::-webkit-details-marker]:hidden",
                     selected?(@current_selection, :host, host.uuid) &&
                       "bg-primary/10 text-primary font-medium",
                     !selected?(@current_selection, :host, host.uuid) &&
                       "hover:bg-base-200 text-base-content/80"
                   ]}
                 >
+                  <.icon
+                    name="hero-chevron-right"
+                    class="size-3 shrink-0 text-base-content/40 transition-transform group-open/host:rotate-90"
+                  />
                   <.link
                     navigate={~p"/hosts/#{host.uuid}"}
                     class="flex items-center gap-1.5 min-w-0 flex-1"
@@ -86,7 +114,7 @@ defmodule SvmmWeb.TreeComponents do
                     <.icon name="hero-server" class="size-3.5 shrink-0 text-base-content/50" />
                     <span class="truncate">{host.hostname || host.uuid}</span>
                   </.link>
-                </div>
+                </summary>
 
                 <!-- VMs under host -->
                 <div
@@ -120,9 +148,9 @@ defmodule SvmmWeb.TreeComponents do
                     </.link>
                   </div>
                 </div>
-              </div>
+              </details>
             </div>
-          </div>
+          </details>
 
           <!-- Unassigned Hosts Branch -->
           <div
@@ -163,6 +191,53 @@ defmodule SvmmWeb.TreeComponents do
           </div>
         <% end %>
       </div>
+      <script :type={Phoenix.LiveView.ColocatedHook} name=".TreeState">
+        // Which branches are closed, and whether the whole tree is hidden, is kept in this browser.
+        const KEY = "svmm:tree"
+        const read = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {} } catch (_) { return {} } }
+        const write = (state) => localStorage.setItem(KEY, JSON.stringify(state))
+
+        export default {
+          mounted() {
+            this.onToggle = (event) => {
+              const el = event.target
+              if (!(el instanceof HTMLDetailsElement) || !el.dataset.treeId) return
+              const state = read()
+              state.closed = (state.closed || []).filter((id) => id !== el.dataset.treeId)
+              if (!el.open) state.closed.push(el.dataset.treeId)
+              write(state)
+            }
+            // `toggle` does not bubble: listen while it travels down.
+            this.el.addEventListener("toggle", this.onToggle, true)
+            this.button = this.el.querySelector("[data-tree-toggle]")
+            this.onClick = () => {
+              const state = read()
+              state.hidden = !state.hidden
+              write(state)
+              this.apply()
+            }
+            this.button.addEventListener("click", this.onClick)
+            this.apply()
+          },
+          updated() { this.apply() },
+          destroyed() {
+            this.el.removeEventListener("toggle", this.onToggle, true)
+            this.button && this.button.removeEventListener("click", this.onClick)
+          },
+          apply() {
+            const state = read()
+            const closed = new Set(state.closed || [])
+            this.el.querySelectorAll("details[data-tree-id]").forEach((el) => {
+              const open = !closed.has(el.dataset.treeId)
+              if (el.open !== open) el.open = open
+            })
+            const body = this.el.querySelector("#tree-body")
+            body.hidden = !!state.hidden
+            this.button.textContent = state.hidden ? "Show" : "Hide"
+            this.button.setAttribute("aria-expanded", state.hidden ? "false" : "true")
+          }
+        }
+      </script>
     </aside>
     """
   end

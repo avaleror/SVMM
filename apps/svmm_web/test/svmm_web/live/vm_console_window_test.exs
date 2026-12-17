@@ -130,6 +130,8 @@ defmodule SvmmWeb.VmConsoleWindowTest do
     assert_receive {:sent, ^agent, %{action: :open_console, params: %{session_key: key}}}
     assert has_element?(view, "#console-window-title", "win-vm")
     assert has_element?(view, "[phx-hook][data-session]")
+    # The window is a page of its own: no topology tree beside the console.
+    refute has_element?(view, "#tree-sidebar")
     refute render(view) =~ key
   end
 
