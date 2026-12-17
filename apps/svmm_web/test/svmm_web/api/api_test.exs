@@ -508,6 +508,48 @@ defmodule SvmmWeb.APITest do
       assert call(conn, :patch, url, token(u, "viewer"), %{"vcpus" => 2}).status == 403
     end
 
+    test "tuning replaces the tuning, checked against the vCPUs the VM will have",
+         %{conn: conn, users: u} = ctx do
+      secret = token(u, "admin")
+      vm = ctx.vm_a
+      url = "/api/v1/vms/#{vm.agent}/#{vm.uuid}/settings"
+
+      # Not valid: pins a vCPU the VM does not have; huge pages that memory does not fill.
+      bad =
+        call(conn, :patch, url, secret, %{
+          "tuning" => %{"vcpu_pins" => [%{"vcpu" => 9, "host_cpus" => "1"}]}
+        })
+
+      assert bad.status == 422
+      assert bad.resp_body =~ "tuning_vcpu_pins"
+      assert call(conn, :patch, url, secret, %{"tuning" => "yes"}).status == 422
+      refute_received {:sent, _, _}
+
+      resp =
+        call(conn, :patch, url, secret, %{
+          "vcpus" => 8,
+          "tuning" => %{
+            "vcpu_pins" => [%{"vcpu" => 7, "host_cpus" => "4-5"}],
+            "hugepage_kib" => 2048,
+            "vhostmd" => true
+          }
+        })
+
+      assert resp.status == 202
+      agent = vm.agent
+
+      assert_receive {:sent, ^agent,
+                      %{action: :change_vm_settings, params: %{vcpus: 8, tuning: t}}}
+
+      assert t.vcpu_pins == [%{vcpu: 7, host_cpus: "4-5"}]
+      assert t.hugepage_kib == 2048 and t.vhostmd and t.sockets == 0
+
+      # {} removes the tuning.
+      assert call(conn, :patch, url, secret, %{"tuning" => %{}}).status == 202
+      assert_receive {:sent, ^agent, %{params: %{tuning: empty}}}
+      assert empty == Svmm.Agents.VmTuning.empty()
+    end
+
     test "cloning needs a shut-off VM and a free name, and answers with the new uuid",
          %{conn: conn, users: u} = ctx do
       secret = token(u, "admin")

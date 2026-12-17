@@ -10,8 +10,9 @@ defmodule SvmmWeb.VmLive.Show do
   use SvmmWeb, :live_view
 
   alias Svmm.Agents.Commands
+  alias Svmm.Agents.VmTuning
   alias Svmm.Inventory
-  alias SvmmWeb.{Format, XmlHighlight}
+  alias SvmmWeb.{Format, TuningText, XmlHighlight}
   import SvmmWeb.DeviceComponents
   import SvmmWeb.CommandComponents
 
@@ -155,6 +156,7 @@ defmodule SvmmWeb.VmLive.Show do
             "firmware" => s.firmware.type,
             "secure_boot" => to_string(s.firmware.secure_boot)
           }
+          |> Map.merge(tuning_values(vm))
           |> Map.merge(
             Map.new(1..@boot_slots, fn i -> {"boot#{i}", Enum.at(boot, i - 1, "")} end)
           )
@@ -163,10 +165,68 @@ defmodule SvmmWeb.VmLive.Show do
     assign(socket, editing_settings?: true, settings_form: to_form(values, as: :settings))
   end
 
-  # What differs between the form and the saved definition; the command carries only that.
-  defp settings_changes(nil, _form), do: {:error, :invalid_params}
+  # The tuning of the VM as the form's fields.
+  defp tuning_values(vm) do
+    t = current_tuning(vm)
 
-  defp settings_changes(s, form) do
+    %{
+      "t_sockets" => to_string(t.sockets),
+      "t_cores" => to_string(t.cores),
+      "t_threads" => to_string(t.threads),
+      "t_vcpu_pins" => TuningText.format_pins(t.vcpu_pins, :vcpu),
+      "t_emulator_cpus" => t.emulator_cpus,
+      "t_iothreads" => to_string(t.iothreads),
+      "t_iothread_pins" => TuningText.format_pins(t.iothread_pins, :iothread),
+      "t_numa" => TuningText.format_cells(t.numa_cells),
+      "t_hugepage_kib" => to_string(t.hugepage_kib),
+      "t_locked_memory" => to_string(t.locked_memory),
+      "t_no_balloon" => to_string(t.no_balloon),
+      "t_cache" => to_string(t.cpu_cache_passthrough),
+      "t_vhostmd" => to_string(t.vhostmd)
+    }
+  end
+
+  defp current_tuning(vm) do
+    case Svmm.VmSettings.tuning(vm.xml) do
+      {:ok, t} -> t
+      _ -> VmTuning.empty()
+    end
+  end
+
+  # The tuning of the form, when it differs from the VM's: {:ok, nil} means "unchanged".
+  defp tuning_change(vm, form, vcpus, memory) when is_integer(vcpus) and is_integer(memory) do
+    raw = %{
+      "sockets" => form["t_sockets"],
+      "cores" => form["t_cores"],
+      "threads" => form["t_threads"],
+      "vcpu_pins" => TuningText.parse_pins(form["t_vcpu_pins"], "vcpu"),
+      "emulator_cpus" => form["t_emulator_cpus"],
+      "iothreads" => form["t_iothreads"],
+      "iothread_pins" => TuningText.parse_pins(form["t_iothread_pins"], "iothread"),
+      "numa_cells" => TuningText.parse_cells(form["t_numa"]),
+      "hugepage_kib" => form["t_hugepage_kib"],
+      "locked_memory" => form["t_locked_memory"],
+      "no_balloon" => form["t_no_balloon"],
+      "cpu_cache_passthrough" => form["t_cache"],
+      "vhostmd" => form["t_vhostmd"]
+    }
+
+    case VmTuning.normalize(raw, vcpus, memory) do
+      {:ok, t} ->
+        t = t || VmTuning.empty()
+        if t == current_tuning(vm), do: {:ok, nil}, else: {:ok, t}
+
+      {:error, errors} ->
+        {:error, {:invalid, "Tuning: " <> (errors |> Map.values() |> Enum.join("; ")) <> "."}}
+    end
+  end
+
+  defp tuning_change(_vm, _form, _vcpus, _memory), do: {:ok, nil}
+
+  # What differs between the form and the saved definition; the command carries only that.
+  defp settings_changes(_vm, nil, _form), do: {:error, :invalid_params}
+
+  defp settings_changes(vm, s, form) do
     vm_name = Map.get(form, "name", "")
 
     boot =
@@ -189,7 +249,11 @@ defmodule SvmmWeb.VmLive.Show do
       )
       |> put_if(boot != [] and boot != s.boot.order, :boot_order, boot)
 
-    if changes == %{}, do: {:error, {:conflict, "Nothing was changed."}}, else: {:ok, changes}
+    with {:ok, tuning} <-
+           tuning_change(vm, form, to_int(form["vcpus"]), mib(form["memory_mib"])) do
+      changes = put_if(changes, tuning != nil, :tuning, tuning)
+      if changes == %{}, do: {:error, {:conflict, "Nothing was changed."}}, else: {:ok, changes}
+    end
   end
 
   defp put_if(map, true, key, value), do: Map.put(map, key, value)
@@ -770,7 +834,7 @@ defmodule SvmmWeb.VmLive.Show do
     %{vm: vm, agent_id: agent_id, uuid: uuid} = socket.assigns
 
     with true <- socket.assigns.manage? and not socket.assigns.removed?,
-         {:ok, changes} <- settings_changes(settings_of(vm), form),
+         {:ok, changes} <- settings_changes(vm, settings_of(vm), form),
          :ok <- Svmm.VmActions.check_settings(vm, changes),
          {:ok, _} <-
            SvmmScheduler.submit(
@@ -1603,6 +1667,104 @@ defmodule SvmmWeb.VmLive.Show do
               />
             </div>
           </fieldset>
+          <details id="settings-tuning" class="mt-3 rounded-lg border border-base-300 p-3">
+            <summary class="cursor-pointer font-medium">
+              Tuning: pinning, topology, NUMA, huge pages, vhostmd
+            </summary>
+            <p class="mt-2 text-xs text-base-content/70">
+              What you save here replaces all of the VM's tuning. Pinning, huge pages and locked
+              memory need a system libvirt connection; the agent checks the CPUs, nodes and huge page
+              size against the host. Huge pages and locked memory are taken from the host when the VM
+              starts.
+            </p>
+            <div class="grid gap-x-4 sm:grid-cols-3">
+              <.input
+                field={@settings_form[:t_sockets]}
+                id="settings-t-sockets"
+                type="number"
+                min="0"
+                label="Sockets"
+              />
+              <.input
+                field={@settings_form[:t_cores]}
+                id="settings-t-cores"
+                type="number"
+                min="0"
+                label="Cores per socket"
+              />
+              <.input
+                field={@settings_form[:t_threads]}
+                id="settings-t-threads"
+                type="number"
+                min="0"
+                label="Threads per core"
+              />
+            </div>
+            <div class="grid gap-x-4 sm:grid-cols-2">
+              <.input
+                field={@settings_form[:t_vcpu_pins]}
+                id="settings-t-vcpu-pins"
+                label="vCPU pins (vCPU=host CPUs; ...)"
+                placeholder="0=4; 1=5; 2=6-7"
+              />
+              <.input
+                field={@settings_form[:t_emulator_cpus]}
+                id="settings-t-emulator-cpus"
+                label="Emulator threads on host CPUs"
+                placeholder="0-1"
+              />
+              <.input
+                field={@settings_form[:t_iothreads]}
+                id="settings-t-iothreads"
+                type="number"
+                min="0"
+                label="I/O threads"
+              />
+              <.input
+                field={@settings_form[:t_iothread_pins]}
+                id="settings-t-iothread-pins"
+                label="I/O thread pins (thread=host CPUs; ...)"
+                placeholder="1=2; 2=3"
+              />
+              <.input
+                field={@settings_form[:t_numa]}
+                id="settings-t-numa"
+                label="NUMA cells (cell=vCPUs/MiB[/host node]; ...)"
+                placeholder="0=0-3/16384/0; 1=4-7/16384/1"
+              />
+              <.input
+                field={@settings_form[:t_hugepage_kib]}
+                id="settings-t-hugepages"
+                type="select"
+                label="Huge pages"
+                options={[{"None", "0"}, {"2 MiB", "2048"}, {"1 GiB", "1048576"}]}
+              />
+            </div>
+            <.input
+              field={@settings_form[:t_locked_memory]}
+              id="settings-t-locked"
+              type="checkbox"
+              label="Lock memory in RAM"
+            />
+            <.input
+              field={@settings_form[:t_no_balloon]}
+              id="settings-t-no-balloon"
+              type="checkbox"
+              label="No memory balloon"
+            />
+            <.input
+              field={@settings_form[:t_cache]}
+              id="settings-t-cache"
+              type="checkbox"
+              label="Show the guest the host cache topology"
+            />
+            <.input
+              field={@settings_form[:t_vhostmd]}
+              id="settings-t-vhostmd"
+              type="checkbox"
+              label="vhostmd channel (host metrics for SAP)"
+            />
+          </details>
           <p class="mt-2 text-xs text-base-content/70">
             Saved in the VM's definition. A running VM keeps what it runs until it is restarted; a new
             name or firmware needs the VM shut off.

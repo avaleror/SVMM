@@ -318,7 +318,7 @@ defmodule SvmmWeb.VmLive.New do
       sockets: params["t_sockets"],
       cores: params["t_cores"],
       threads: params["t_threads"],
-      vcpu_pins: parse_pins(params["t_vcpu_pins"], "vcpu"),
+      vcpu_pins: SvmmWeb.TuningText.parse_pins(params["t_vcpu_pins"], "vcpu"),
       emulator_cpus: params["t_emulator_cpus"],
       iothreads: params["t_iothreads"],
       hugepage_kib: params["t_hugepage_kib"],
@@ -327,17 +327,6 @@ defmodule SvmmWeb.VmLive.New do
       cpu_cache_passthrough: params["t_cache"],
       vhostmd: params["t_vhostmd"]
     }
-  end
-
-  defp parse_pins(text, key) do
-    for entry <- String.split(text || "", ";", trim: true),
-        entry = String.trim(entry),
-        entry != "" do
-      case String.split(entry, "=", parts: 2) do
-        [n, cpus] -> %{key => String.trim(n), "host_cpus" => String.trim(cpus)}
-        _ -> %{key => "", "host_cpus" => entry}
-      end
-    end
   end
 
   defp scaled(value, unit) do

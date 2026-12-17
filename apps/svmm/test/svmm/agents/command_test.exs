@@ -96,6 +96,24 @@ defmodule Svmm.Agents.CommandTest do
     end
   end
 
+  test "change_vm_settings takes a whole tuning, empty to remove it" do
+    alias Svmm.Agents.VmTuning
+
+    tuning = %{VmTuning.empty() | hugepage_kib: 2048, vhostmd: true}
+
+    assert {:ok, %{params: %{tuning: ^tuning}}} =
+             Command.build("c1", :change_vm_settings, %{vm_uuid: "u", tuning: tuning})
+
+    empty = VmTuning.empty()
+
+    assert {:ok, %{params: %{tuning: ^empty}}} =
+             Command.build("c2", :change_vm_settings, %{vm_uuid: "u", tuning: empty})
+
+    for bad <- [nil, %{}, %{hugepage_kib: 2048}, "yes"] do
+      assert {:error, _} = Command.build("c3", :change_vm_settings, %{vm_uuid: "u", tuning: bad})
+    end
+  end
+
   test "delete_vm requires a vm_uuid and a boolean remove_storage" do
     assert {:ok, %{params: %{vm_uuid: "u", remove_storage: false}}} =
              Command.build("c1", :delete_vm, %{vm_uuid: "u"})

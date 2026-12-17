@@ -199,7 +199,8 @@ defmodule Svmm.Grpc.CommandEncoder do
          case Map.get(p, :boot_order) do
            nil -> nil
            devices -> %Svmm.Agent.V1.ChangeVmSettingsCommand.BootOrder{devices: devices}
-         end
+         end,
+       tuning: tuning(Map.get(p, :tuning))
      })}
   end
 

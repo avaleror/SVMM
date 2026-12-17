@@ -131,4 +131,56 @@ defmodule Svmm.VmSettingsTest do
       assert VmSettings.pending(@xml, "<domain") == []
     end
   end
+
+  describe "tuning/1" do
+    test "reads the tuning of a definition" do
+      xml = """
+      <domain type='kvm'><name>t</name>
+        <memory unit='GiB'>2</memory><vcpu>2</vcpu><iothreads>2</iothreads>
+        <cputune><vcpupin vcpu='1' cpuset='5-6'/><vcpupin vcpu='0' cpuset='4'/>
+          <emulatorpin cpuset='0-1'/><iothreadpin iothread='1' cpuset='2'/></cputune>
+        <memoryBacking><hugepages><page size='1' unit='GiB'/></hugepages><locked/></memoryBacking>
+        <numatune><memory mode='strict' nodeset='1'/><memnode cellid='1' mode='strict' nodeset='1'/></numatune>
+        <cpu><topology sockets='2' cores='1' threads='1'/><cache mode='passthrough'/>
+          <numa><cell id='0' cpus='0' memory='1' unit='GiB'/><cell id='1' cpus='1' memory='1048576' unit='KiB'/></numa></cpu>
+        <devices><memballoon model='none'/>
+          <channel type='unix'><target type='virtio' name='org.github.vhostmd.1'/></channel></devices>
+      </domain>
+      """
+
+      assert {:ok, t} = VmSettings.tuning(xml)
+
+      assert t == %{
+               sockets: 2,
+               cores: 1,
+               threads: 1,
+               vcpu_pins: [%{vcpu: 0, host_cpus: "4"}, %{vcpu: 1, host_cpus: "5-6"}],
+               emulator_cpus: "0-1",
+               iothreads: 2,
+               iothread_pins: [%{iothread: 1, host_cpus: "2"}],
+               numa_cells: [
+                 %{id: 0, vcpus: "0", memory_bytes: 1_073_741_824, host_node: nil},
+                 %{id: 1, vcpus: "1", memory_bytes: 1_073_741_824, host_node: 1}
+               ],
+               hugepage_kib: 1_048_576,
+               locked_memory: true,
+               no_balloon: true,
+               cpu_cache_passthrough: true,
+               vhostmd: true
+             }
+
+      assert Svmm.Agents.VmTuning.shape?(t)
+    end
+
+    test "a definition without tuning is the empty tuning" do
+      assert {:ok, t} = VmSettings.tuning("<domain><name>x</name><devices/></domain>")
+      assert t == Svmm.Agents.VmTuning.empty()
+    end
+
+    test "bad documents" do
+      assert VmSettings.tuning("<domain") == {:error, :invalid_xml}
+      assert VmSettings.tuning("<!DOCTYPE x><domain/>") == {:error, :invalid_xml}
+      assert VmSettings.tuning(nil) == {:error, :invalid_xml}
+    end
+  end
 end

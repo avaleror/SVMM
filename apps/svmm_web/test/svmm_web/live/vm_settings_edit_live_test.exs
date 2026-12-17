@@ -54,7 +54,10 @@ defmodule SvmmWeb.VmSettingsEditLiveTest do
     add_vm(agent, off, "vm-off", :shutoff)
     add_vm(agent, on, "vm-on", :running)
 
-    {:ok, agent: agent, off: off, on: on}
+    tuned = "set-tuned-#{n}"
+    add_tuned_vm(agent, tuned)
+
+    {:ok, agent: agent, off: off, on: on, tuned: tuned}
   end
 
   defp add_vm(agent, uuid, name, state) do
@@ -70,6 +73,29 @@ defmodule SvmmWeb.VmSettingsEditLiveTest do
       <memory unit="KiB">1048576</memory><vcpu>2</vcpu>
       <os firmware="efi"><type arch="x86_64" machine="pc-q35-9.0">hvm</type><boot dev="hd"/></os>
       <devices></devices></domain>
+      """
+    })
+  end
+
+  defp add_tuned_vm(agent, uuid) do
+    send_event(agent, :vm, %{
+      change: :added,
+      uuid: uuid,
+      name: "vm-tuned",
+      state: :shutoff,
+      vcpus: 2,
+      memory_bytes: 1024,
+      xml: """
+      <domain type="kvm"><name>vm-tuned</name><uuid>#{uuid}</uuid>
+      <memory unit="KiB">2097152</memory><vcpu>2</vcpu>
+      <iothreads>1</iothreads>
+      <cputune><vcpupin vcpu="0" cpuset="4"/><vcpupin vcpu="1" cpuset="5-6"/><emulatorpin cpuset="0-1"/></cputune>
+      <memoryBacking><hugepages><page size="2048" unit="KiB"/></hugepages><locked/></memoryBacking>
+      <os firmware="efi"><type arch="x86_64" machine="pc-q35-9.0">hvm</type><boot dev="hd"/></os>
+      <cpu><topology sockets="1" cores="2" threads="1"/>
+        <numa><cell id="0" cpus="0-1" memory="2097152" unit="KiB"/></numa></cpu>
+      <devices><memballoon model="none"/>
+        <channel type="unix"><target type="virtio" name="org.github.vhostmd.1"/></channel></devices></domain>
       """
     })
   end
@@ -158,5 +184,78 @@ defmodule SvmmWeb.VmSettingsEditLiveTest do
     view |> element("#edit-settings") |> render_click()
     view |> element("#cancel-settings") |> render_click()
     refute has_element?(view, "#settings-form")
+  end
+
+  test "the form shows the tuning the VM has", %{conn: conn} = ctx do
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.tuned}")
+    view |> element("#edit-settings") |> render_click()
+
+    assert has_element?(view, "#settings-t-vcpu-pins[value='0=4; 1=5-6']")
+    assert has_element?(view, "#settings-t-emulator-cpus[value='0-1']")
+    assert has_element?(view, "#settings-t-iothreads[value='1']")
+    assert has_element?(view, "#settings-t-cores[value='2']")
+    assert has_element?(view, "#settings-t-numa[value='0=0-1/2048']")
+    assert has_element?(view, "#settings-t-hugepages option[value='2048'][selected]")
+    assert has_element?(view, "#settings-t-locked[checked]")
+    assert has_element?(view, "#settings-t-vhostmd[checked]")
+  end
+
+  test "the tuning is sent whole, when it changed", %{conn: conn} = ctx do
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.tuned}")
+    view |> element("#edit-settings") |> render_click()
+
+    view
+    |> form("#settings-form",
+      settings: %{
+        t_vcpu_pins: "0=2; 1=3",
+        t_hugepage_kib: "0",
+        t_numa: "",
+        t_vhostmd: "false"
+      }
+    )
+    |> render_submit()
+
+    assert_receive {:sent, _, %{action: :change_vm_settings, params: params}}
+    refute Map.has_key?(params, :vcpus)
+    t = params.tuning
+    assert t.vcpu_pins == [%{vcpu: 0, host_cpus: "2"}, %{vcpu: 1, host_cpus: "3"}]
+    assert t.hugepage_kib == 0 and t.numa_cells == [] and t.vhostmd == false
+    # What the form did not touch is kept.
+    assert t.emulator_cpus == "0-1" and t.locked_memory and t.no_balloon and t.iothreads == 1
+  end
+
+  test "a tuning that cannot be right is refused with its reason", %{conn: conn} = ctx do
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.tuned}")
+    view |> element("#edit-settings") |> render_click()
+
+    view |> form("#settings-form", settings: %{t_cores: "3"}) |> render_submit()
+    assert render(view) =~ "sockets x cores x threads must equal the vCPUs (2)"
+
+    # The new vCPU count is what the topology is checked against.
+    view
+    |> form("#settings-form",
+      settings: %{vcpus: "3", t_cores: "3", t_numa: "0=0-2/2048", t_vcpu_pins: "0=2"}
+    )
+    |> render_submit()
+
+    assert_receive {:sent, _, %{params: %{vcpus: 3, tuning: %{cores: 3}}}}
+  end
+
+  test "the NUMA cells are read from and written to the form", %{conn: conn} = ctx do
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.tuned}")
+    view |> element("#edit-settings") |> render_click()
+
+    view
+    |> form("#settings-form",
+      settings: %{t_cores: "1", t_threads: "1", t_sockets: "2", t_numa: "0=0/1024/0; 1=1/1024"}
+    )
+    |> render_submit()
+
+    assert_receive {:sent, _, %{params: %{tuning: %{numa_cells: cells}}}}
+
+    assert cells == [
+             %{id: 0, vcpus: "0", memory_bytes: 1_073_741_824, host_node: 0},
+             %{id: 1, vcpus: "1", memory_bytes: 1_073_741_824, host_node: nil}
+           ]
   end
 end

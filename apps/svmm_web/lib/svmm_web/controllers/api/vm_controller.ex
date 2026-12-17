@@ -86,7 +86,10 @@ defmodule SvmmWeb.API.VmController do
   @doc """
   Changes settings of the VM's saved definition: any of `name`, `memory_mib`, `vcpus`,
   `firmware` (`"bios"` or `"uefi"`), `secure_boot` and `boot_order` (a list of `"hd"`, `"cdrom"`,
-  `"network"`, `"fd"`). Only what is sent changes. A running VM keeps what it runs until its next
+  `"network"`, `"fd"`) and `tuning` (an object like the `tuning` of a new VM: `sockets`, `cores`,
+  `threads`, `vcpu_pins`, `emulator_cpus`, `iothreads`, `iothread_pins`, `numa_cells`,
+  `hugepage_kib`, `locked_memory`, `no_balloon`, `cpu_cache_passthrough`, `vhostmd`; it replaces
+  all of the VM's tuning, and `{}` removes it). Only what is sent changes. A running VM keeps what it runs until its next
   start; a new name or a firmware needs a shut-off VM. Answers 202 with the command.
   """
   def settings(conn, %{"agent_id" => agent_id, "uuid" => uuid} = params) do
@@ -94,7 +97,7 @@ defmodule SvmmWeb.API.VmController do
 
     with :ok <- authorize(conn, :manage),
          {:ok, vm} <- fetch_vm(conn, agent_id, uuid),
-         {:ok, changes} <- settings_params(params),
+         {:ok, changes} <- settings_params(vm, params),
          :ok <- VmActions.check_settings(vm, changes),
          {:ok, sent} <-
            SvmmScheduler.submit(
@@ -105,16 +108,49 @@ defmodule SvmmWeb.API.VmController do
     end
   end
 
-  @settings_fields ~w(name memory_mib vcpus firmware secure_boot boot_order)
+  @settings_fields ~w(name memory_mib vcpus firmware secure_boot boot_order tuning)
 
-  defp settings_params(params) do
+  defp settings_params(vm, params) do
     given = Map.take(params, @settings_fields)
 
     if given == %{} do
       {:error,
        {:invalid, %{settings: "send at least one of #{Enum.join(@settings_fields, ", ")}"}}}
     else
-      Enum.reduce_while(given, {:ok, %{}}, &put_setting/2)
+      with {:ok, changes} <-
+             Enum.reduce_while(Map.delete(given, "tuning"), {:ok, %{}}, &put_setting/2) do
+        put_tuning(vm, changes, given["tuning"])
+      end
+    end
+  end
+
+  # The tuning is checked against the memory and vCPUs the VM will have.
+  defp put_tuning(_vm, changes, nil), do: {:ok, changes}
+
+  defp put_tuning(vm, changes, raw) do
+    vcpus = Map.get(changes, :vcpus) || settings_vcpus(vm)
+    memory = Map.get(changes, :memory_bytes) || settings_memory(vm)
+
+    case Svmm.Agents.VmTuning.normalize(raw, vcpus, memory) do
+      {:ok, tuning} ->
+        {:ok, Map.put(changes, :tuning, tuning || Svmm.Agents.VmTuning.empty())}
+
+      {:error, errors} ->
+        {:error, {:invalid, Map.new(errors, fn {k, v} -> {to_string(k), v} end)}}
+    end
+  end
+
+  defp settings_vcpus(vm) do
+    case Svmm.VmSettings.parse(vm.xml) do
+      {:ok, s} -> s.vcpus.count
+      _ -> 0
+    end
+  end
+
+  defp settings_memory(vm) do
+    case Svmm.VmSettings.parse(vm.xml) do
+      {:ok, s} -> s.memory.max_kib * 1024
+      _ -> 0
     end
   end
 

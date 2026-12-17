@@ -53,6 +53,80 @@ defmodule Svmm.VmSettings do
     end
   end
 
+  @doc """
+  The tuning of a domain XML as `Svmm.Agents.VmTuning` has it (the keys of `VmTuning.empty/0`):
+  what the editor shows, and what a change is compared with. `{:error, :invalid_xml}` when the
+  XML does not parse. Huge pages bound to some nodes only, and other things a tuning map cannot
+  say, are not carried.
+  """
+  @spec tuning(String.t() | nil) :: {:ok, map()} | {:error, :invalid_xml}
+  def tuning(xml) when is_binary(xml) do
+    if String.contains?(xml, ["<!DOCTYPE", "<!ENTITY"]) do
+      {:error, :invalid_xml}
+    else
+      {doc, _rest} = :xmerl_scan.string(String.to_charlist(xml), quiet: true)
+      {:ok, tuning_of(doc)}
+    end
+  catch
+    _kind, _reason -> {:error, :invalid_xml}
+  end
+
+  def tuning(_xml), do: {:error, :invalid_xml}
+
+  defp tuning_of(doc) do
+    %{
+      sockets: integer(text(doc, ~c"/domain/cpu/topology/@sockets")),
+      cores: integer(text(doc, ~c"/domain/cpu/topology/@cores")),
+      threads: integer(text(doc, ~c"/domain/cpu/topology/@threads")),
+      vcpu_pins:
+        for(
+          p <- nodes(doc, ~c"/domain/cputune/vcpupin"),
+          do: %{vcpu: integer(text(p, ~c"@vcpu")), host_cpus: text(p, ~c"@cpuset")}
+        )
+        |> Enum.sort_by(& &1.vcpu),
+      emulator_cpus: text(doc, ~c"/domain/cputune/emulatorpin/@cpuset"),
+      iothreads: integer(text(doc, ~c"/domain/iothreads")),
+      iothread_pins:
+        for(
+          p <- nodes(doc, ~c"/domain/cputune/iothreadpin"),
+          do: %{iothread: integer(text(p, ~c"@iothread")), host_cpus: text(p, ~c"@cpuset")}
+        )
+        |> Enum.sort_by(& &1.iothread),
+      numa_cells: numa_cells(doc),
+      hugepage_kib:
+        case nodes(doc, ~c"/domain/memoryBacking/hugepages/page") do
+          [page | _] -> kib(page, ~c"@size", ~c"@unit")
+          [] -> 0
+        end,
+      locked_memory: nodes(doc, ~c"/domain/memoryBacking/locked") != [],
+      no_balloon: text(doc, ~c"/domain/devices/memballoon/@model") == "none",
+      cpu_cache_passthrough: text(doc, ~c"/domain/cpu/cache/@mode") == "passthrough",
+      vhostmd: nodes(doc, ~c"/domain/devices/channel/target[@name='org.github.vhostmd.1']") != []
+    }
+  end
+
+  defp numa_cells(doc) do
+    bound =
+      for m <- nodes(doc, ~c"/domain/numatune/memnode"), into: %{} do
+        {integer(text(m, ~c"@cellid")), text(m, ~c"@nodeset")}
+      end
+
+    for cell <- nodes(doc, ~c"/domain/cpu/numa/cell") do
+      id = integer(text(cell, ~c"@id"))
+
+      %{
+        id: id,
+        vcpus: text(cell, ~c"@cpus"),
+        memory_bytes: kib(cell, ~c"@memory", ~c"@unit") * 1024,
+        host_node:
+          case Integer.parse(Map.get(bound, id, "")) do
+            {n, ""} -> n
+            _ -> nil
+          end
+      }
+    end
+  end
+
   @doc "The settings as a flat list of `{key, label, text}`, in the order a page shows them."
   @spec rows(map()) :: [row()]
   def rows(s) do

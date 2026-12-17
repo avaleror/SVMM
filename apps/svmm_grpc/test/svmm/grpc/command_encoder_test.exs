@@ -52,6 +52,30 @@ defmodule Svmm.Grpc.CommandEncoderTest do
     assert cmd.name == nil and cmd.boot_order == nil and cmd.firmware == nil
   end
 
+  test "change_vm_settings sends the tuning, empty to remove it" do
+    alias Svmm.Agents.VmTuning
+
+    tuning = %{
+      VmTuning.empty()
+      | vcpu_pins: [%{vcpu: 0, host_cpus: "4"}],
+        numa_cells: [%{id: 0, vcpus: "0", memory_bytes: 1_073_741_824, host_node: 1}],
+        hugepage_kib: 1_048_576,
+        locked_memory: true
+    }
+
+    assert {:ok, ev} = encode(:change_vm_settings, %{vm_uuid: "u", tuning: tuning})
+    assert {:ok, cmd} = Events.parse_change_vm_settings(ev)
+    assert [%{vcpu: 0, host_cpus: "4"}] = cmd.tuning.vcpu_pins
+    assert [%{id: 0, host_node: 1, memory_bytes: 1_073_741_824}] = cmd.tuning.numa_cells
+    assert cmd.tuning.hugepage_kib == 1_048_576 and cmd.tuning.locked_memory
+
+    # An empty tuning is a message that is there; no tuning key leaves it unset.
+    assert {:ok, ev} = encode(:change_vm_settings, %{vm_uuid: "u", tuning: VmTuning.empty()})
+    assert {:ok, %{tuning: %{hugepage_kib: 0}}} = Events.parse_change_vm_settings(ev)
+    assert {:ok, ev} = encode(:change_vm_settings, %{vm_uuid: "u", vcpus: 2})
+    assert {:ok, %{tuning: nil}} = Events.parse_change_vm_settings(ev)
+  end
+
   test "delete_vm" do
     assert {:ok, ev} = encode(:delete_vm, %{vm_uuid: "u", remove_storage: true})
     assert {:ok, %{vm_uuid: "u", remove_storage: true}} = Events.parse_delete_vm(ev)

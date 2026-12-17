@@ -56,7 +56,8 @@ defmodule Svmm.Agents.Command do
       `:download` fetches `url` (https only) into the volume `name` of a file pool: `format` (`qcow2`, `raw` or `iso`), `sha256` (64 hex digits) and optional `max_bytes` are required/accepted.
     * `:change_vm_settings` - `vm_uuid` (required) and any of `name`, `memory_bytes`, `vcpus`, `firmware`
       (`:bios` or `:uefi`), `secure_boot` (boolean) and `boot_order` (a list of `"hd"`, `"cdrom"`, `"network"`,
-      `"fd"`); only the keys present change. The saved definition changes and a running VM keeps what it
+      `"fd"`) and `tuning` (a full `Svmm.Agents.VmTuning` map, which replaces all of the VM's tuning;
+      `VmTuning.empty/0` removes it); only the keys present change. The saved definition changes and a running VM keeps what it
       runs until its next start; `name` and `firmware` need a shut-off VM. The result data has `vm_uuid`, `name`,
       `changed` (comma separated) and `notes` (one per line).
     * `:set_autostart` - `vm_uuid`, `autostart` (boolean, required); the VM must be persistent.
@@ -500,7 +501,7 @@ defmodule Svmm.Agents.Command do
   end
 
   @boot_devices ~w(hd cdrom network fd)
-  @settings_keys [:name, :memory_bytes, :vcpus, :firmware, :secure_boot, :boot_order]
+  @settings_keys [:name, :memory_bytes, :vcpus, :firmware, :secure_boot, :boot_order, :tuning]
 
   defp normalize(:change_vm_settings, params) do
     with {:ok, uuid} <- vm_uuid(params),
@@ -658,6 +659,8 @@ defmodule Svmm.Agents.Command do
   defp setting?(:vcpus, value), do: is_integer(value) and value in 1..1024
   defp setting?(:firmware, value), do: value in [:bios, :uefi]
   defp setting?(:secure_boot, value), do: is_boolean(value)
+
+  defp setting?(:tuning, value), do: Svmm.Agents.VmTuning.shape?(value)
 
   defp setting?(:boot_order, value),
     do: is_list(value) and value != [] and Enum.all?(value, &(&1 in @boot_devices))

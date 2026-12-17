@@ -27,6 +27,34 @@ defmodule Svmm.Agents.VmTuning do
 
   @type t :: %{atom() => term()}
 
+  @doc "A tuning that asks for nothing: sent to a VM, it removes the VM's tuning."
+  @spec empty() :: t()
+  def empty do
+    %{
+      sockets: 0,
+      cores: 0,
+      threads: 0,
+      vcpu_pins: [],
+      emulator_cpus: "",
+      iothreads: 0,
+      iothread_pins: [],
+      numa_cells: [],
+      hugepage_kib: 0,
+      locked_memory: false,
+      no_balloon: false,
+      cpu_cache_passthrough: false,
+      vhostmd: false
+    }
+  end
+
+  @doc "True when `value` has the shape `normalize/3` returns (and `empty/0`)."
+  @spec shape?(term()) :: boolean()
+  def shape?(value) when is_map(value) do
+    Enum.all?(Map.keys(empty()), &Map.has_key?(value, &1))
+  end
+
+  def shape?(_value), do: false
+
   @doc "True when the tuning needs a system libvirt connection (it pins or reserves host resources)."
   @spec needs_system?(t() | nil) :: boolean()
   def needs_system?(nil), do: false
