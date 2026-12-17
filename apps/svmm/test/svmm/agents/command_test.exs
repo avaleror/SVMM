@@ -9,6 +9,7 @@ defmodule Svmm.Agents.CommandTest do
              :start_vm,
              :stop_vm,
              :delete_vm,
+             :clone_vm,
              :list_volumes,
              :delete_volume,
              :change_media,
@@ -70,6 +71,31 @@ defmodule Svmm.Agents.CommandTest do
     for bad <- [["relative"], [""], [1], "x", ["/a\nb"]] do
       assert {:error, :invalid_params} =
                Command.build("c1", :delete_vm, %{vm_uuid: "u", remove_paths: bad})
+    end
+  end
+
+  test "clone_vm needs a source and a valid name, and takes an optional uuid and pool" do
+    assert {:ok, %{params: %{vm_uuid: "u", name: "copy", uuid: "", pool: ""}}} =
+             Command.build("c1", :clone_vm, %{vm_uuid: "u", name: "copy"})
+
+    assert {:ok, %{params: %{uuid: "99999999-2222-3333-4444-555555555555", pool: "fast"}}} =
+             Command.build("c1", :clone_vm, %{
+               vm_uuid: "u",
+               name: "copy",
+               uuid: "99999999-2222-3333-4444-555555555555",
+               pool: "fast"
+             })
+
+    for bad <- [
+          %{name: "copy"},
+          %{vm_uuid: "u"},
+          %{vm_uuid: "u", name: "has space"},
+          %{vm_uuid: "u", name: "-lead"},
+          %{vm_uuid: "u", name: 5},
+          %{vm_uuid: "u", name: "copy", uuid: "nope"},
+          %{vm_uuid: "u", name: "copy", pool: 1}
+        ] do
+      assert {:error, :invalid_params} = Command.build("c1", :clone_vm, bad)
     end
   end
 

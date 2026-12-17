@@ -186,7 +186,8 @@ defmodule Svmm.Agents.Ingress do
   # A VM SVMM made is managed from its first minute, whatever else happens to its records.
   defp mark_created(%Event{payload: %{status: :ok, command_id: id} = payload} = ev) do
     with %{action: action, params: params} <- Commands.get(id),
-         true <- action == :create_vm or (action == :define_vm and params[:new] == true),
+         true <-
+           action in [:create_vm, :clone_vm] or (action == :define_vm and params[:new] == true),
          uuid when is_binary(uuid) and uuid != "" <- get_in(payload, [:data, "vm_uuid"]) do
       Svmm.Workloads.mark(uuid, :created, agent_id: ev.agent_id)
     else

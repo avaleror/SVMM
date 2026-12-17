@@ -83,6 +83,37 @@ defmodule SvmmWeb.API.VmController do
     end
   end
 
+  @doc """
+  Clones a shut-off VM on its own host: `{"name": "copy", "pool": "fast"}` (`pool` optional: where
+  the new disks go). A full copy with a new UUID and MAC addresses; the clone stays shut off.
+  Answers 202 with the command and the `uuid` the clone will have.
+  """
+  def clone(conn, %{"agent_id" => agent_id, "uuid" => uuid} = params) do
+    name = to_string(params["name"])
+    conn = audit(conn, "vm.clone", uuid, %{name: name})
+
+    with :ok <- authorize(conn, :manage),
+         {:ok, vm} <- fetch_vm(conn, agent_id, uuid),
+         :ok <- VmActions.check_clone(vm, name),
+         new_uuid = VmActions.new_uuid(),
+         {:ok, sent} <-
+           SvmmScheduler.submit(:clone_vm, %{
+             agent_id: agent_id,
+             vm_uuid: uuid,
+             name: name,
+             uuid: new_uuid,
+             pool: to_string(params["pool"] || "")
+           }) do
+      conn
+      |> audit("vm.clone", uuid, %{name: name, clone_uuid: new_uuid})
+      |> put_status(202)
+      |> json(%{
+        command: %{id: sent.id, agent_id: sent.agent_id, url: "/api/v1/commands/#{sent.id}"},
+        uuid: new_uuid
+      })
+    end
+  end
+
   def update_xml(conn, %{"agent_id" => agent_id, "uuid" => uuid} = params) do
     conn = audit(conn, "vm.edit_xml", uuid, %{bytes: byte_size(to_string(params["xml"]))})
 

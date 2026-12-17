@@ -210,6 +210,45 @@ defmodule Svmm.VmActions do
     end
   end
 
+  @vm_name ~r/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+
+  @doc """
+  Checks that `vm` can be cloned as `name`: the name is a valid VM name no VM of the same host
+  has, the host is online and the VM is shut off. The agent checks the rest (disks that cannot
+  be copied, host devices) before it copies anything.
+  """
+  @spec check_clone(map(), String.t()) ::
+          :ok | {:error, {:conflict | :invalid, String.t()}}
+  def check_clone(vm, name) when is_binary(name) do
+    cond do
+      not Regex.match?(@vm_name, name) ->
+        {:error,
+         {:invalid,
+          "The name must be 1-64 letters, digits, '.', '_' or '-' and start with a letter or digit."}}
+
+      not vm.alive? ->
+        {:error, {:conflict, "The host is offline."}}
+
+      vm.effective_state != :shutoff ->
+        {:error, {:conflict, "Stop the VM first: only a shut-off VM can be cloned."}}
+
+      Enum.any?(Svmm.Inventory.list_vms(), &(&1.agent_id == vm.agent_id and &1.name == name)) ->
+        {:error, {:conflict, "A VM named #{name} already exists on this host."}}
+
+      true ->
+        :ok
+    end
+  end
+
+  @doc "A new random (version 4) UUID, for a VM whose identity the server chooses."
+  @spec new_uuid() :: String.t()
+  def new_uuid do
+    <<a::32, b::16, _::4, c::12, _::2, d::14, e::48>> = :crypto.strong_rand_bytes(16)
+
+    [<<a::32>>, <<b::16>>, <<4::4, c::12>>, <<2::2, d::14>>, <<e::48>>]
+    |> Enum.map_join("-", &Base.encode16(&1, case: :lower))
+  end
+
   defp online(%{alive?: true}), do: :ok
   defp online(_vm), do: {:error, {:conflict, "The host is offline."}}
 

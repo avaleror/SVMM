@@ -48,6 +48,8 @@ defmodule SvmmWeb.VmLive.Show do
          socket
          |> assign(agent_id: agent_id, uuid: uuid, page_title: "VM")
          |> assign(:operate?, Svmm.Auth.Policy.allowed?(socket.assigns.principal, :operate))
+         |> assign(:manage?, Svmm.Auth.Policy.allowed?(socket.assigns.principal, :manage))
+         |> assign(confirm_clone?: false, clone_form: nil, clone_command: nil, clone_uuid: nil)
          |> assign(
            :nic_form,
            to_form(
@@ -98,6 +100,7 @@ defmodule SvmmWeb.VmLive.Show do
     cond do
       id == socket.assigns.edit_command -> {:noreply, edit_result(socket, record)}
       id == socket.assigns.delete_command -> {:noreply, delete_result(socket, record)}
+      id == socket.assigns.clone_command -> {:noreply, clone_result(socket, record)}
       true -> other_update(record, socket)
     end
   end
@@ -117,6 +120,9 @@ defmodule SvmmWeb.VmLive.Show do
     end
   end
 
+  defp open_clone(socket, name),
+    do: assign(socket, confirm_clone?: true, clone_form: to_form(%{"name" => name}, as: :clone))
+
   defp delete_result(socket, %{status: :ok} = record) do
     data = get_in(record, [:result, :data]) || %{}
 
@@ -129,6 +135,22 @@ defmodule SvmmWeb.VmLive.Show do
     socket
     |> assign(delete_command: nil)
     |> put_flash(:error, "The VM was not deleted: " <> (failure_text(record) || "no answer."))
+  end
+
+  defp clone_result(socket, %{status: :ok} = record) do
+    data = get_in(record, [:result, :data]) || %{}
+    notes = data |> Map.get("notes", "") |> String.split("\n", trim: true)
+    text = Enum.join(["#{data["name"]} was made, shut off." | notes], " ")
+
+    socket
+    |> put_flash(:info, text)
+    |> push_navigate(to: ~p"/vms/#{socket.assigns.agent_id}/#{socket.assigns.clone_uuid}")
+  end
+
+  defp clone_result(socket, record) do
+    socket
+    |> assign(clone_command: nil, clone_uuid: nil)
+    |> put_flash(:error, "The VM was not cloned: " <> (failure_text(record) || "no answer."))
   end
 
   defp deleted_text(name, data) do
@@ -617,6 +639,55 @@ defmodule SvmmWeb.VmLive.Show do
     end
   end
 
+  def handle_event("ask_clone", _params, socket) do
+    vm = socket.assigns.vm
+
+    case Svmm.VmActions.check_clone(vm, vm.name <> "-clone") do
+      {:error, {:invalid, _}} ->
+        {:noreply, put_flash(socket, :error, "The VM's name is too long to suggest a copy name.")}
+
+      {:error, {:conflict, message}} when not socket.assigns.removed? ->
+        # A taken suggestion is fine: the operator types the name. Anything else is not.
+        if String.starts_with?(message, "A VM named"),
+          do: {:noreply, open_clone(socket, "")},
+          else: {:noreply, put_flash(socket, :error, message)}
+
+      :ok ->
+        {:noreply, open_clone(socket, vm.name <> "-clone")}
+
+      _ ->
+        {:noreply, put_flash(socket, :error, "The VM cannot be cloned now.")}
+    end
+  end
+
+  def handle_event("cancel_clone", _params, socket),
+    do: {:noreply, assign(socket, confirm_clone?: false, clone_form: nil)}
+
+  def handle_event("clone_vm", %{"clone" => %{"name" => name}}, socket) do
+    %{agent_id: agent_id, uuid: uuid, vm: vm} = socket.assigns
+    name = String.trim(name)
+    new_uuid = Svmm.VmActions.new_uuid()
+    socket = assign(socket, clone_form: to_form(%{"name" => name}, as: :clone))
+
+    with :ok <- Svmm.VmActions.check_clone(vm, name),
+         {:ok, %{id: id}} <-
+           SvmmScheduler.submit(:clone_vm, %{
+             agent_id: agent_id,
+             vm_uuid: uuid,
+             name: name,
+             uuid: new_uuid,
+             pool: ""
+           }) do
+      {:noreply, assign(socket, clone_command: id, clone_uuid: new_uuid)}
+    else
+      {:error, {_, message}} when is_binary(message) ->
+        {:noreply, put_flash(socket, :error, message)}
+
+      {:error, reason} ->
+        {:noreply, put_flash(socket, :error, send_error("Clone", reason))}
+    end
+  end
+
   def handle_event("ask_delete", _params, socket) do
     vm = socket.assigns.vm
 
@@ -768,6 +839,7 @@ defmodule SvmmWeb.VmLive.Show do
   defp action_label(%{action: :delete_snapshot}), do: "Delete snapshot"
   defp action_label(%{action: :set_autostart}), do: "Set autostart"
   defp action_label(%{action: :undefine_vm}), do: "Remove definition"
+  defp action_label(%{action: :clone_vm}), do: "Clone"
 
   defp action_label(%{action: action}) do
     case List.keyfind(@actions, action, 1) do
@@ -948,6 +1020,16 @@ defmodule SvmmWeb.VmLive.Show do
               Serial
             </button>
             <button
+              :if={@vm.alive? and @manage?}
+              type="button"
+              id="vm-action-clone"
+              phx-click="ask_clone"
+              disabled={@removed? or @confirm_clone?}
+              class="rounded-md border border-primary/40 px-3 py-1 text-sm text-primary transition-colors hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Clone
+            </button>
+            <button
               :if={@vm.alive? and @operate?}
               type="button"
               id="vm-action-delete"
@@ -961,6 +1043,40 @@ defmodule SvmmWeb.VmLive.Show do
           <.state_badge state={@vm.effective_state} />
         </:actions>
       </.page_header>
+      <.form
+        :if={@confirm_clone?}
+        for={@clone_form}
+        id="clone-vm-form"
+        phx-submit="clone_vm"
+        class="mb-4 rounded-lg border border-primary/40 bg-primary/10 px-4 py-3 text-sm"
+      >
+        <p class="font-medium">Clone {@vm.name}</p>
+        <p class="mt-1">
+          Makes a full copy on this host: every disk image is copied next to the original, the
+          copy gets a new UUID and new MAC addresses, and it stays shut off. CD-ROM images are
+          shared, shared directories are left out, and the TPM starts empty (a disk encrypted
+          against the TPM will not unlock). Pinned CPUs are copied as they are.
+        </p>
+        <.input field={@clone_form[:name]} id="clone-name" label="Name of the copy" required />
+        <div class="mt-2 flex gap-2">
+          <button
+            type="submit"
+            id="confirm-clone-vm"
+            disabled={@clone_command != nil}
+            class="rounded-md border border-primary bg-primary px-3 py-1 text-sm text-primary-content disabled:opacity-50"
+          >
+            {if @clone_command, do: "Cloning...", else: "Clone the VM"}
+          </button>
+          <button
+            type="button"
+            id="cancel-clone-vm"
+            phx-click="cancel_clone"
+            class="rounded-md border border-base-300 px-3 py-1 text-sm hover:bg-base-200"
+          >
+            Cancel
+          </button>
+        </div>
+      </.form>
       <.form
         :if={@confirm_delete?}
         for={@delete_form}

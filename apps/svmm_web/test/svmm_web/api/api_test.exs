@@ -464,6 +464,50 @@ defmodule SvmmWeb.APITest do
              } = conn_json["resources"]
     end
 
+    test "cloning needs a shut-off VM and a free name, and answers with the new uuid",
+         %{conn: conn, users: u} = ctx do
+      secret = token(u, "admin")
+      vm = ctx.vm_a
+      url = "/api/v1/vms/#{vm.agent}/#{vm.uuid}/clone"
+
+      # The VM runs.
+      assert call(conn, :post, url, secret, %{"name" => "copy"}).status == 409
+
+      send_event(vm.agent, :vm, %{
+        change: :changed,
+        uuid: vm.uuid,
+        name: vm.name,
+        state: :shutoff,
+        vcpus: 1,
+        memory_bytes: 1024,
+        xml: "<domain><name>#{vm.name}</name><uuid>#{vm.uuid}</uuid></domain>"
+      })
+
+      assert call(conn, :post, url, secret, %{"name" => "bad name"}).status == 422
+      assert call(conn, :post, url, secret, %{"name" => vm.name}).status == 409
+      refute_received {:sent, _, _}
+
+      resp = call(conn, :post, url, secret, %{"name" => "copy", "pool" => "images"})
+      assert resp.status == 202
+      body = Jason.decode!(resp.resp_body)
+      assert %{"command" => %{"id" => id}, "uuid" => new_uuid} = body
+      agent = vm.agent
+      source = vm.uuid
+
+      assert_receive {:sent, ^agent,
+                      %{
+                        id: ^id,
+                        action: :clone_vm,
+                        params: %{vm_uuid: ^source, name: "copy", uuid: ^new_uuid, pool: "images"}
+                      }}
+
+      assert new_uuid =~ ~r/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+
+      # A viewer cannot clone.
+      viewer = token(u, "viewer")
+      assert call(conn, :post, url, viewer, %{"name" => "copy2"}).status == 403
+    end
+
     test "a power user cannot reach another cluster, nor what only admins do",
          %{conn: conn, users: u} = ctx do
       secret = token(u, "power_user")

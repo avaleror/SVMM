@@ -2,7 +2,7 @@ defmodule SvmmScheduler.Placement do
   @moduledoc """
   Chooses the agent that runs an action. Pure: it reads the VM list it is given.
 
-    * VM actions (`:start_vm`, `:stop_vm`, `:delete_vm`, `:change_media`, `:change_interface`, `:change_disk`, `:change_filesystem`, `:set_autostart`, `:undefine_vm`, `:create_snapshot`, `:revert_snapshot`, `:delete_snapshot`, `:reboot_vm`, `:pause_vm`, `:resume_vm`)
+    * VM actions (`:start_vm`, `:stop_vm`, `:delete_vm`, `:clone_vm`, `:change_media`, `:change_interface`, `:change_disk`, `:change_filesystem`, `:set_autostart`, `:undefine_vm`, `:create_snapshot`, `:revert_snapshot`, `:delete_snapshot`, `:reboot_vm`, `:pause_vm`, `:resume_vm`)
       run on the agent that owns the VM. The VM must be known, and its host alive.
     * `:open_console` runs on the agent that owns the VM too. A VNC console needs a **system**
       connection (a user-level libvirt does not offer one we can relay); a serial console
@@ -20,6 +20,7 @@ defmodule SvmmScheduler.Placement do
     :start_vm,
     :stop_vm,
     :delete_vm,
+    :clone_vm,
     :change_media,
     :reboot_vm,
     :pause_vm,

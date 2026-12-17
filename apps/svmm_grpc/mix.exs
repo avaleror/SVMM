@@ -35,7 +35,7 @@ defmodule SvmmGrpc.MixProject do
       # Wire contract shared with the Go agent, pinned to a release tag (never main). For local
       # work on the contract, temporarily use:
       # {:svmm_proto, path: "../../../svmm-proto/elixir"}
-      {:svmm_proto, github: "virtmm/svmm-proto", sparse: "elixir", tag: "v0.6.0"},
+      {:svmm_proto, github: "virtmm/svmm-proto", sparse: "elixir", tag: "v0.7.0"},
       {:grpc_server, "~> 1.1"}
     ]
   end

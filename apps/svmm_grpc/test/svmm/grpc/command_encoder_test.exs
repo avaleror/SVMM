@@ -37,6 +37,17 @@ defmodule Svmm.Grpc.CommandEncoderTest do
     assert {:ok, %{remove_paths: ["/i/a"]}} = Events.parse_delete_vm(ev)
   end
 
+  test "clone_vm" do
+    assert {:ok, ev} =
+             encode(:clone_vm, %{vm_uuid: "u", name: "copy", uuid: "n", pool: "fast"})
+
+    assert {:ok, %{source_uuid: "u", name: "copy", uuid: "n", pool: "fast"}} =
+             Events.parse_clone_vm(ev)
+
+    assert {:ok, ev} = encode(:clone_vm, %{vm_uuid: "u", name: "copy"})
+    assert {:ok, %{uuid: "", pool: ""}} = Events.parse_clone_vm(ev)
+  end
+
   test "start_vm and stop_vm" do
     assert {:ok, ev} = encode(:start_vm, %{vm_uuid: "u"})
     assert {:ok, %{vm_uuid: "u"}} = Events.parse_start_vm(ev)

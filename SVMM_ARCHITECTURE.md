@@ -1331,7 +1331,7 @@ An ISO or qcow2 file is untrusted input that the hypervisor parses, and a qcow2 
 4. **Integrity.** A SHA-256 is required (64 hex digits). The digest is computed while the file is written and compared at the end.
 5. **Who.** Administrators only, on every cluster. Narrower token scopes (not built) would allow, for example, a token that may only download.
 6. **Not done, and a rule for the streamed upload when it is built:** the browser-to-agent tunnel must run only over a TLS link with client certificates (refuse it when `GRPC_TLS=false`), stream in chunks (the server holds nothing), carry the SHA-256, write to a temporary name and use the same checks as the download.
-7. **Not done:** the same `qemu-img` gate for images that are put into a pool by hand or already there, for clone and for a path-based disk attach. Today SVMM trusts what is in a pool; the attach and clone paths should call `imagecheck` with the declared format.
+7. **Partly done:** the same `qemu-img` gate now runs on the qcow2 disks of a clone (§21.31). Not done: images that are put into a pool by hand or already there, and a path-based disk attach. Today SVMM trusts what is in a pool there; those paths should call `imagecheck` with the declared format.
 
 Tested with mocks and a local TLS server only (checksum, limits, redirects, private addresses, a qcow2 with a backing file, a raw that is a qcow2, no leftover files); not yet on a real libvirt host or a real mirror.
 
@@ -1384,7 +1384,7 @@ Detail for each row is in the named file of `docs/cockpit-spec/`.
 | Reboot, force reboot, pause, resume, NMI, send key | ⬜ |
 | Rename (only when shut off), autostart, description | ⬜ |
 | Define and delete VM (with snapshots, NVRAM, optional disk removal) | ⬜ |
-| Clone (copy disks, new UUID/MAC/NVRAM) | ⬜ |
+| Clone (copy disks, new UUID/MAC/NVRAM) | ✅ full copy of a shut-off VM on its host (§21.31); mocks only |
 | Migrate (live, peer-to-peer, persistent or temporary, shared or copied storage) | ⬜ |
 | "Operation in progress" state while a command is pending | ✅ progress on the VM, create and host pages (§21.24) |
 | VM start time for confirm dialogs | ⬜ |
@@ -1495,7 +1495,7 @@ Decided:
 Open:
 
 1. ~~**Consoles transport**~~ Decided: see section 22.6.
-2. **Clone** has no libvirt API; the agent must copy volumes itself.
+2. **Clone** has no libvirt API; the agent must copy volumes itself. Done in §21.31.
 3. **Roles**: viewer, operator and admin are proposed for the actions above. They depend on the
    permission model in the TODO (section 7).
 4. **Inactive XML** storage in `svmm_topology` (a second field on the VM record).
@@ -2088,6 +2088,20 @@ A cluster is the set of hosts a VM can be created on and, later, migrated to, so
 **vhostmd report** (proto v0.4.0, `HostCapabilities.vhostmd`, agent `internal/libvirt/vhostmd.go`): installed, service active, virtio transport on, `channel_path` and libvirt's channel directory; `Svmm.Vhostmd.status/1` turns it into `:ready`, `{:not_ready, reason, text}` or `:unknown` (agent does not report: allowed). Shown on the host page, in REST (`vhostmd`), and as a warning when the hosts of a cluster differ. Tried on the lab against the real package, service and configuration; no guest read the metrics yet. **`VmSpec.uuid`** (v0.4.0): the VM identity; the agent writes it on the domain and refuses to define a VM when a domain with it exists.
 
 **Not done**: the VM page does not show that the channel is attached, raw XML is not checked for it, the SAP profile, exclusive CPU accounting and pinned placement (TODO §6).
+
+### 21.31 Cloning a VM
+
+**What it does.** `clone_vm` (proto v0.7.0, `CloneVmCommand`: `source_uuid`, `name`, `uuid`, `pool`) makes a **full copy** of a **shut-off** VM on **its own host**. Decided 2026-12-17: full copies only (no linked clones: the source could never change or go), shut-off sources only, no cross-host copy (that needs the streamed transfer tunnel of §21.30), the clone stays shut off with autostart off.
+
+**Agent** (`internal/libvirt/clone.go`). Everything that can be refused is refused before the first byte is copied: a VM that is not shut off (`invalid_state`), a name or UUID that exists (`already_exists`), a shareable disk, a disk that is not a plain image file (block, network, pool reference, such as an iSCSI LUN), a disk whose image is not a volume of a storage pool libvirt knows, a format other than qcow2 or raw, a host device (`hostdev`), a pool without room (`no_space`), and a qcow2 that fails the `imagecheck` gate (backing file or external data file; this is the clone half of the gap listed in §21.30). Then, in order: each file disk is copied with the volume clone (`<clone>-<target>.qcow2` or `.img`, in the pool of its source or in the chosen `pool`), the UEFI variable store is copied beside the original as `<clone>_VARS.fd` (a VM that never started has none; the clone then gets one from the template at its first start), and the definition is built from the **saved** XML of the source with `libvirtxml` and defined. If a step fails, the volumes and the variable store made so far are deleted. Progress goes out as `CommandProgress`.
+
+**The new definition.** New name and UUID (the server chooses the UUID, so it knows the identity before the answer); every interface loses its MAC (libvirt makes a new one); an existing `<genid>` is emptied (libvirt makes a new one); the SMBIOS system UUID is replaced when it was the old UUID; the unix socket path of a virtio channel is dropped (libvirt makes one per VM, so the vhostmd channel is kept and works); a fixed VNC or SPICE port and a fixed vsock address become automatic. CD-ROMs keep pointing at their image (shared, read-only). Shared directories (virtiofs) are left out. The TPM device is kept but its state is not copied: the clone has an empty TPM, so a disk encrypted against the TPM does not unlock. CPU pinning is copied as it is, so a clone of a pinned VM uses the same host CPUs as the source (a note says so). The `svmm:origin` metadata is kept. What was changed or left out is returned in the result data as `notes`, with `vm_uuid`, `name` and `volumes`.
+
+**Server.** `:clone_vm` is a VM action placed on the VM's own agent by `SvmmScheduler.submit/2` (`vm_uuid` is the source). `Svmm.VmActions.check_clone/2` refuses early: a bad name (422), an offline host, a VM that is not shut off, a name another VM of the host has (409). When the result arrives, `Svmm.Agents.Ingress` records the clone as `created` in `Svmm.Workloads` like any VM SVMM makes, so it is managed from its first minute; it is in the cluster of the host. REST: `POST /vms/:agent_id/:uuid/clone` (`name`, optional `pool`; answers 202 with the command and the new `uuid`; power_user). UI: a *Clone* button on the VM page (a shut-off VM only) opens a dialog with a suggested name and the warnings above; on success the page goes to the copy. The UI does not offer the pool choice yet (REST does).
+
+**What was tested.** With mocks (a fake libvirt connection and file copier, the fake agent, LiveView and API tests). On 2026-12-17 the rewrite of the definition was also run, offline, on the real inactive XML of eight VMs of the lab (Leap 16.1, libvirt 12.x: UEFI with a TPM, an external-snapshot chain, an iSCSI block disk, NFS disks, libosinfo and Cockpit metadata); nothing was changed on the lab. That found a bug, now fixed and covered by a test: libvirt declares the namespaces of `<metadata>` (`xmlns:libosinfo`, `xmlns:cockpit_machines`) on that element, `libvirtxml` drops the declarations when it writes the XML back, and the result is invalid XML that libvirt would refuse. The agent therefore keeps the `<metadata>` block of the source as it was. After the fix every output is well-formed and differs from its source only by the MACs and, on disks, the `backingStore` records (the `nvram` template and format, the TPM, the channels and the graphics are kept). **Not run on a real libvirt yet:** defining the result, the copy of the variable store (the lab's `/var/lib/libvirt/qemu/nvram` belongs to `qemu`; the system agent runs as root and can write it, a session agent cannot and the clone then fails with `permission_denied` and cleans up), `genid` and MAC regeneration, a clone of a guest with a TPM, a clone into an NFS pool, and a VM with an external-snapshot chain (its top image has a backing file, so the image check refuses it, which is intended).
+
+**Not done:** clone of a running VM, linked clones, cloning to another host or to a pool type other than a file pool, choosing which disks to copy, the pool choice in the UI, cloud-init or sysprep style identity changes inside the guest (hostname, machine-id and SSH host keys are the guest's business), copying the TPM state, and a progress bar on the VM page for the clone (the command history shows the progress events).
 
 ### 21.17 Mutual TLS of the agent channel
 

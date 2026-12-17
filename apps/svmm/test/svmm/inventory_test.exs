@@ -535,6 +535,34 @@ defmodule Svmm.InventoryTest do
       assert %{source: :created} = Svmm.Workloads.get("made-1")
     end
 
+    test "a clone is recorded as created from the command's result", %{system: a, host: h} do
+      register(a, h)
+      id = track(a, :clone_vm, %{vm_uuid: "src-1", name: "copy"})
+
+      ingest(:command_result, a, %{
+        command_id: id,
+        status: :ok,
+        data: %{"vm_uuid" => "clone-1", "name" => "copy", "volumes" => "/p/a", "notes" => ""}
+      })
+
+      assert %{source: :created} = Svmm.Workloads.get("clone-1")
+    end
+
+    test "a failed clone records nothing", %{system: a, host: h} do
+      register(a, h)
+      id = track(a, :clone_vm, %{vm_uuid: "src-1", name: "copy"})
+
+      ingest(:command_result, a, %{
+        command_id: id,
+        status: :error,
+        error_code: :invalid_state,
+        message: "running",
+        data: %{"vm_uuid" => "clone-2"}
+      })
+
+      assert Svmm.Workloads.get("clone-2") == nil
+    end
+
     test "a VM defined from XML by SVMM is recorded too", %{system: a, host: h} do
       register(a, h)
       id = track(a, :define_vm, %{xml: "<domain/>", start: false, new: true})

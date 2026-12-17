@@ -83,8 +83,8 @@ defmodule SvmmWeb.VmActionsLiveTest do
     |> Enum.map(fn button ->
       button |> LazyHTML.attribute("id") |> List.first() |> String.replace("vm-action-", "")
     end)
-    # The console is not a power action.
-    |> Enum.reject(&(&1 in ["console", "serial", "delete"]))
+    # The console, clone and delete are not power actions.
+    |> Enum.reject(&(&1 in ["console", "serial", "delete", "clone"]))
   end
 
   test "a VM whose VNC listens on every interface is flagged before the console is tried",

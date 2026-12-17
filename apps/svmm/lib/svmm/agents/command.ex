@@ -11,6 +11,10 @@ defmodule Svmm.Agents.Command do
       wins over `remove_storage`); destroys the VM
       and removes its definition, and the disk images only it uses when asked. The result data
       has `removed` and `kept` (comma separated paths).
+    * `:clone_vm` - `vm_uuid` (the source, required), `name` (the clone's, required), `uuid` (the clone's, optional; the
+      server chooses it so it knows the identity before the answer) and `pool` (where the new disks go, default the
+      source's own pools). A full copy of a shut-off VM on its own host; the clone stays shut off. The result data has
+      `vm_uuid`, `name`, `volumes` (comma separated) and `notes` (one per line).
     * `:list_volumes` - `pool` (required); the agent reports the pool's volumes (`Svmm.Agents.PoolVolumes`)
     * `:delete_volume` - `pool` and `name` (required); the agent refuses a volume a VM uses
     * `:change_media` - `vm_uuid` and `target` (the CD-ROM drive, required), `path` (an absolute image
@@ -71,6 +75,7 @@ defmodule Svmm.Agents.Command do
           | :start_vm
           | :stop_vm
           | :delete_vm
+          | :clone_vm
           | :list_volumes
           | :delete_volume
           | :change_media
@@ -105,6 +110,7 @@ defmodule Svmm.Agents.Command do
     :start_vm,
     :stop_vm,
     :delete_vm,
+    :clone_vm,
     :list_volumes,
     :delete_volume,
     :change_media,
@@ -133,6 +139,7 @@ defmodule Svmm.Agents.Command do
   @network_modes [:nat, :isolated, :bridge]
   @network_ops [:start, :stop, :delete, :autostart_on, :autostart_off]
   @network_name ~r/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+  @uuid ~r/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
   @pool_types [:dir, :netfs]
   @pool_ops [:start, :stop, :delete, :autostart_on, :autostart_off, :refresh]
   @interface_ops [:add, :edit, :remove, :set_link]
@@ -234,6 +241,21 @@ defmodule Svmm.Agents.Command do
          remove_storage: remove,
          remove_paths: Map.get(params, :remove_paths, [])
        }}
+    else
+      {:error, _} = error -> error
+      _ -> {:error, :invalid_params}
+    end
+  end
+
+  defp normalize(:clone_vm, params) do
+    with {:ok, uuid} <- vm_uuid(params),
+         name when is_binary(name) <- Map.get(params, :name),
+         true <- Regex.match?(@network_name, name),
+         new_uuid when is_binary(new_uuid) <- Map.get(params, :uuid, ""),
+         true <- new_uuid == "" or Regex.match?(@uuid, new_uuid),
+         pool when is_binary(pool) <- Map.get(params, :pool, ""),
+         true <- byte_size(pool) <= 255 do
+      {:ok, %{vm_uuid: uuid, name: name, uuid: String.downcase(new_uuid), pool: pool}}
     else
       {:error, _} = error -> error
       _ -> {:error, :invalid_params}
