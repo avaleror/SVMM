@@ -2120,7 +2120,7 @@ A cluster is the set of hosts a VM can be created on and, later, migrated to, so
 
 **Server.** `:change_vm_settings` is a VM action placed on the VM's own agent. `Svmm.VmActions.check_settings/2` is shared by the UI and REST: host online, VM persistent, a new name or firmware only when shut off, name free on the host. REST is `PATCH /vms/:agent/:uuid/settings` (power_user; `memory_mib` is converted to bytes); the VM page has an *Edit* form under *Settings* that sends only the fields that differ from the saved definition. The result is told once in a flash.
 
-**What was tested.** With mocks (fake libvirt connection, handler, LiveView and API tests). Real libvirt: see the TODO.
+**What was tested.** With mocks (fake libvirt connection, handler, LiveView and API tests). On the real lab (libvirt, scratch clone, through the REST API): memory, vCPUs, boot order, rename, BIOS to UEFI and back, and the refusals (zero vCPUs, unknown boot device, secure boot on BIOS firmware). Also tried: the browser form (Playwright) and a pinned VM refusing fewer vCPUs. Not yet tried for real: a running VM.
 
 **Not done:** live (hot-plug) memory and vCPU changes of a running VM, CPU model and mode, CPU topology, per-device boot order, machine type.
 
