@@ -18,6 +18,7 @@ defmodule SvmmScheduler.MixProject do
   # Run "mix help compile.app" to learn about applications.
   def application do
     [
+      mod: {SvmmScheduler.Application, []},
       extra_applications: [:logger]
     ]
   end

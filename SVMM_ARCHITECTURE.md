@@ -1699,6 +1699,18 @@ stale inventory.
 
 `Placement` becomes hard filters plus soft scoring.
 
+**Done (step 1).** `Placement.evaluate/4` gives one verdict per host (`result: :ok | {:rejected, reason}`,
+and a `score` when it passes). The filters run in this order, the first that fails is the reason:
+`:default_cluster`, `:other_cluster`, `:host_offline`, `:system_connection_required`, `:architecture`,
+`:vhostmd_unavailable`, `:insufficient_memory`. The score is `{kvm?, free_bytes, uuid}`, the biggest wins.
+Free memory counts every VM defined on the host and the `:reserved` option (`%{host_uuid => bytes}`).
+`choose_host/4` takes the best score; a named host still skips the memory check.
+`SvmmScheduler.Reservations` holds the memory of a create: `create_vm/2` places and records the hold in one
+call. A hold ends when its command is unknown or did not end `:ok`, when its VM is in the inventory, 2 minutes
+after the command ended `:ok`, or 15 minutes after it was made, whatever the command says.
+
+Still to come:
+
 * Filters: host alive, libvirt working, architecture, memory, the networks and pools the VM needs
   (from `host_resources`), capability gates, cluster, `spread: :required`, host not cordoned.
 * Scores: free memory, KVM, `spread: :preferred`.
@@ -1761,7 +1773,7 @@ hence the grace period; fencing (§21.22: IPMI or Redfish, started by an operato
 
 ### 23.6 Order
 
-1. `Placement` refactor and reservations (no new behaviour).
+1. `Placement` refactor and reservations (no new behaviour). **Done**, see §23.3.
 2. Workloads and reconciler: replicas and spread, status and reasons in the UI.
 3. `goodbye`, autostart, host-loss failover.
 4. Cordon, `migrate_vm`, compatibility checks.

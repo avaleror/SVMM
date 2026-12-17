@@ -21,6 +21,7 @@ defmodule SvmmScheduler do
   alias Svmm.Console
   alias Svmm.Inventory
   alias SvmmScheduler.Placement
+  alias SvmmScheduler.Reservations
 
   @type reason ::
           :vm_not_found
@@ -79,6 +80,9 @@ defmodule SvmmScheduler do
   `SvmmScheduler.Placement.choose_host/4`), `:cluster_id` (restrict automatic choice)
   and `:start` (start the VM once defined, default `false`).
 
+  The VM's memory is held on the chosen host until the VM shows up in the inventory
+  (`SvmmScheduler.Reservations`), and counted as used by the next placements.
+
   Returns the command to follow and where it went. When the command succeeds its
   result data carries `vm_uuid` and `name`; a failure to *start* still reports them,
   because the VM exists by then.
@@ -104,11 +108,17 @@ defmodule SvmmScheduler do
       |> Keyword.put(:needs_system, VmTuning.needs_system?(tuning))
       |> Keyword.put(:needs_vhostmd, !!(tuning && tuning.vhostmd))
 
-    with {:ok, %{agent_id: agent_id, host_uuid: host_uuid}} <-
-           Placement.choose_host(memory, Inventory.list_hosts(), Inventory.list_vms(), opts),
-         {:ok, id} <- Agents.command(agent_id, action, params) do
-      {:ok, %{id: id, agent_id: agent_id, host_uuid: host_uuid}}
-    end
+    # Placing and holding the memory happen in one call, so two quick creates do not both
+    # read the same stale inventory.
+    Reservations.reserve(memory, fn reserved ->
+      opts = Keyword.put(opts, :reserved, reserved)
+
+      with {:ok, %{agent_id: agent_id, host_uuid: host_uuid}} <-
+             Placement.choose_host(memory, Inventory.list_hosts(), Inventory.list_vms(), opts),
+           {:ok, id} <- Agents.command(agent_id, action, params) do
+        {:ok, %{id: id, agent_id: agent_id, host_uuid: host_uuid}}
+      end
+    end)
   end
 
   @doc """
