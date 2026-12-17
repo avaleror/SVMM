@@ -23,6 +23,14 @@ defmodule Svmm.VmActionsCloneTest do
              VmActions.check_clone(vm(%{alive?: false}), "c")
   end
 
+  test "a VM with snapshots is refused" do
+    assert {:error, {:conflict, message}} =
+             VmActions.check_clone(vm(%{snapshot_count: 2}), "c")
+
+    assert message =~ "2 snapshot(s)"
+    assert VmActions.check_clone(vm(%{snapshot_count: 0}), "c") == :ok
+  end
+
   test "a bad name is invalid" do
     for name <- ["", "has space", "-lead", String.duplicate("a", 65), "a/b"] do
       assert {:error, {:invalid, _}} = VmActions.check_clone(vm(), name)

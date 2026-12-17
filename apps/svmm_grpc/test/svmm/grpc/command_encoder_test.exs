@@ -33,6 +33,9 @@ defmodule Svmm.Grpc.CommandEncoderTest do
     assert {:ok, ev} = encode(:delete_vm, %{vm_uuid: "u"})
     assert {:ok, %{remove_storage: false, remove_paths: []}} = Events.parse_delete_vm(ev)
 
+    assert {:ok, ev} = encode(:delete_vm, %{vm_uuid: "u", remove_snapshot_files: true})
+    assert {:ok, %{remove_snapshot_files: true}} = Events.parse_delete_vm(ev)
+
     assert {:ok, ev} = encode(:delete_vm, %{vm_uuid: "u", remove_paths: ["/i/a"]})
     assert {:ok, %{remove_paths: ["/i/a"]}} = Events.parse_delete_vm(ev)
   end

@@ -65,8 +65,7 @@ defmodule SvmmWeb.API.VmController do
     conn = audit(conn, "vm.delete", uuid)
 
     with :ok <- authorize(conn, :manage),
-         {:ok, vm} <- fetch_vm(conn, agent_id, uuid),
-         :ok <- VmActions.check_delete(vm) do
+         {:ok, vm} <- fetch_vm(conn, agent_id, uuid) do
       disks = VmActions.delete_disks(vm)
       paths = chosen_paths(disks, params)
       conn = audit(conn, "vm.delete", uuid, %{name: vm.name, remove_paths: paths})
@@ -76,7 +75,8 @@ defmodule SvmmWeb.API.VmController do
                agent_id: agent_id,
                vm_uuid: uuid,
                remove_storage: false,
-               remove_paths: paths
+               remove_paths: paths,
+               remove_snapshot_files: snapshot_files?(vm, params)
              }) do
         accepted(conn, sent)
       end
@@ -245,6 +245,14 @@ defmodule SvmmWeb.API.VmController do
 
   # `remove_storage: true` takes what the dialog of the UI would check; otherwise only the
   # `remove_paths` asked for, and never an image another VM uses.
+  # The snapshots go with the VM; their files too unless the caller says `false`.
+  defp snapshot_files?(vm, params) do
+    case Map.get(params, "remove_snapshot_files") do
+      value when is_boolean(value) -> value
+      _ -> Map.get(vm, :snapshot_count, 0) > 0
+    end
+  end
+
   defp chosen_paths(disks, %{"remove_storage" => true}),
     do: for(d <- disks, d.checked?, do: d.path)
 

@@ -199,14 +199,28 @@ defmodule SvmmWeb.VmSnapshotsLiveTest do
                     %{action: :delete_snapshot, params: %{name: "base", with_children: true}}}
   end
 
-  test "an external snapshot is shown but not acted on", %{conn: conn} = ctx do
-    vm(ctx, %{snapshot_count: 1})
+  test "an external snapshot is refused while the VM runs", %{conn: conn} = ctx do
+    vm(ctx, %{snapshot_count: 1, state: :running})
     snapshots(ctx, [{"ext", "", "external"}])
     {:ok, view, _} = open(conn, ctx)
 
     assert has_element?(view, "#snapshot-ext-external")
-    refute has_element?(view, "#revert-ext")
-    refute has_element?(view, "#delete-snapshot-ext")
+
+    html = view |> form("#revert-ext") |> render_submit()
+    assert html =~ "shut the VM off first"
+    refute_receive {:sent, _, %{action: :revert_snapshot}}, 50
+  end
+
+  test "an external snapshot is reverted and deleted on a shut-off VM", %{conn: conn} = ctx do
+    vm(ctx, %{snapshot_count: 1, state: :shutoff})
+    snapshots(ctx, [{"ext", "", "external"}])
+    {:ok, view, _} = open(conn, ctx)
+
+    view |> form("#revert-ext") |> render_submit()
+    assert_receive {:sent, _, %{action: :revert_snapshot, params: %{name: "ext"}}}
+
+    view |> form("#delete-snapshot-ext") |> render_submit()
+    assert_receive {:sent, _, %{action: :delete_snapshot, params: %{name: "ext"}}}
   end
 
   test "the autostart toggle flips the flag", %{conn: conn} = ctx do

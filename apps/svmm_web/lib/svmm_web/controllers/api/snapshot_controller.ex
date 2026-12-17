@@ -48,7 +48,7 @@ defmodule SvmmWeb.API.SnapshotController do
     with :ok <- authorize(conn, :operate),
          {:ok, vm} <- fetch_vm(conn, agent_id, uuid),
          {:ok, flags} <- flags(params, ~w(start force)),
-         :ok <- VmActions.check_snapshot_existing(vm, name) |> failure(),
+         :ok <- VmActions.check_snapshot_existing(vm, name, :revert) |> failure(),
          {:ok, sent} <- submit(:revert_snapshot, agent_id, uuid, Map.put(flags, :name, name)) do
       accepted(conn, sent)
     end
@@ -61,7 +61,7 @@ defmodule SvmmWeb.API.SnapshotController do
     with :ok <- authorize(conn, :operate),
          {:ok, vm} <- fetch_vm(conn, agent_id, uuid),
          {:ok, flags} <- flags(params, ~w(with_children children_only metadata_only)),
-         :ok <- VmActions.check_snapshot_existing(vm, name) |> failure(),
+         :ok <- VmActions.check_snapshot_existing(vm, name, :delete, flags) |> failure(),
          {:ok, sent} <- submit(:delete_snapshot, agent_id, uuid, Map.put(flags, :name, name)) do
       accepted(conn, sent)
     end

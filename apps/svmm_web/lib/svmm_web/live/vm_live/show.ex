@@ -590,7 +590,7 @@ defmodule SvmmWeb.VmLive.Show do
       :revert_snapshot,
       "Revert",
       params,
-      &Svmm.VmActions.check_snapshot_existing(&1, name)
+      &Svmm.VmActions.check_snapshot_existing(&1, name, :revert)
     )
   end
 
@@ -602,7 +602,7 @@ defmodule SvmmWeb.VmLive.Show do
       :delete_snapshot,
       "Snapshot delete",
       params,
-      &Svmm.VmActions.check_snapshot_existing(&1, name)
+      &Svmm.VmActions.check_snapshot_existing(&1, name, :delete, %{})
     )
   end
 
@@ -693,21 +693,15 @@ defmodule SvmmWeb.VmLive.Show do
 
     offline? = not (vm.alive? and not socket.assigns.removed?)
 
-    with false <- offline?,
-         :ok <- Svmm.VmActions.check_delete(vm) do
+    if offline? do
+      {:noreply, put_flash(socket, :error, "The host is offline: the VM cannot be deleted now.")}
+    else
       {:noreply,
        assign(socket,
          confirm_delete?: true,
          delete_disks: Svmm.VmActions.delete_disks(vm),
          delete_form: to_form(%{}, as: :delete)
        )}
-    else
-      true ->
-        {:noreply,
-         put_flash(socket, :error, "The host is offline: the VM cannot be deleted now.")}
-
-      {:error, {_, message}} ->
-        {:noreply, put_flash(socket, :error, message)}
     end
   end
 
@@ -725,7 +719,8 @@ defmodule SvmmWeb.VmLive.Show do
            agent_id: agent_id,
            vm_uuid: uuid,
            remove_storage: false,
-           remove_paths: chosen
+           remove_paths: chosen,
+           remove_snapshot_files: get_in(params, ["delete", "snapshot_files"]) == "true"
          }) do
       {:ok, %{id: id}} ->
         {:noreply, assign(socket, delete_command: id)}
@@ -1088,6 +1083,25 @@ defmodule SvmmWeb.VmLive.Show do
         <p class="mt-1">
           The VM is stopped if it runs and its definition is removed. This cannot be undone.
         </p>
+        <label
+          :if={Map.get(@vm, :snapshot_count, 0) > 0}
+          id="delete-snapshots"
+          class="mt-2 flex items-start gap-2"
+        >
+          <input type="hidden" name="delete[snapshot_files]" value="false" />
+          <input
+            type="checkbox"
+            id="delete-snapshot-files"
+            name="delete[snapshot_files]"
+            value="true"
+            checked
+            class="mt-0.5"
+          />
+          <span>
+            Its {Map.get(@vm, :snapshot_count, 0)} snapshot(s) are deleted with it. Delete the files
+            they left too (overlays and memory files nothing else uses).
+          </span>
+        </label>
         <fieldset id="delete-disks" class="mt-2">
           <legend class="font-medium">Delete these disk images too</legend>
           <p :if={@delete_disks == []} id="delete-no-disks" class="text-base-content/70">
@@ -1501,12 +1515,12 @@ defmodule SvmmWeb.VmLive.Show do
                   <span
                     :if={s.kind == "external"}
                     id={"snapshot-#{sid(s.name)}-external"}
-                    class="text-xs text-base-content/60"
+                    class="block text-xs text-base-content/60"
                   >
-                    managed with virsh
+                    external: revert and delete need the VM shut off
                   </span>
                   <div
-                    :if={s.kind != "external" and @vm.alive? and not @removed?}
+                    :if={@vm.alive? and not @removed?}
                     class="flex flex-wrap items-center gap-2"
                   >
                     <.form

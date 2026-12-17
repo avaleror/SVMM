@@ -156,6 +156,29 @@ defmodule SvmmWeb.VmDeleteLiveTest do
     assert_receive {:sent, _, %{action: :delete_vm, params: %{remove_paths: []}}}
   end
 
+  test "a VM with snapshots says they go with it and can delete their files",
+       %{conn: conn} = ctx do
+    refute has_element?(open_delete(conn, ctx), "#delete-snapshots")
+
+    send_event(ctx.agent, :vm, %{
+      change: :modified,
+      uuid: ctx.uuid,
+      name: "vm-one",
+      state: :running,
+      vcpus: 1,
+      memory_bytes: 1024,
+      xml: ctx.xml,
+      snapshot_count: 2
+    })
+
+    view = open_delete(conn, ctx)
+    assert has_element?(view, "#delete-snapshots", "2 snapshot(s)")
+    assert has_element?(view, "#delete-snapshot-files[checked]")
+
+    view |> form("#delete-vm-form") |> render_submit()
+    assert_receive {:sent, _, %{action: :delete_vm, params: %{remove_snapshot_files: true}}}
+  end
+
   test "cancel closes the confirmation", %{conn: conn} = ctx do
     view = open_delete(conn, ctx)
     view |> element("#cancel-delete-vm") |> render_click()

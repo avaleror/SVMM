@@ -1783,18 +1783,22 @@ defmodule SvmmWeb.APITest do
       assert Enum.any?(entries["entries"], &(&1["action"] == "vm.snapshot_create"))
     end
 
-    test "deleting a VM that has snapshots is refused until they are gone",
+    test "deleting a VM that has snapshots deletes them and, by default, their files",
          %{conn: conn, users: u} = ctx do
       secret = token(u, "power_user")
       modify(ctx, %{snapshot_count: 2})
 
-      body = json_response(call(conn, :delete, vm_path(ctx), secret), 409)
-      assert body["error"]["message"] =~ "snapshot"
-      refute_received {:sent, _, %{action: :delete_vm}}
+      assert call(conn, :delete, vm_path(ctx), secret).status == 202
+      assert_receive {:sent, _, %{action: :delete_vm, params: %{remove_snapshot_files: true}}}
+
+      assert call(conn, :delete, vm_path(ctx), secret, %{"remove_snapshot_files" => false}).status ==
+               202
+
+      assert_receive {:sent, _, %{action: :delete_vm, params: %{remove_snapshot_files: false}}}
 
       modify(ctx, %{snapshot_count: 0})
       assert call(conn, :delete, vm_path(ctx), secret).status == 202
-      assert_receive {:sent, _, %{action: :delete_vm}}
+      assert_receive {:sent, _, %{action: :delete_vm, params: %{remove_snapshot_files: false}}}
     end
   end
 end

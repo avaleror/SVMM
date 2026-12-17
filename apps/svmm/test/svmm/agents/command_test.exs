@@ -65,6 +65,15 @@ defmodule Svmm.Agents.CommandTest do
 
     assert {:error, :invalid_params} = Command.build("c1", :delete_vm, %{remove_storage: true})
 
+    assert {:ok, %{params: %{remove_snapshot_files: false}}} =
+             Command.build("c1", :delete_vm, %{vm_uuid: "u"})
+
+    assert {:ok, %{params: %{remove_snapshot_files: true}}} =
+             Command.build("c1", :delete_vm, %{vm_uuid: "u", remove_snapshot_files: true})
+
+    assert {:error, :invalid_params} =
+             Command.build("c1", :delete_vm, %{vm_uuid: "u", remove_snapshot_files: "yes"})
+
     assert {:ok, %{params: %{remove_paths: ["/i/a.qcow2"]}}} =
              Command.build("c1", :delete_vm, %{vm_uuid: "u", remove_paths: ["/i/a.qcow2"]})
 

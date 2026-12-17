@@ -131,12 +131,13 @@ defmodule Svmm.VmActions do
   end
 
   @doc """
-  Checks reverting to or deleting the snapshot `name`: it must be one the agent listed, and an
-  external one is refused (the agent cannot revert to or delete those).
+  Checks reverting to or deleting the snapshot `name` (`op` is `:revert` or `:delete`): it must
+  be one the agent listed. An external snapshot needs a shut-off VM (the agent merges or
+  discards overlay files), except deleting only its metadata (`opts.metadata_only`).
   """
-  @spec check_snapshot_existing(map(), String.t()) ::
+  @spec check_snapshot_existing(map(), String.t(), :revert | :delete, map()) ::
           :ok | {:error, {:conflict | :invalid, String.t()}}
-  def check_snapshot_existing(vm, name) do
+  def check_snapshot_existing(vm, name, op \\ :revert, opts \\ %{}) do
     with :ok <- online(vm),
          :ok <- snapshot_gate(vm, :internal) do
       case Enum.find(Svmm.Agents.VmSnapshots.get(vm.agent_id, vm.uuid), &(&1.name == name)) do
@@ -144,13 +145,19 @@ defmodule Svmm.VmActions do
           {:error, {:invalid, "There is no snapshot named #{name}."}}
 
         %{kind: "external"} ->
-          {:error,
-           {:conflict,
-            "#{name} is an external snapshot: SVMM cannot revert to it or delete it. Use virsh."}}
+          external_needs_shutoff(vm, name, op, opts)
 
         _ ->
           :ok
       end
+    end
+  end
+
+  defp external_needs_shutoff(vm, name, op, opts) do
+    cond do
+      op == :delete and Map.get(opts, :metadata_only, false) -> :ok
+      vm.effective_state == :shutoff -> :ok
+      true -> {:error, {:conflict, "#{name} is an external snapshot: shut the VM off first."}}
     end
   end
 
@@ -192,24 +199,6 @@ defmodule Svmm.VmActions do
     end
   end
 
-  @doc """
-  A VM that has snapshots is not deleted with its disks as it is: libvirt refuses, and the
-  snapshots would be lost silently. Answers a conflict until they are gone.
-  """
-  @spec check_delete(map()) :: :ok | {:error, {:conflict, String.t()}}
-  def check_delete(vm) do
-    case Map.get(vm, :snapshot_count, 0) do
-      n when is_integer(n) and n > 0 ->
-        {:error,
-         {:conflict,
-          "The VM has #{n} snapshot(s): delete them first (or remove the definition with " <>
-            "remove_snapshot_metadata)."}}
-
-      _ ->
-        :ok
-    end
-  end
-
   @vm_name ~r/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 
   @doc """
@@ -232,11 +221,22 @@ defmodule Svmm.VmActions do
       vm.effective_state != :shutoff ->
         {:error, {:conflict, "Stop the VM first: only a shut-off VM can be cloned."}}
 
+      snapshots(vm) > 0 ->
+        {:error,
+         {:conflict, "The VM has #{snapshots(vm)} snapshot(s): delete them first, then clone it."}}
+
       Enum.any?(Svmm.Inventory.list_vms(), &(&1.agent_id == vm.agent_id and &1.name == name)) ->
         {:error, {:conflict, "A VM named #{name} already exists on this host."}}
 
       true ->
         :ok
+    end
+  end
+
+  defp snapshots(vm) do
+    case Map.get(vm, :snapshot_count, 0) do
+      n when is_integer(n) -> n
+      _ -> 0
     end
   end
 

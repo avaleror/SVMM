@@ -8,8 +8,9 @@ defmodule Svmm.Agents.Command do
     * `:start_vm` - `vm_uuid` (required)
     * `:stop_vm` - `vm_uuid` (required), `force` (boolean, default `false`)
     * `:delete_vm` - `vm_uuid` (required), `remove_storage` (boolean, default `false`) and `remove_paths` (a list of image paths, which
-      wins over `remove_storage`); destroys the VM
-      and removes its definition, and the disk images only it uses when asked. The result data
+      wins over `remove_storage`) and `remove_snapshot_files` (boolean, default `false`: also delete the files its
+      snapshots left); destroys the VM and removes its definition and its snapshots, and the disk images only it uses
+      when asked. The result data
       has `removed` and `kept` (comma separated paths).
     * `:clone_vm` - `vm_uuid` (the source, required), `name` (the clone's, required), `uuid` (the clone's, optional; the
       server chooses it so it knows the identity before the answer) and `pool` (where the new disks go, default the
@@ -234,12 +235,14 @@ defmodule Svmm.Agents.Command do
   defp normalize(:delete_vm, params) do
     with {:ok, uuid} <- vm_uuid(params),
          remove when is_boolean(remove) <- Map.get(params, :remove_storage, false),
-         true <- paths?(Map.get(params, :remove_paths, [])) do
+         true <- paths?(Map.get(params, :remove_paths, [])),
+         snaps when is_boolean(snaps) <- Map.get(params, :remove_snapshot_files, false) do
       {:ok,
        %{
          vm_uuid: uuid,
          remove_storage: remove,
-         remove_paths: Map.get(params, :remove_paths, [])
+         remove_paths: Map.get(params, :remove_paths, []),
+         remove_snapshot_files: snaps
        }}
     else
       {:error, _} = error -> error
