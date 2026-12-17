@@ -464,6 +464,50 @@ defmodule SvmmWeb.APITest do
              } = conn_json["resources"]
     end
 
+    test "settings change only what is sent", %{conn: conn, users: u} = ctx do
+      secret = token(u, "admin")
+      vm = ctx.vm_a
+      url = "/api/v1/vms/#{vm.agent}/#{vm.uuid}/settings"
+
+      # Nothing to change, or values that are not valid.
+      assert call(conn, :patch, url, secret, %{}).status == 422
+      assert call(conn, :patch, url, secret, %{"vcpus" => 0}).status == 422
+      assert call(conn, :patch, url, secret, %{"memory_mib" => "lots"}).status == 422
+      assert call(conn, :patch, url, secret, %{"firmware" => "coreboot"}).status == 422
+      assert call(conn, :patch, url, secret, %{"secure_boot" => "yes"}).status == 422
+      assert call(conn, :patch, url, secret, %{"boot_order" => "hd"}).status == 422
+      refute_received {:sent, _, _}
+
+      # The VM runs: memory and vCPUs are saved for its next start, a rename is not possible.
+      assert call(conn, :patch, url, secret, %{"name" => "renamed"}).status == 409
+      assert call(conn, :patch, url, secret, %{"firmware" => "uefi"}).status == 409
+
+      resp =
+        call(conn, :patch, url, secret, %{
+          "memory_mib" => 2048,
+          "vcpus" => 4,
+          "boot_order" => ["cdrom", "hd"]
+        })
+
+      assert resp.status == 202
+      agent = vm.agent
+      uuid = vm.uuid
+
+      assert_receive {:sent, ^agent,
+                      %{
+                        action: :change_vm_settings,
+                        params: %{
+                          vm_uuid: ^uuid,
+                          memory_bytes: 2_147_483_648,
+                          vcpus: 4,
+                          boot_order: ["cdrom", "hd"]
+                        }
+                      }}
+
+      # A viewer cannot change settings.
+      assert call(conn, :patch, url, token(u, "viewer"), %{"vcpus" => 2}).status == 403
+    end
+
     test "cloning needs a shut-off VM and a free name, and answers with the new uuid",
          %{conn: conn, users: u} = ctx do
       secret = token(u, "admin")

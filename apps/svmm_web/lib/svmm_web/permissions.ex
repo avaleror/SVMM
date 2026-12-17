@@ -49,7 +49,7 @@ defmodule SvmmWeb.Permissions do
 
   # Events that change nothing: not worth an audit entry.
   @quiet ~w(validate filter sort tab edit cancel_edit ask_unlock cancel_unlock ask_delete
-            cancel_delete edit_xml close_console console_ended)
+            cancel_delete ask_settings cancel_settings edit_xml close_console console_ended)
 
   # Pages that write their own, more precise, audit entries.
   @self_audited [SvmmWeb.AccountLive.Tokens, SvmmWeb.AccountLive.Password, SvmmWeb.UserLive.Index]

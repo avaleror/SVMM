@@ -3,11 +3,15 @@ defmodule Svmm.AuditTest do
 
   alias Svmm.Audit
 
+  # Other apps' tests leave audit entries in the same store: start from nothing, and leave nothing.
   setup do
-    on_exit(fn ->
+    clean = fn ->
       for {key, _v, _vsn} <- Enum.to_list(EKV.scan(:svmm_cluster, "audit/")),
           do: EKV.delete(:svmm_cluster, key)
-    end)
+    end
+
+    clean.()
+    on_exit(clean)
   end
 
   test "entries come back newest first and can be filtered" do

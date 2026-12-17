@@ -192,6 +192,46 @@ defmodule Svmm.VmActions do
     end
   end
 
+  @doc """
+  Checks a settings change (`params` as for `:change_vm_settings`): the host must be online and the
+  VM persistent; a new name or a firmware needs a shut-off VM, and the name must be free on the
+  host. The agent checks the rest against the definition (topology, pinning, NUMA).
+  """
+  @spec check_settings(map(), map()) :: :ok | {:error, {:conflict | :invalid, String.t()}}
+  def check_settings(vm, params) do
+    with :ok <- online(vm),
+         :ok <- settings_persistent(vm),
+         :ok <- settings_shutoff(vm, params) do
+      settings_name_free(vm, Map.get(params, :name))
+    end
+  end
+
+  defp settings_persistent(vm) do
+    if Map.get(vm, :persistent) == false,
+      do: {:error, {:conflict, "A transient VM has no saved definition to change."}},
+      else: :ok
+  end
+
+  defp settings_shutoff(vm, params) do
+    needs_off? = Map.get(params, :name, vm.name) != vm.name or Map.has_key?(params, :firmware)
+
+    if needs_off? and vm.effective_state != :shutoff,
+      do: {:error, {:conflict, "Stop the VM first: a new name or firmware needs a shut-off VM."}},
+      else: :ok
+  end
+
+  defp settings_name_free(_vm, nil), do: :ok
+
+  defp settings_name_free(vm, name) do
+    taken? =
+      name != vm.name and
+        Enum.any?(Svmm.Inventory.list_vms(), &(&1.agent_id == vm.agent_id and &1.name == name))
+
+    if taken?,
+      do: {:error, {:conflict, "A VM named #{name} already exists on this host."}},
+      else: :ok
+  end
+
   @doc "Checks undefining the VM: with `require_shutoff` it must be off."
   @spec check_undefine(map(), map()) :: :ok | {:error, {:conflict, String.t()}}
   def check_undefine(vm, params) do

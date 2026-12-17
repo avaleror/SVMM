@@ -26,6 +26,32 @@ defmodule Svmm.Grpc.CommandEncoderTest do
     assert {:ok, %{vm_uuid: "u", target: "sda", path: ""}} = Events.parse_change_media(ev)
   end
 
+  test "change_vm_settings carries only what is set" do
+    assert {:ok, ev} =
+             encode(:change_vm_settings, %{
+               vm_uuid: "u",
+               name: "n",
+               firmware: :uefi,
+               boot_order: ["cdrom", "hd"]
+             })
+
+    assert {:ok, cmd} = Events.parse_change_vm_settings(ev)
+    assert cmd.vm_uuid == "u" and cmd.name == "n" and cmd.firmware == :FIRMWARE_UEFI
+    assert cmd.boot_order.devices == ["cdrom", "hd"]
+    assert cmd.memory_bytes == nil and cmd.vcpus == nil and cmd.secure_boot == nil
+
+    assert {:ok, ev} =
+             encode(:change_vm_settings, %{
+               vm_uuid: "u",
+               memory_bytes: 1_073_741_824,
+               secure_boot: false
+             })
+
+    assert {:ok, cmd} = Events.parse_change_vm_settings(ev)
+    assert cmd.memory_bytes == 1_073_741_824 and cmd.secure_boot == false
+    assert cmd.name == nil and cmd.boot_order == nil and cmd.firmware == nil
+  end
+
   test "delete_vm" do
     assert {:ok, ev} = encode(:delete_vm, %{vm_uuid: "u", remove_storage: true})
     assert {:ok, %{vm_uuid: "u", remove_storage: true}} = Events.parse_delete_vm(ev)

@@ -54,6 +54,11 @@ defmodule Svmm.Agents.Command do
     * `:change_volume` - `op` (`:create`, `:resize`, `:clone` or `:download`), `pool`, `name`, `format`, `capacity_bytes` (`:create`, `:resize`),
       `backing` (`:create`; a volume of the same pool, by name or path), `new_name` and `new_pool` (`:clone`, optional `format` converts).
       `:download` fetches `url` (https only) into the volume `name` of a file pool: `format` (`qcow2`, `raw` or `iso`), `sha256` (64 hex digits) and optional `max_bytes` are required/accepted.
+    * `:change_vm_settings` - `vm_uuid` (required) and any of `name`, `memory_bytes`, `vcpus`, `firmware`
+      (`:bios` or `:uefi`), `secure_boot` (boolean) and `boot_order` (a list of `"hd"`, `"cdrom"`, `"network"`,
+      `"fd"`); only the keys present change. The saved definition changes and a running VM keeps what it
+      runs until its next start; `name` and `firmware` need a shut-off VM. The result data has `vm_uuid`, `name`,
+      `changed` (comma separated) and `notes` (one per line).
     * `:set_autostart` - `vm_uuid`, `autostart` (boolean, required); the VM must be persistent.
     * `:undefine_vm` - `vm_uuid`, `require_shutoff` (default `true`), `remove_nvram`, `remove_snapshot_metadata`, `remove_managed_save`
       (booleans, default `false`): removes only the saved definition, the disks stay.
@@ -95,6 +100,7 @@ defmodule Svmm.Agents.Command do
           | :change_filesystem
           | :change_volume
           | :set_autostart
+          | :change_vm_settings
           | :undefine_vm
           | :create_snapshot
           | :revert_snapshot
@@ -130,6 +136,7 @@ defmodule Svmm.Agents.Command do
     :change_filesystem,
     :change_volume,
     :set_autostart,
+    :change_vm_settings,
     :undefine_vm,
     :create_snapshot,
     :revert_snapshot,
@@ -492,6 +499,21 @@ defmodule Svmm.Agents.Command do
     end
   end
 
+  @boot_devices ~w(hd cdrom network fd)
+  @settings_keys [:name, :memory_bytes, :vcpus, :firmware, :secure_boot, :boot_order]
+
+  defp normalize(:change_vm_settings, params) do
+    with {:ok, uuid} <- vm_uuid(params),
+         given = Map.take(params, @settings_keys),
+         true <- map_size(given) > 0,
+         true <- Enum.all?(given, fn {key, value} -> setting?(key, value) end) do
+      {:ok, Map.put(given, :vm_uuid, uuid)}
+    else
+      {:error, _} = error -> error
+      _ -> {:error, :invalid_params}
+    end
+  end
+
   defp normalize(:set_autostart, params) do
     with {:ok, uuid} <- vm_uuid(params),
          autostart when is_boolean(autostart) <- Map.get(params, :autostart) do
@@ -630,6 +652,15 @@ defmodule Svmm.Agents.Command do
 
   defp plain_text?(value),
     do: byte_size(value) in 1..255 and not String.contains?(value, ["/", <<0>>, "\n"])
+
+  defp setting?(:name, value), do: is_binary(value) and Regex.match?(@network_name, value)
+  defp setting?(:memory_bytes, value), do: is_integer(value) and value > 0 and value <= @max_bytes
+  defp setting?(:vcpus, value), do: is_integer(value) and value in 1..1024
+  defp setting?(:firmware, value), do: value in [:bios, :uefi]
+  defp setting?(:secure_boot, value), do: is_boolean(value)
+
+  defp setting?(:boot_order, value),
+    do: is_list(value) and value != [] and Enum.all?(value, &(&1 in @boot_devices))
 
   defp text_param(params, key) do
     case Map.get(params, key) do

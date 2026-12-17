@@ -50,6 +50,7 @@ defmodule SvmmWeb.VmLive.Show do
          |> assign(:operate?, Svmm.Auth.Policy.allowed?(socket.assigns.principal, :operate))
          |> assign(:manage?, Svmm.Auth.Policy.allowed?(socket.assigns.principal, :manage))
          |> assign(confirm_clone?: false, clone_form: nil, clone_command: nil, clone_uuid: nil)
+         |> assign(editing_settings?: false, settings_form: nil)
          |> assign(
            :nic_form,
            to_form(
@@ -125,6 +126,86 @@ defmodule SvmmWeb.VmLive.Show do
       {:noreply, socket}
     end
   end
+
+  @boot_slots 3
+
+  defp settings_of(vm) do
+    case Svmm.VmSettings.parse(vm.xml) do
+      {:ok, s} -> s
+      _ -> nil
+    end
+  end
+
+  defp open_settings(socket) do
+    vm = socket.assigns.vm
+    s = settings_of(vm)
+
+    values =
+      case s do
+        nil ->
+          %{"name" => vm.name}
+
+        s ->
+          boot = Enum.take(s.boot.order, @boot_slots)
+
+          %{
+            "name" => vm.name,
+            "memory_mib" => to_string(div(s.memory.max_kib, 1024)),
+            "vcpus" => to_string(s.vcpus.count),
+            "firmware" => s.firmware.type,
+            "secure_boot" => to_string(s.firmware.secure_boot)
+          }
+          |> Map.merge(
+            Map.new(1..@boot_slots, fn i -> {"boot#{i}", Enum.at(boot, i - 1, "")} end)
+          )
+      end
+
+    assign(socket, editing_settings?: true, settings_form: to_form(values, as: :settings))
+  end
+
+  # What differs between the form and the saved definition; the command carries only that.
+  defp settings_changes(nil, _form), do: {:error, :invalid_params}
+
+  defp settings_changes(s, form) do
+    vm_name = Map.get(form, "name", "")
+
+    boot =
+      for i <- 1..@boot_slots, dev = Map.get(form, "boot#{i}", ""), dev != "", do: dev
+
+    changes =
+      %{}
+      |> put_if(vm_name != "" and vm_name != form["current_name"], :name, vm_name)
+      |> put_if(
+        form["memory_mib"] != to_string(div(s.memory.max_kib, 1024)),
+        :memory_bytes,
+        mib(form["memory_mib"])
+      )
+      |> put_if(form["vcpus"] != to_string(s.vcpus.count), :vcpus, to_int(form["vcpus"]))
+      |> put_if(form["firmware"] != s.firmware.type, :firmware, firmware_atom(form["firmware"]))
+      |> put_if(
+        form["firmware"] == "uefi" and form["secure_boot"] == "true" != s.firmware.secure_boot,
+        :secure_boot,
+        form["secure_boot"] == "true"
+      )
+      |> put_if(boot != [] and boot != s.boot.order, :boot_order, boot)
+
+    if changes == %{}, do: {:error, {:conflict, "Nothing was changed."}}, else: {:ok, changes}
+  end
+
+  defp put_if(map, true, key, value), do: Map.put(map, key, value)
+  defp put_if(map, _false, _key, _value), do: map
+
+  defp mib(value), do: with(n when is_integer(n) <- to_int(value), do: n * 1_048_576)
+
+  defp to_int(value) do
+    case Integer.parse(to_string(value)) do
+      {n, ""} -> n
+      _ -> nil
+    end
+  end
+
+  defp firmware_atom("uefi"), do: :uefi
+  defp firmware_atom(_), do: :bios
 
   defp open_clone(socket, name),
     do: assign(socket, confirm_clone?: true, clone_form: to_form(%{"name" => name}, as: :clone))
@@ -311,6 +392,7 @@ defmodule SvmmWeb.VmLive.Show do
     :revert_snapshot,
     :delete_snapshot,
     :set_autostart,
+    :change_vm_settings,
     :undefine_vm
   ]
 
@@ -666,6 +748,51 @@ defmodule SvmmWeb.VmLive.Show do
     end
   end
 
+  def handle_event("ask_settings", _params, socket) do
+    vm = socket.assigns.vm
+
+    case Svmm.VmActions.check_settings(vm, %{}) do
+      :ok when socket.assigns.manage? and not socket.assigns.removed? ->
+        {:noreply, open_settings(socket)}
+
+      {:error, {_kind, message}} ->
+        {:noreply, put_flash(socket, :error, message)}
+
+      _ ->
+        {:noreply, put_flash(socket, :error, "The settings cannot be changed now.")}
+    end
+  end
+
+  def handle_event("cancel_settings", _params, socket),
+    do: {:noreply, assign(socket, editing_settings?: false, settings_form: nil)}
+
+  def handle_event("save_settings", %{"settings" => form}, socket) do
+    %{vm: vm, agent_id: agent_id, uuid: uuid} = socket.assigns
+
+    with true <- socket.assigns.manage? and not socket.assigns.removed?,
+         {:ok, changes} <- settings_changes(settings_of(vm), form),
+         :ok <- Svmm.VmActions.check_settings(vm, changes),
+         {:ok, _} <-
+           SvmmScheduler.submit(
+             :change_vm_settings,
+             Map.merge(changes, %{agent_id: agent_id, vm_uuid: uuid})
+           ) do
+      {:noreply, assign(socket, editing_settings?: false, settings_form: nil)}
+    else
+      false ->
+        {:noreply, put_flash(socket, :error, "The settings cannot be changed now.")}
+
+      {:error, {_kind, message}} ->
+        {:noreply, put_flash(socket, :error, message)}
+
+      {:error, :invalid_params} ->
+        {:noreply, put_flash(socket, :error, "Settings: the values are not valid. Check them.")}
+
+      {:error, reason} ->
+        {:noreply, put_flash(socket, :error, send_error("Settings", reason))}
+    end
+  end
+
   def handle_event("ask_clone", _params, socket) do
     vm = socket.assigns.vm
 
@@ -860,6 +987,7 @@ defmodule SvmmWeb.VmLive.Show do
   defp action_label(%{action: :revert_snapshot}), do: "Revert to snapshot"
   defp action_label(%{action: :delete_snapshot}), do: "Delete snapshot"
   defp action_label(%{action: :set_autostart}), do: "Set autostart"
+  defp action_label(%{action: :change_vm_settings}), do: "Change settings"
   defp action_label(%{action: :undefine_vm}), do: "Remove definition"
   defp action_label(%{action: :clone_vm}), do: "Clone"
 
@@ -1414,7 +1542,89 @@ defmodule SvmmWeb.VmLive.Show do
           class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60"
         >
           Settings
+          <button
+            :if={@manage? and @vm.alive? and not @removed? and not @editing_settings?}
+            type="button"
+            id="edit-settings"
+            phx-click="ask_settings"
+            class="ml-2 rounded-md border border-base-300 px-2 py-0.5 text-xs font-normal normal-case tracking-normal hover:bg-base-200"
+          >
+            Edit
+          </button>
         </h2>
+        <.form
+          :if={@editing_settings?}
+          for={@settings_form}
+          id="settings-form"
+          phx-submit="save_settings"
+          class="mb-4 rounded-lg border border-base-300 bg-base-200/50 px-4 py-3 text-sm"
+        >
+          <input type="hidden" name="settings[current_name]" value={@vm.name} />
+          <div class="grid gap-3 sm:grid-cols-2">
+            <.input field={@settings_form[:name]} id="settings-name" label="Name" />
+            <.input
+              field={@settings_form[:memory_mib]}
+              id="settings-memory"
+              type="number"
+              label="Memory (MiB)"
+            />
+            <.input field={@settings_form[:vcpus]} id="settings-vcpus" type="number" label="vCPUs" />
+            <.input
+              field={@settings_form[:firmware]}
+              id="settings-firmware"
+              type="select"
+              label="Firmware"
+              options={[{"BIOS", "bios"}, {"UEFI", "uefi"}]}
+            />
+            <.input
+              field={@settings_form[:secure_boot]}
+              id="settings-secure-boot"
+              type="select"
+              label="Secure boot (UEFI)"
+              options={[{"Off", "false"}, {"On", "true"}]}
+            />
+          </div>
+          <fieldset class="mt-3">
+            <legend class="font-medium">Boot order</legend>
+            <div class="grid gap-3 sm:grid-cols-3">
+              <.input
+                :for={i <- 1..3}
+                field={@settings_form[String.to_atom("boot#{i}")]}
+                id={"settings-boot#{i}"}
+                type="select"
+                label={"#{i}."}
+                options={[
+                  {"(none)", ""},
+                  {"Disk", "hd"},
+                  {"CD-ROM", "cdrom"},
+                  {"Network", "network"},
+                  {"Floppy", "fd"}
+                ]}
+              />
+            </div>
+          </fieldset>
+          <p class="mt-2 text-xs text-base-content/70">
+            Saved in the VM's definition. A running VM keeps what it runs until it is restarted; a new
+            name or firmware needs the VM shut off.
+          </p>
+          <div class="mt-3 flex gap-2">
+            <button
+              type="submit"
+              id="save-settings"
+              class="rounded-md border border-primary bg-primary px-3 py-1 text-sm text-primary-content"
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              id="cancel-settings"
+              phx-click="cancel_settings"
+              class="rounded-md border border-base-300 px-3 py-1 text-sm hover:bg-base-200"
+            >
+              Cancel
+            </button>
+          </div>
+        </.form>
         <div
           :if={@pending_changes != []}
           id="pending-changes"

@@ -186,6 +186,23 @@ defmodule Svmm.Grpc.CommandEncoder do
          autostart: p.autostart
        })}
 
+  def to_cloud_event(%Command{id: id, action: :change_vm_settings, params: p}) do
+    {:ok,
+     Events.new_change_vm_settings(id, %Svmm.Agent.V1.ChangeVmSettingsCommand{
+       vm_uuid: p.vm_uuid,
+       name: Map.get(p, :name),
+       memory_bytes: Map.get(p, :memory_bytes),
+       vcpus: Map.get(p, :vcpus),
+       firmware: p |> Map.get(:firmware) |> firmware_enum(),
+       secure_boot: Map.get(p, :secure_boot),
+       boot_order:
+         case Map.get(p, :boot_order) do
+           nil -> nil
+           devices -> %Svmm.Agent.V1.ChangeVmSettingsCommand.BootOrder{devices: devices}
+         end
+     })}
+  end
+
   def to_cloud_event(%Command{id: id, action: :undefine_vm, params: p}) do
     cmd = %UndefineVmCommand{
       vm_uuid: p.vm_uuid,
@@ -343,6 +360,9 @@ defmodule Svmm.Grpc.CommandEncoder do
   defp interface_op(:edit), do: :OP_EDIT
   defp interface_op(:remove), do: :OP_REMOVE
   defp interface_op(:set_link), do: :OP_SET_LINK
+
+  defp firmware_enum(nil), do: nil
+  defp firmware_enum(value), do: firmware(value)
 
   defp firmware(:uefi), do: :FIRMWARE_UEFI
   defp firmware(_bios), do: :FIRMWARE_BIOS

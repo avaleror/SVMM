@@ -110,6 +110,7 @@ defmodule SvmmWeb.Router do
     post "/vms/:agent_id/:uuid/snapshots/:name/revert", SnapshotController, :revert
     delete "/vms/:agent_id/:uuid/snapshots/:name", SnapshotController, :delete
     put "/vms/:agent_id/:uuid/autostart", SnapshotController, :autostart
+    patch "/vms/:agent_id/:uuid/settings", VmController, :settings
     post "/vms/:agent_id/:uuid/undefine", SnapshotController, :undefine
     put "/vms/:agent_id/:uuid/xml", VmController, :update_xml
     post "/vms/:agent_id/:uuid/actions/:action", VmController, :power

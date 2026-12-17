@@ -84,6 +84,62 @@ defmodule SvmmWeb.API.VmController do
   end
 
   @doc """
+  Changes settings of the VM's saved definition: any of `name`, `memory_mib`, `vcpus`,
+  `firmware` (`"bios"` or `"uefi"`), `secure_boot` and `boot_order` (a list of `"hd"`, `"cdrom"`,
+  `"network"`, `"fd"`). Only what is sent changes. A running VM keeps what it runs until its next
+  start; a new name or a firmware needs a shut-off VM. Answers 202 with the command.
+  """
+  def settings(conn, %{"agent_id" => agent_id, "uuid" => uuid} = params) do
+    conn = audit(conn, "vm.settings", uuid, Map.take(params, ~w(name memory_mib vcpus firmware)))
+
+    with :ok <- authorize(conn, :manage),
+         {:ok, vm} <- fetch_vm(conn, agent_id, uuid),
+         {:ok, changes} <- settings_params(params),
+         :ok <- VmActions.check_settings(vm, changes),
+         {:ok, sent} <-
+           SvmmScheduler.submit(
+             :change_vm_settings,
+             Map.merge(changes, %{agent_id: agent_id, vm_uuid: uuid})
+           ) do
+      accepted(conn, sent)
+    end
+  end
+
+  @settings_fields ~w(name memory_mib vcpus firmware secure_boot boot_order)
+
+  defp settings_params(params) do
+    given = Map.take(params, @settings_fields)
+
+    if given == %{} do
+      {:error,
+       {:invalid, %{settings: "send at least one of #{Enum.join(@settings_fields, ", ")}"}}}
+    else
+      Enum.reduce_while(given, {:ok, %{}}, &put_setting/2)
+    end
+  end
+
+  defp put_setting({field, value}, {:ok, acc}) do
+    case setting(field, value) do
+      {:ok, key, converted} -> {:cont, {:ok, Map.put(acc, key, converted)}}
+      {:error, message} -> {:halt, {:error, {:invalid, %{field => message}}}}
+    end
+  end
+
+  defp setting("name", v) when is_binary(v), do: {:ok, :name, v}
+  defp setting("memory_mib", v) when is_integer(v) and v > 0, do: {:ok, :memory_bytes, v * @mib}
+  defp setting("vcpus", v) when is_integer(v) and v > 0, do: {:ok, :vcpus, v}
+  defp setting("firmware", "bios"), do: {:ok, :firmware, :bios}
+  defp setting("firmware", "uefi"), do: {:ok, :firmware, :uefi}
+  defp setting("secure_boot", v) when is_boolean(v), do: {:ok, :secure_boot, v}
+  defp setting("boot_order", v) when is_list(v), do: {:ok, :boot_order, v}
+  defp setting("name", _), do: {:error, "must be a string"}
+  defp setting("memory_mib", _), do: {:error, "must be a whole number of MiB"}
+  defp setting("vcpus", _), do: {:error, "must be a whole number, at least 1"}
+  defp setting("firmware", _), do: {:error, "must be bios or uefi"}
+  defp setting("secure_boot", _), do: {:error, "must be true or false"}
+  defp setting("boot_order", _), do: {:error, "must be a list of hd, cdrom, network, fd"}
+
+  @doc """
   Clones a shut-off VM on its own host: `{"name": "copy", "pool": "fast"}` (`pool` optional: where
   the new disks go). A full copy with a new UUID and MAC addresses; the clone stays shut off.
   Answers 202 with the command and the `uuid` the clone will have.

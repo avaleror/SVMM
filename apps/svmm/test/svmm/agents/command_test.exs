@@ -28,6 +28,7 @@ defmodule Svmm.Agents.CommandTest do
              :change_filesystem,
              :change_volume,
              :set_autostart,
+             :change_vm_settings,
              :undefine_vm,
              :create_snapshot,
              :revert_snapshot,
@@ -51,6 +52,48 @@ defmodule Svmm.Agents.CommandTest do
     assert {:error, :invalid_params} = Command.build("c1", :start_vm, %{})
     assert {:error, :invalid_params} = Command.build("c1", :start_vm, %{vm_uuid: ""})
     assert {:error, :invalid_params} = Command.build("c1", :start_vm, %{vm_uuid: 1})
+  end
+
+  test "change_vm_settings takes only the settings that are present" do
+    assert {:ok, %{params: params}} =
+             Command.build("c1", :change_vm_settings, %{
+               vm_uuid: "u",
+               name: "web-2",
+               memory_bytes: 2_147_483_648,
+               vcpus: 4,
+               firmware: :uefi,
+               secure_boot: true,
+               boot_order: ["cdrom", "hd"],
+               unknown: 1
+             })
+
+    assert params == %{
+             vm_uuid: "u",
+             name: "web-2",
+             memory_bytes: 2_147_483_648,
+             vcpus: 4,
+             firmware: :uefi,
+             secure_boot: true,
+             boot_order: ["cdrom", "hd"]
+           }
+
+    assert {:ok, %{params: %{vm_uuid: "u", vcpus: 1}}} =
+             Command.build("c2", :change_vm_settings, %{vm_uuid: "u", vcpus: 1})
+
+    for bad <- [
+          %{vm_uuid: "u"},
+          %{vm_uuid: "u", unknown: 1},
+          %{vm_uuid: "u", name: "a b"},
+          %{vm_uuid: "u", memory_bytes: 0},
+          %{vm_uuid: "u", vcpus: 0},
+          %{vm_uuid: "u", firmware: :other},
+          %{vm_uuid: "u", secure_boot: "yes"},
+          %{vm_uuid: "u", boot_order: []},
+          %{vm_uuid: "u", boot_order: ["usb"]},
+          %{name: "x"}
+        ] do
+      assert {:error, _} = Command.build("c3", :change_vm_settings, bad)
+    end
   end
 
   test "delete_vm requires a vm_uuid and a boolean remove_storage" do
