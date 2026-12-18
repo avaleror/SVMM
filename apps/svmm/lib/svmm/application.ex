@@ -71,7 +71,9 @@ defmodule Svmm.Application do
       [
         svmm: [
           strategy: Cluster.Strategy.Epmd,
-          config: [hosts: [:"primary@#{addr}"]]
+          # Without a timeout the Epmd strategy connects once, at start: a replica would never
+          # find the primary again after the primary restarts (an upgrade), or if it starts first.
+          config: [hosts: [:"primary@#{addr}"], timeout: 5_000]
         ]
       ]
     else

@@ -1,9 +1,24 @@
 -------------------------------------------------------------------
+Fri Dec 18 17:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
+
+- Fixes from the first install test (Leap 16.1, 0.5.2):
+  * a replica retries the primary every 5 seconds; it never
+    reconnected after the primary restarted (an upgrade)
+  * svmm-pki writes the certificates readable (0644), so the
+    service user can read server.crt and ca.crt
+  * removing the package also takes the firewall services out of
+    the running firewall
+  * the release uses UTF-8 file names without a UTF-8 locale (+fnu)
+
+-------------------------------------------------------------------
 Fri Dec 18 15:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
 
 - Package the SVMM server (0.5.2).
 - A replica runs only clustering and the database copy (no
   scheduler, no gRPC).
 - Every app reports the package version (SVMM/VERSION).
+- Packaging: the svmm user and group come from sysusers (sysuser-tools),
+  so the package provides group(svmm) and installs (0.5.1 and the first
+  0.5.2 build could not be installed: nothing provided group(svmm)).
 - Packaging: %check checks the release version, systemd makes
   /var/lib/svmm (StateDirectory), add this changelog.

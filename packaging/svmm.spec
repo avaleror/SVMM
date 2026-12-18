@@ -28,9 +28,11 @@ BuildRequires:  gcc
 BuildRequires:  git-core
 BuildRequires:  make
 BuildRequires:  systemd-rpm-macros
-%{?sysusers_requires}
+# Makes the svmm user and group from packaging/svmm.sysusers, and the user(svmm) and group(svmm)
+# provides that rpm asks for because files are owned by the svmm group.
+BuildRequires:  sysuser-tools
+%sysusers_requires
 %{?systemd_requires}
-Requires(pre):  shadow
 Requires:       iproute2
 Requires:       openssl
 Recommends:     firewalld
@@ -64,6 +66,7 @@ export EKV_BUILD=1
 export SVMM_VERSION=%{version}
 export LANG=C.UTF-8
 mix release svmm --path release --overwrite
+%sysusers_generate_pre packaging/svmm.sysusers svmm svmm.conf
 
 %check
 # The release and every app carry the package version (SVMM_VERSION), and the release runs.
@@ -94,9 +97,7 @@ install -D -m 0644 packaging/svmm.firewalld.xml %{buildroot}%{_firewalld_dir}/sv
 install -D -m 0644 packaging/svmm-agent.firewalld.xml %{buildroot}%{_firewalld_dir}/svmm-agent.xml
 install -D -m 0644 packaging/svmm-cluster.firewalld.xml %{buildroot}%{_firewalld_dir}/svmm-cluster.xml
 
-%pre
-getent group svmm >/dev/null || groupadd -r svmm
-getent passwd svmm >/dev/null || useradd -r -g svmm -d %{_localstatedir}/lib/svmm -s /sbin/nologin -c "SVMM control plane" svmm
+%pre -f svmm.pre
 %service_add_pre svmm.service
 
 %post
@@ -128,14 +129,17 @@ fi
 
 %preun
 %service_del_preun svmm.service
-
-%postun
-%service_del_postun svmm.service
+# On removal, while the service definitions still exist: take them out of the running firewall
+# and of the permanent configuration (in %%postun the running firewall kept them until a reload).
 if [ "$1" -eq 0 ] && command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
   for s in svmm svmm-agent svmm-cluster; do
+    firewall-cmd --remove-service=$s >/dev/null 2>&1 || :
     firewall-cmd --permanent --remove-service=$s >/dev/null 2>&1 || :
   done
 fi
+
+%postun
+%service_del_postun svmm.service
 
 %files
 %license LICENSE

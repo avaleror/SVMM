@@ -59,3 +59,5 @@ done
 
 rm -f ca.srl
 chmod 600 ./*.key
+# Certificates are public: the service user (svmm, through the group) and the agents must read them.
+chmod 644 ./*.crt

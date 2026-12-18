@@ -108,6 +108,23 @@ defmodule Svmm.ClusterTest do
         assert opts[:name] == :svmm_cluster
       end
     end
+
+    # libcluster's Epmd strategy connects once unless it has a timeout, so a replica never
+    # found the primary again after the primary restarted (seen on the package test, 2026-12-18).
+    test "a replica keeps trying to reach the primary" do
+      children =
+        Svmm.Application.children_for_role(%{
+          "NODE_ROLE" => "replica",
+          "SERVER_IP" => "10.0.0.100"
+        })
+
+      assert {Cluster.Supervisor, [topologies, _opts]} =
+               Enum.find(children, &match?({Cluster.Supervisor, _}, &1))
+
+      config = topologies[:svmm][:config]
+      assert config[:hosts] == [:"primary@10.0.0.100"]
+      assert is_integer(config[:timeout]) and config[:timeout] <= 10_000
+    end
   end
 
   defp child_module({module, _opts}) when is_atom(module), do: module
