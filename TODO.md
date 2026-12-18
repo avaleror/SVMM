@@ -45,6 +45,7 @@ Documentation: the wiki pages *Storage*, *SAP workloads* and the CI and release 
 - [x] `define_vm` command (raw XML, passed to libvirt untouched; server dispatch + agent execution)
 - [x] `delete_vm` command: destroys the VM and removes its definition (NVRAM, snapshot metadata); optionally the disk images only it uses (never CD-ROMs, read-only or shared images, or images another VM uses); Delete button with confirmation on the VM page. Not tried against a real libvirt yet
 - [x] Extended VM commands: `reboot_vm`, `pause_vm`, `resume_vm`
+- [ ] Command timeout per action: a command is marked `timeout` 60 s after its last news (`command_ttl_s`, one value for every action, `Svmm.Agents.Commands`), so a slow `stop_vm` or `reboot_vm` of a guest that takes minutes to shut down is reported `timeout` even though it may still succeed, and `svmmctl ... -wait 5m` ends after about a minute. Give long actions their own TTL (or have the agent send progress while it waits for the guest), and say in the result when the outcome is unknown rather than failed. Found while reviewing svmmctl#3 (2026-12-18)
 - [ ] Force reboot, NMI, send key *(spec: `vm.md` §5.2)*
 - [~] Rename (shut off only) and description are not done; autostart is (§21.28) *(spec: `vm.md` §5.2, §5.7)*
 - [~] Delete: snapshots are removed with the VM and `remove_snapshot_files` also deletes the files they left (mocks only, needs proto v0.8.0); transient VMs vanish after stop *(spec: `vm.md` §5.4)*
