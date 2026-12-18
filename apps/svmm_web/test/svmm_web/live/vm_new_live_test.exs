@@ -97,6 +97,12 @@ defmodule SvmmWeb.VmNewLiveTest do
     assert html =~ "Create VM"
   end
 
+  # Changing a field re-renders the form; the Tuning section must stay open while you fill it.
+  test "the tuning section keeps its open state across re-renders", %{conn: conn} do
+    {:ok, view, _} = live(conn, ~p"/vms/new")
+    assert has_element?(view, "#tuning[phx-mounted]")
+  end
+
   defp report_progress(id, agent, attrs) do
     Svmm.Agents.Ingress.handle(%Svmm.Agents.Event{
       kind: :command_progress,

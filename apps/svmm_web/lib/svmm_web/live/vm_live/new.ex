@@ -637,7 +637,11 @@ defmodule SvmmWeb.VmLive.New do
             <.input field={@form[:network]} label="Network (default: default)" />
             <.input field={@form[:vnc]} type="checkbox" label="Graphical console (VNC)" />
             <.input field={@form[:serial]} type="checkbox" label="Serial console" />
-            <details id="tuning" class="sm:col-span-2 mt-2 rounded-lg border border-base-300 p-3">
+            <details
+              id="tuning"
+              phx-mounted={JS.ignore_attributes(["open"])}
+              class="sm:col-span-2 mt-2 rounded-lg border border-base-300 p-3"
+            >
               <summary class="cursor-pointer text-sm font-medium">
                 Tuning: pinning, huge pages, vhostmd (SAP and other pinned workloads)
               </summary>

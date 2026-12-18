@@ -265,7 +265,7 @@ The file is the lowest-priority source so that an operator can override any valu
 | `EKV_SHARDS` | No | `2` | Number of EKV SQLite shards |
 | `PORT` | No | `4000` | HTTP port for Phoenix |
 | `GRPC_ENABLED` | No | `true` | Set to `false`/`0`/`no` to disable the agent gRPC listener (read by `svmm_grpc`) |
-| `GRPC_PORT` | No | `50051` | Port of the agent gRPC listener (primary only) |
+| `GRPC_PORT` | No | `1139` | Port of the agent gRPC listener (primary only) |
 | `EKV_STALE_STARTUP` | No | — | `trust` or `wipe`. Operator decision for a primary with `CLUSTER_SIZE>1` whose EKV data is stale at boot (§10.3). Set for **one** start, then remove. Ignored on replicas and single-member primaries. |
 | `SECRET_KEY_BASE` | Yes in prod | — | Phoenix secret key base |
 | `PHX_HOST` | No in prod | `DNS_CLUSTER_QUERY` | Public hostname for URL generation |
@@ -675,7 +675,7 @@ Consequences:
 - Replicas are cold standbys: headless, read-only EKV observers. Their only job is to keep a current copy of the state.
 - Promotion is a restart with a different role. No data movement is needed because the replica's EKV directory already has the data.
 - The operator is solely responsible for making sure the old primary is really down before promoting. SVMM does not try to detect a primary that is alive but partitioned away.
-- **Floating IP check (planned, replaces the current ping-based `verify_no_existing_primary/1`).** The check only matters when a floating IP is configured (`FLOATING_IP`); without one, the change of master is entirely manual and no check runs. On boot with a floating IP, the primary:
+- **Floating IP check (built, `Svmm.FloatingIp`; replaces the ping-based `verify_no_existing_primary/1` when `FLOATING_IP` is set; the text below is the design).** The operator moves the address with `scripts/svmm-promote` (`release`, `take`, `replica`, `status`), see the wiki *Primary and replicas*. The check only matters when a floating IP is configured (`FLOATING_IP`); without one, the change of master is entirely manual and no check runs. On boot with a floating IP, the primary:
   1. verifies the floating IP is assigned to one of its own interfaces, and refuses to start if it is not;
   2. checks that no other manager answers on that IP (for example a second cluster in the same network). Note that a TCP connection cannot detect this once the IP is local, because the connection would reach the node itself. It needs a layer-2 duplicate-address check (for example `arping -D`), which requires the `arping` tool and raw-socket permission. Whether EKV also refuses to start in that situation is unverified: EKV members discover each other through connected Erlang nodes, so the outcome depends on the cookie and node names. This needs a test.
   Any failure aborts the start.
@@ -1133,7 +1133,7 @@ DECISION tier    apps/svmm      — runtime layer (Svmm.Agents.Registry, VmState
                  apps/svmm_topology — persistent topology in EKV (Svmm.Topology)
                       │ Svmm.Agents.Transport (behaviour)     ▲ Svmm.Agents.Ingress
 EDGE/TRANSPORT   adapter apps   — gRPC (svmm_grpc)
-                      ▲ gRPC (default :50051)
+                      ▲ gRPC (default :1139)
                                         Go agents
 ```
 
@@ -1236,7 +1236,7 @@ Modules (all under `apps/svmm_grpc/lib/svmm/grpc/`):
 
 `SvmmGrpc.Application` starts `CommandDispatcher` on every node and the
 `GRPC.Server.Supervisor` listener only on a primary with `GRPC_ENABLED` not false
-(port `GRPC_PORT`, default 50051). The child spec must include `start_server: true`;
+(port `GRPC_PORT`, default 1139). The child spec must include `start_server: true`;
 without it `grpc_server` starts but never binds the port.
 
 Wiring:
@@ -1524,11 +1524,11 @@ impersonation.
 * Keys are generated on the machine that uses them. **Packages never contain a CA key or a shared
   agent key.** The server package creates the CA and the server certificate on first install (empty
   `/etc/svmm/pki`); the agent package generates its own key. The agent gets its certificate by
-  enrolling (`svmm-agent enroll --server host:50051 --token <t>`), where the token embeds the CA
+  enrolling (`svmm-agent enroll --server host:1139 --token <t>`), where the token embeds the CA
   fingerprint so there is no trust-on-first-use window, with an offline CSR flow as fallback. Enrolment
   is never automatic in the package scriptlet.
 * Documented limitation until mTLS exists: agent identity is self-declared, so anyone with network
-  access to `:50051` can claim any agent id. Network isolation is the only mitigation.
+  access to `:1139` can claim any agent id. Network isolation is the only mitigation.
 * Later options, not planned now: TPM-bound agent keys, FIDO Device Onboard (FDO) for first-boot
   enrolment, WebAuthn/passkeys for operator login.
 

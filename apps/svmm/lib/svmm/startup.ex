@@ -65,7 +65,14 @@ defmodule Svmm.Startup do
   defp primary_line(config, :primary) do
     case Svmm.Config.primary_address(config) do
       nil -> []
-      addr -> ["  Primary address:  #{addr}"]
+      addr -> ["  Primary address:  #{addr}"] ++ floating_line(config)
+    end
+  end
+
+  defp floating_line(config) do
+    case Svmm.Config.floating_ip(config) do
+      nil -> []
+      ip -> ["  Floating IP:      #{ip} (moved by the operator with svmm-promote)"]
     end
   end
 

@@ -24,7 +24,8 @@ defmodule Svmm.Application do
     Svmm.Startup.log(config)
 
     if role == :primary do
-      verify_no_existing_primary(config)
+      # With a floating IP, the address is the guard; otherwise the ping of the old primary.
+      if Svmm.FloatingIp.verify(config) == :skipped, do: verify_no_existing_primary(config)
     end
 
     start_tree = fn ekv_overrides ->

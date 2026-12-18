@@ -1,0 +1,182 @@
+#!/bin/sh
+# svmm-promote: move the SVMM primary role and its floating IP by hand.
+#
+# SVMM never moves the floating IP and never decides who is the primary (architecture 10.1).
+# This script is what the operator runs, in this order, when a replica takes over:
+#
+#   on the old primary, if it still runs:   svmm-promote release
+#   on the replica that takes over:          svmm-promote take
+#   later, on the old primary, to bring it back as a replica of the new one:
+#                                            svmm-promote replica <address of the new primary>
+#   anywhere:                                svmm-promote status
+#
+# It reads the settings of the SVMM configuration file ($SVMM_CONF, else /etc/svmm/svmm.conf,
+# /etc/svmm.conf): FLOATING_IP (required), and for the address on this machine FLOATING_IP_DEV
+# (interface, required) and FLOATING_IP_PREFIX (default 24). SVMM itself ignores the last two.
+#
+# Options: -y (do not ask), -n (only say what would be done).
+set -eu
+
+ASSUME_YES=0
+DRY=0
+SERVICE=${SVMM_SERVICE:-svmm}
+
+die() { echo "svmm-promote: $*" >&2; exit 1; }
+say() { echo "svmm-promote: $*"; }
+
+usage() {
+  sed -n '2,/^set -eu/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
+  exit "${1:-0}"
+}
+
+while getopts "ynh" opt; do
+  case $opt in
+    y) ASSUME_YES=1 ;;
+    n) DRY=1 ;;
+    h) usage 0 ;;
+    *) usage 2 ;;
+  esac
+done
+shift $((OPTIND - 1))
+CMD=${1:-}
+[ -n "$CMD" ] || usage 2
+shift
+
+CONF=${SVMM_CONF:-}
+if [ -z "$CONF" ]; then
+  for f in /etc/svmm/svmm.conf /etc/svmm.conf; do
+    [ -f "$f" ] && CONF=$f && break
+  done
+fi
+[ -n "$CONF" ] && [ -f "$CONF" ] || die "no svmm.conf found (set SVMM_CONF)"
+
+# The value of KEY in the configuration file (the last uncommented line wins), without quotes.
+conf_get() {
+  sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$CONF" | tail -n 1 |
+    sed 's/[[:space:]]*#.*$//; s/^"\(.*\)"$/\1/; s/^'"'"'\(.*\)'"'"'$/\1/'
+}
+
+# Sets KEY=VALUE in the file: replaces the line, or adds it.
+conf_set() {
+  key=$1 value=$2
+  if [ "$DRY" = 1 ]; then say "would set $key=$value in $CONF"; return 0; fi
+  if grep -q "^[[:space:]]*$key[[:space:]]*=" "$CONF"; then
+    tmp=$(mktemp "$CONF.XXXXXX")
+    sed "s|^[[:space:]]*$key[[:space:]]*=.*|$key=$value|" "$CONF" >"$tmp"
+    cat "$tmp" >"$CONF" && rm -f "$tmp"
+  else
+    printf '%s=%s\n' "$key" "$value" >>"$CONF"
+  fi
+}
+
+# Like conf_set, but only when the file already has the key (DNS_CLUSTER_QUERY wins over SERVER_IP).
+conf_set_if_present() {
+  if grep -q "^[[:space:]]*$1[[:space:]]*=" "$CONF"; then conf_set "$1" "$2"; fi
+}
+
+run() {
+  if [ "$DRY" = 1 ]; then say "would run: $*"; else "$@"; fi
+}
+
+confirm() {
+  [ "$ASSUME_YES" = 1 ] || [ "$DRY" = 1 ] && return 0
+  printf '%s [y/N] ' "$1"
+  read -r answer
+  case $answer in y | Y | yes) return 0 ;; *) die "stopped" ;; esac
+}
+
+FIP=$(conf_get FLOATING_IP)
+DEV=$(conf_get FLOATING_IP_DEV)
+PREFIX=$(conf_get FLOATING_IP_PREFIX)
+PREFIX=${PREFIX:-24}
+
+need_fip() {
+  [ -n "$FIP" ] || die "FLOATING_IP is not set in $CONF"
+  [ -n "$DEV" ] || die "FLOATING_IP_DEV (the interface for $FIP) is not set in $CONF"
+}
+
+# Does this machine hold the address?
+holds() { ip -o addr show dev "$DEV" 2>/dev/null | grep -qw "$FIP"; }
+
+# Does anybody else answer for the address? Needs arping (iputils) and the right to use raw
+# sockets. 0 = nobody, 1 = somebody, 2 = could not tell.
+others_answer() {
+  command -v arping >/dev/null 2>&1 || return 2
+  if arping -D -q -c 2 -w 4 -I "$DEV" "$FIP" >/dev/null 2>&1; then return 0; else
+    [ "$?" = 1 ] && return 1
+    return 2
+  fi
+}
+
+service_active() { systemctl is-active --quiet "$SERVICE"; }
+
+cmd_status() {
+  need_fip
+  say "configuration: $CONF"
+  say "NODE_ROLE=$(conf_get NODE_ROLE) FLOATING_IP=$FIP ($DEV/$PREFIX)"
+  if holds; then say "this machine holds $FIP"; else say "this machine does not hold $FIP"; fi
+  if service_active; then say "$SERVICE is running"; else say "$SERVICE is not running"; fi
+}
+
+# On the old primary: stop SVMM, then let go of the address.
+cmd_release() {
+  need_fip
+  confirm "Stop $SERVICE here and remove $FIP from $DEV? The agents lose their server until another node takes the address."
+  service_active && run systemctl stop "$SERVICE"
+  if holds; then run ip addr del "$FIP/$PREFIX" dev "$DEV"; else say "$FIP is not on $DEV"; fi
+  say "released. Now run 'svmm-promote take' on the node that takes over."
+}
+
+# On the replica: take the address, become the primary.
+cmd_take() {
+  need_fip
+  [ "$(conf_get NODE_ROLE)" = replica ] || [ "$(conf_get NODE_ROLE)" = primary ] ||
+    die "NODE_ROLE in $CONF is neither replica nor primary"
+  if ! holds; then
+    set +e
+    others_answer
+    r=$?
+    set -e
+    case $r in
+      1) die "another machine answers for $FIP. Run 'svmm-promote release' on the old primary (or power it off), then try again." ;;
+      2) say "warning: cannot check whether another machine holds $FIP (arping missing or not allowed)." ;;
+    esac
+    say "Make sure the old primary is really stopped: two primaries would corrupt the data."
+  fi
+  confirm "Take $FIP on $DEV and start $SERVICE as the primary?"
+  service_active && run systemctl stop "$SERVICE"
+  conf_set NODE_ROLE primary
+  conf_set NODE_NAME "primary@$FIP"
+  conf_set SERVER_IP "$FIP"
+  conf_set_if_present DNS_CLUSTER_QUERY "$FIP"
+  if holds; then say "$FIP is already on $DEV"; else run ip addr add "$FIP/$PREFIX" dev "$DEV"; fi
+  # Tell the neighbours who has the address now, so they do not wait for their ARP caches.
+  command -v arping >/dev/null 2>&1 && run arping -U -c 3 -I "$DEV" "$FIP" >/dev/null 2>&1 || true
+  run systemctl start "$SERVICE"
+  say "this node is the primary. Point the other replicas at $FIP if they do not already (DNS_CLUSTER_QUERY)."
+}
+
+# On the old primary, later: come back as a replica of the new one.
+cmd_replica() {
+  [ $# -ge 1 ] || die "usage: svmm-promote replica <address of this node> [<primary address>]"
+  own=$1
+  primary=${2:-$FIP}
+  [ -n "$primary" ] || die "the address of the primary is missing (FLOATING_IP or the second argument)"
+  [ -z "$FIP" ] || ! holds || die "this machine still holds $FIP: run 'svmm-promote release' first"
+  confirm "Make this node a replica of $primary (node name replica@$own)?"
+  service_active && run systemctl stop "$SERVICE"
+  conf_set NODE_ROLE replica
+  conf_set NODE_NAME "replica@$own"
+  conf_set SERVER_IP "$primary"
+  conf_set_if_present DNS_CLUSTER_QUERY "$primary"
+  run systemctl start "$SERVICE"
+  say "this node follows $primary as a replica."
+}
+
+case $CMD in
+  status) cmd_status ;;
+  release) cmd_release ;;
+  take) cmd_take ;;
+  replica) cmd_replica "$@" ;;
+  *) usage 2 ;;
+esac

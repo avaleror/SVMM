@@ -3,7 +3,7 @@ defmodule Svmm.Config do
   Reads configuration from a dotenv-style svmm.conf file.
   The configuration file allows for you to provide configuration in different ways, for different use cases.
 
-  Searches in order: `./svmm.conf`, `/etc/svmm.conf`.
+  Searches in order: `./svmm.conf`, `/etc/svmm/svmm.conf` (the packages), `/etc/svmm.conf`.
   Environment varilables take precedence over the config file, and application environment takes precedence over both.
 
   Falls back to environment variables if no file is found.
@@ -14,7 +14,7 @@ defmodule Svmm.Config do
 
   @default_shards 2
   @default_cluster_size 1
-  @default_grpc_port 50_051
+  @default_grpc_port 1_139
 
   @keys [
     {"NODE_NAME", :node_name},
@@ -26,6 +26,9 @@ defmodule Svmm.Config do
     {"DNS_CLUSTER_QUERY", :dns_cluster_query},
     # Alias of DNS_CLUSTER_QUERY: the address of the primary.
     {"SERVER_IP", :server_ip},
+    # The floating IP of the primary (optional). Moved by the operator (`svmm-promote`), never by SVMM.
+    # See Svmm.FloatingIp.
+    {"FLOATING_IP", :floating_ip},
     {"CLUSTER_SIZE", :cluster_size},
     {"EKV_SHARDS", :ekv_shards},
     {"GRPC_PORT", :grpc_port},
@@ -153,12 +156,44 @@ defmodule Svmm.Config do
       not valid_long_name?(name) and
         "NODE_NAME must be <name>@<ip or fully qualified host>, not #{name}",
       primary_name_problem(role, addr, name),
+      floating_ip_problem(config, role, addr),
       byte_size(cookie) < @min_cookie and
         "ERLANG_COOKIE is required, at least #{@min_cookie} characters (openssl rand -base64 32)",
       is_nil(config["EKV_DATA_DIR"]) and
         "EKV_DATA_DIR is required (for example /var/lib/svmm/ekv)"
     ]
     |> Enum.filter(& &1)
+  end
+
+  # With a floating IP the primary is known by it: replicas and agents follow the address.
+  defp floating_ip_problem(config, role, addr) do
+    raw = config["FLOATING_IP"]
+
+    case floating_ip(config) do
+      nil when raw in [nil, ""] ->
+        false
+
+      nil ->
+        "FLOATING_IP must be an IPv4 or IPv6 address, not #{raw}"
+
+      ip ->
+        role == :primary and addr != nil and addr != ip and
+          "with FLOATING_IP=#{ip}, SERVER_IP (or DNS_CLUSTER_QUERY) must be the same address, not #{addr}"
+    end
+  end
+
+  @doc """
+  The floating IP as text (normalised), or `nil` when none is set or it is not an address.
+  """
+  @spec floating_ip(%{String.t() => String.t() | nil}) :: String.t() | nil
+  def floating_ip(config) do
+    with value when is_binary(value) <- config["FLOATING_IP"],
+         {:ok, ip} <-
+           value |> String.trim() |> String.to_charlist() |> :inet.parse_strict_address() do
+      ip |> :inet.ntoa() |> to_string()
+    else
+      _ -> nil
+    end
   end
 
   defp primary_name_problem(:primary, addr, name) when addr != nil and name != nil do
@@ -273,7 +308,7 @@ defmodule Svmm.Config do
 
   @doc false
   defp config_paths do
-    [Path.expand("svmm.conf"), "/etc/svmm.conf"]
+    [Path.expand("svmm.conf"), "/etc/svmm/svmm.conf", "/etc/svmm.conf"]
   end
 
   @doc """

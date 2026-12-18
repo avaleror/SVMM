@@ -1667,7 +1667,11 @@ defmodule SvmmWeb.VmLive.Show do
               />
             </div>
           </fieldset>
-          <details id="settings-tuning" class="mt-3 rounded-lg border border-base-300 p-3">
+          <details
+            id="settings-tuning"
+            phx-mounted={JS.ignore_attributes(["open"])}
+            class="mt-3 rounded-lg border border-base-300 p-3"
+          >
             <summary class="cursor-pointer font-medium">
               Tuning: pinning, topology, NUMA, huge pages, vhostmd
             </summary>
