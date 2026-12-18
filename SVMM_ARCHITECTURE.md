@@ -620,40 +620,52 @@ Svmm.Hosts.add_host(hostname)   # -> :ok  (cast, async)
 
 ## 10. Supervision Tree Summary
 
+Every node starts the same OTP applications (`svmm_topology`, `svmm`, `svmm_scheduler`, `svmm_grpc`,
+`svmm_web`); each one looks at `NODE_ROLE` and starts processes only for the role. A replica only holds a
+copy of the database, with as little running as possible.
+
 ### Primary node
 
 ```
-Svmm.Supervisor (one_for_one)
+Svmm.Topology.Supervisor (one_for_one)     [svmm_topology]
+  +-- Phoenix.PubSub (name: Svmm.Topology.PubSub)
+
+Svmm.Supervisor (one_for_one)              [svmm]
   +-- Cluster.Supervisor (name: Svmm.ClusterSupervisor)
   +-- Phoenix.PubSub (name: Svmm.PubSub)
   +-- Svmm.Agents.Registry
+  +-- Svmm.Agents.RuntimeTables
+  +-- Svmm.Agents.Commands
+  +-- Svmm.Console
   +-- EKV (name: :svmm_cluster, mode: member)
   +-- DurableServer.Supervisor (name: Svmm.DurableServer.Supervisor)
-      +-- Svmm.Hosts  [started via start_primary_services/0]
+  (after start: admin user bootstrap, Default cluster migration)
 
-SvmmWeb.Supervisor (one_for_one)
+SvmmScheduler.Supervisor (one_for_one)     [svmm_scheduler]
+  +-- SvmmScheduler.Reservations
+
+SvmmGrpc.Supervisor (one_for_one)          [svmm_grpc, independent of Svmm.Supervisor]
+  +-- Svmm.Grpc.CommandDispatcher
+  +-- GRPC.Server.Supervisor (Svmm.Grpc.Endpoint)   [GRPC_ENABLED]
+
+SvmmWeb.Supervisor (one_for_one)           [svmm_web]
   +-- SvmmWeb.Telemetry
   +-- SvmmWeb.Endpoint
-
-SvmmGrpc.Supervisor (one_for_one)          [independent of Svmm.Supervisor]
-  +-- Svmm.Grpc.CommandDispatcher
-  +-- GRPC.Server.Supervisor (Svmm.Grpc.Endpoint)   [primary only, GRPC_ENABLED]
 ```
 
 ### Replica node
 
 ```
-Svmm.Supervisor (one_for_one)
-  +-- Cluster.Supervisor (name: Svmm.ClusterSupervisor)
-  +-- Phoenix.PubSub (name: Svmm.PubSub)
-  +-- Svmm.Agents.Registry
-  +-- EKV (name: :svmm_cluster, mode: observer)
+Svmm.Topology.Supervisor (one_for_one)     [svmm_topology]
+  +-- Phoenix.PubSub (name: Svmm.Topology.PubSub)   [idle; the app does not read NODE_ROLE]
 
-SvmmWeb.Supervisor (one_for_one)
-  [empty — no endpoint on replicas]
+Svmm.Supervisor (one_for_one)              [svmm]
+  +-- Cluster.Supervisor (name: Svmm.ClusterSupervisor)   [finds the primary]
+  +-- EKV (name: :svmm_cluster, mode: observer)           [the copy]
 
-SvmmGrpc.Supervisor (one_for_one)
-  +-- Svmm.Grpc.CommandDispatcher               [no listener on replicas]
+SvmmScheduler.Supervisor   [empty: a replica places nothing]
+SvmmGrpc.Supervisor        [empty: no dispatcher, no listener]
+SvmmWeb.Supervisor         [empty: no endpoint]
 ```
 
 ### How clustering works
@@ -2148,3 +2160,110 @@ Certificates are made by hand for now (`scripts/dev-pki.sh`, openssl only). **No
 ### 21.33 The topology tree and the Networks and Storage pages
 
 Every signed-in LiveView is rendered inside `SvmmWeb.Layouts.shell/1` (the `layout:` of the `:authenticated` live session), which puts `SvmmWeb.TreeComponents.hierarchy_tree/1` (clusters, hosts, VMs) beside the page. The pages keep their own `Layouts.app` header and content, so nothing in them changed. `SvmmWeb.LiveRefresh` (already on every such page) builds the tree with `SvmmWeb.TreeData.build_tree/2` for the signed-in principal (`Scope` limits it to the clusters the user may see), rebuilds it on the same debounced `:reload` that refreshes the page, and marks the current cluster, host or VM from the URL (`handle_params` hook). The console window (`VmLive.Console`) has no tree. Folds and the hidden state live in `localStorage` (`svmm:tree`, colocated hook `.TreeState`). `/networks` (`NetworkLive.Index`, `Svmm.NetworkVisibility`) and `/storage` (`StorageLive.Index`, `Svmm.StorageVisibility`) are read-only pages. **What was tested:** LiveView tests (every page has the tree, selection, refresh on an agent event, a limited user's scope, no tree in the console) and, in a real browser against a local server with two fake agents, the clicks, the folds and their persistence, and the hide toggle; not on the lab yet. Miller columns (cluster, host, VM) are not built.
+
+## 24. Running SVMM over time: upgrades, versions, backup, monitoring (design, not built)
+
+What a real installation needs after day one. Nothing here is built unless it says so; `TODO.md` section 11
+tracks it, and upgrades are the first item of its "Up next" list.
+
+### 24.1 Upgrades between versions (high priority)
+
+The packages (`zypper update`) make upgrades easy to start, so they must be safe:
+
+* **Data version.** EKV holds `topology/meta/data_version`, an integer. Each release that changes how
+  something is stored adds a migration: a numbered, idempotent function that rewrites the old keys. Only a
+  primary runs migrations, at boot, in order, after EKV is up and before the endpoint and the gRPC listener
+  start, and it writes the new version when each one is done. `Svmm.Topology.migrate_default_cluster/0`
+  (a one-off flag today) becomes migration 1.
+* **Refuse what cannot work.** A node whose code is older than the data version refuses to start and says
+  so ("the data was written by a newer SVMM, data version 4; this node understands up to 3"). That stops a
+  replica on old code from being promoted onto new data. A downgrade is a restore of the backup taken before
+  the upgrade, never a reverse migration.
+* **Replicas do not migrate.** They store what the primary writes, so a migration reaches them as ordinary
+  writes. They need code at least as new as the data before they are promoted.
+* **Order.** Back up (24.3), upgrade and restart the primary (it migrates), then the replicas, then the agents
+  host by host (24.2). The package's `%post` restarts the service; it must not run migrations itself.
+* **Tested.** Each migration gets a test that loads the previous version's data and boots; CI keeps one data
+  snapshot per released version.
+
+### 24.2 Agent version strategy
+
+The agent and the server are released separately (the agent 0.5.0 and the server 0.5.1 already differ), so
+the server must always know what a connected agent can do:
+
+* **The contract is `svmm-proto`.** While it is `v0`, every change is additive: new fields, messages and
+  command types only, never a removed or renumbered field. An agent ignores fields it does not know, and
+  answers a command type it does not know with `UNSUPPORTED` (`internal/commands/handler.go`), so an old agent
+  fails safely.
+* **The agent says what it speaks.** Registration already carries `agent_version`. It also gets
+  `proto_version`, the `svmm-proto` tag the agent was built with (additive field, next proto release). The
+  host page and the hosts list show both.
+* **The server checks before it sends.** A table in the server gives each command (and each new field) the
+  first proto version that has it: `clone_vm` v0.7.0, `remove_snapshot_files` v0.8.0, `change_vm_settings`
+  v0.9.0, its `tuning` v0.10.0, and so on. `SvmmScheduler` refuses an action for an agent that is too old with
+  a clear reason ("svma-kvm1 runs agent 0.4.0; changing VM settings needs 0.9.0 or newer"), and the UI hides
+  the action, instead of sending it and getting `UNSUPPORTED` (or, worse, silently losing a field the old
+  agent does not know, such as `tuning` on a v0.9.0 agent).
+* **Supported skew.** A server supports agents of its own minor version and the minor before it. An agent
+  newer than the server is allowed (the server ignores event types it does not know) but shown with a warning.
+  Older agents connect and are shown as "agent too old" with what they cannot do.
+* **Upgrade order.** Servers first, then agents. Restarting an agent does not touch the VMs; it says
+  `goodbye` with `agent_restart`.
+* **Release notes** of each repository list the supported pairs (24.6).
+
+### 24.3 Backup and restore of the control plane
+
+* **Today:** `scripts/BACKUP.sh` copies `EKV_DATA_DIR` with the node stopped.
+* **Online backup.** `EKV.backup/2` uses SQLite's online backup API and works in member and observer mode,
+  so a backup does not need a stopped node. `svmm backup DIR` (a release command calling it through `rpc`)
+  writes one copy of every shard plus a small manifest (SVMM version, data version, node, time).
+* **Take it on a replica** when there is one: the primary keeps serving and the replica does the I/O. Before
+  copying, the replica waits until it is synced (24.4), so the backup holds everything the primary had when
+  the backup started.
+* **Scheduled** by a systemd timer in the package (off by default), with a retention count.
+* **Restore** is documented and tested: put the copy at `EKV_DATA_DIR` of a stopped node and start it as the
+  primary (`EKV_STALE_STARTUP`, §10.3, when needed). CI restores a backup and boots it.
+* **A replica is not a backup.** A mistake on the primary reaches it within seconds.
+
+### 24.4 Is a replica fully synced?
+
+Yes, this can be told, but not through a public EKV function today:
+
+* Every EKV shard numbers the writes of each origin node (`origin_seq`, contiguous per origin). The primary's
+  shard knows the last number it gave (`local_origin_seq`); the replica's shard knows up to which number it
+  has applied every write of that origin without a gap (`local_progress`). Both are in the shard process
+  state, which `EKV.info/1` itself reads with `:sys.get_state/1`.
+* **Synced** means: for every shard, the replica's progress for the primary's origin is at least the number
+  the primary had when asked. Writes keep coming, so the answer is "has everything the primary had at time T".
+* `svmm replica-status` on a replica: per shard, how many writes behind, and "synced as of T" when none.
+  `svmm backup --wait-sync` uses it before copying. The primary's Server page shows each replica's lag.
+* Reading another library's process state is fragile; the accessor should be proposed upstream to EKV
+  (a public `EKV.sync_status/1` or similar) and pinned by a test until then.
+* **Stop, copy, restart** also works: a replica that is stopped and started again catches up by delta sync.
+  If it was away longer than `tombstone_ttl` (7 days) EKV quarantines it and it has to be rebuilt.
+
+### 24.5 Monitoring SVMM itself
+
+* `GET /healthz` on the primary (no token, no data): `ok` when EKV, the gRPC listener and the endpoint are up.
+* Prometheus metrics on the primary (`telemetry_metrics_prometheus`): connected agents, commands by status,
+  command latency, placement refusals by reason, EKV write latency, replica lag (24.4), audit failures.
+* A replica stays minimal: no HTTP. The primary reports its replicas, and `svmm replica-status` runs on the
+  replica itself.
+* Alerts are the monitoring system's job; the docs give example rules (an agent away for more than
+  5 minutes, a replica behind for more than a minute, a command timeout rate).
+
+### 24.6 Testing on real libvirt, scale, and releases
+
+* **Real libvirt in CI.** A scheduled job runs the agent against a real libvirt (nested KVM on a runner, or a
+  lab VM) through the same flows the mocks cover: create, start, settings, tuning, snapshots, clone, delete.
+  Today these runs are done by hand on the lab and recorded in `TODO.md`.
+* **Scale.** The fake agent simulates many hosts and VMs (for example 50 hosts and 2000 VMs) to find where the
+  inventory, PubSub and the LiveViews slow down.
+* **Releases across the four repositories.** A changelog per repository, release notes that list the
+  supported server, agent and proto versions together, and a support policy (which versions get fixes).
+
+### 24.7 Limits per cluster and user
+
+Quotas for VMs, memory and vCPUs per cluster and per user. Today a `power_user` limited to a cluster can fill
+it. Placement (`SvmmScheduler.Placement`) is the place to enforce them, as one more hard filter.
+

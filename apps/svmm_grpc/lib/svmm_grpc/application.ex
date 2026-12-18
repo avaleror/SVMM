@@ -3,8 +3,9 @@ defmodule SvmmGrpc.Application do
   Supervises the gRPC agent transport, independently of the core `:svmm` tree.
 
   A crash or restart here never touches EKV, DurableServer or the agent
-  registry. The command dispatcher runs on every node; the network listener
-  only on the primary, and only when `GRPC_ENABLED` is not false.
+  registry. Nothing runs on a replica: it only holds a copy of the database, with as
+  little as possible running. On a primary the command dispatcher always runs, and the
+  network listener only when `GRPC_ENABLED` is not false.
   """
   use Application
 
@@ -17,11 +18,13 @@ defmodule SvmmGrpc.Application do
 
   @spec children(map()) :: [Supervisor.child_spec() | {module(), term()}]
   def children(config) do
-    [{Svmm.Grpc.CommandDispatcher, []}] ++ listener(config)
+    if Svmm.Config.node_role(config) == :primary,
+      do: [{Svmm.Grpc.CommandDispatcher, []}] ++ listener(config),
+      else: []
   end
 
   defp listener(config) do
-    if Svmm.Config.node_role(config) == :primary and Svmm.Config.grpc_enabled?(config) do
+    if Svmm.Config.grpc_enabled?(config) do
       cred =
         case Svmm.Grpc.TLS.credential(config) do
           {:ok, cred} -> cred

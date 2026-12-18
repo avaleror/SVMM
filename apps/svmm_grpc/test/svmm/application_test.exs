@@ -33,6 +33,11 @@ defmodule SvmmGrpc.ApplicationTest do
     assert opts[:port] == 50_123
   end
 
+  test "a replica runs nothing of the gRPC transport" do
+    assert SvmmGrpc.Application.children(%{"NODE_ROLE" => "replica"}) == []
+    assert {Svmm.Grpc.CommandDispatcher, []} in SvmmGrpc.Application.children(%{})
+  end
+
   defp listener?({GRPC.Server.Supervisor, _}), do: true
   defp listener?(_), do: false
 end
