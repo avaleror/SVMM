@@ -15,7 +15,10 @@ NoNewPrivileges=true
 ProtectSystem=full
 ProtectHome=true
 PrivateTmp=true
+# systemd makes /var/lib/svmm (owner svmm, 0750); the package does not ship it, so it stays
+# outside the read-only snapshot on transactional systems.
 StateDirectory=svmm
+StateDirectoryMode=0750
 WorkingDirectory=/var/lib/svmm
 Environment=HOME=/var/lib/svmm
 Environment=RELEASE_TMP=/var/lib/svmm/tmp

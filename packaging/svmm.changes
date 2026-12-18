@@ -1,0 +1,9 @@
+-------------------------------------------------------------------
+Fri Dec 18 15:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
+
+- Package the SVMM server (0.5.2).
+- A replica runs only clustering and the database copy (no
+  scheduler, no gRPC).
+- Every app reports the package version (SVMM/VERSION).
+- Packaging: %check checks the release version, systemd makes
+  /var/lib/svmm (StateDirectory), add this changelog.

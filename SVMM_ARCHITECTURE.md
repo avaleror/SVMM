@@ -2188,8 +2188,9 @@ The packages (`zypper update`) make upgrades easy to start, so they must be safe
 
 ### 24.2 Agent version strategy
 
-The agent and the server are released separately (the agent 0.5.0 and the server 0.5.1 already differ), so
-the server must always know what a connected agent can do:
+The agent and the server are versioned and released separately (`VERSION` in each repository), each when it
+changed, and an older agent line can get a patch release of its own. Hosts are still upgraded one at a time, and an agent may
+lag behind for a while, so the server must always know what a connected agent can do:
 
 * **The contract is `svmm-proto`.** While it is `v0`, every change is additive: new fields, messages and
   command types only, never a removed or renumbered field. An agent ignores fields it does not know, and
@@ -2204,9 +2205,23 @@ the server must always know what a connected agent can do:
   a clear reason ("svma-kvm1 runs agent 0.4.0; changing VM settings needs 0.9.0 or newer"), and the UI hides
   the action, instead of sending it and getting `UNSUPPORTED` (or, worse, silently losing a field the old
   agent does not know, such as `tuning` on a v0.9.0 agent).
-* **Supported skew.** A server supports agents of its own minor version and the minor before it. An agent
-  newer than the server is allowed (the server ignores event types it does not know) but shown with a warning.
-  Older agents connect and are shown as "agent too old" with what they cannot do.
+* **Supported skew: n and n-1.** A server of minor version n supports agents of n and n-1, tested in CI
+  (24.6). That covers a rolling upgrade, where hosts move one at a time, and hosts that stay one release
+  behind. What happens outside that window:
+  * *Older than n-1:* nothing in the wire contract breaks, because it only grows. The agent connects, its
+    events are read, and the actions it knows work; the actions it does not know are refused by the table above.
+    It is not tested, and the server may stop accepting it once the server needs something the agent never
+    sent (a field a later rule depends on). Shown as "agent too old, unsupported".
+  * *Newer than the server* (agents upgraded first, or a patch of a newer line): allowed with a warning. The
+    server ignores event types it does not know and keeps the stream open (`Svmm.Grpc.AgentServer`, "Ignoring
+    unsupported event type"), and ignores fields it does not know.
+  * *Not covered by the proto version:* a change in meaning without a change in the contract (the same field
+    read differently), the TLS settings of the channel, and the host's libvirt version. These go in the release
+    notes.
+* **Patch releases of an older line.** An agent (or server) line can get a patch from a branch (`release-0.4`)
+  for hosts that cannot move yet. The release workflow points the one OBS package at the newest release it
+  is given, so an older line needs an OBS package or subproject of its own (`home:socon:svmm:0.4`) before its
+  first patch release; otherwise the patch replaces the current version in the repository.
 * **Upgrade order.** Servers first, then agents. Restarting an agent does not touch the VMs; it says
   `goodbye` with `agent_restart`.
 * **Release notes** of each repository list the supported pairs (24.6).

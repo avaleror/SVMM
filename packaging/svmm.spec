@@ -65,6 +65,14 @@ export SVMM_VERSION=%{version}
 export LANG=C.UTF-8
 mix release svmm --path release --overwrite
 
+%check
+# The release and every app carry the package version (SVMM_VERSION), and the release runs.
+test "$(cut -d' ' -f2 release/releases/start_erl.data)" = "%{version}"
+for app in svmm svmm_topology svmm_scheduler svmm_grpc svmm_web; do
+  test -f release/lib/$app-%{version}/ebin/$app.app
+done
+test "$(release/bin/svmm version)" = "svmm %{version}"
+
 %install
 install -d %{buildroot}%{_prefix}/lib/svmm
 cp -a release/. %{buildroot}%{_prefix}/lib/svmm/
@@ -82,7 +90,6 @@ install -D -m 0644 packaging/svmm.service %{buildroot}%{_unitdir}/svmm.service
 install -D -m 0644 packaging/svmm.sysusers %{buildroot}%{_sysusersdir}/svmm.conf
 install -D -m 0640 packaging/svmm.conf %{buildroot}%{_sysconfdir}/svmm/svmm.conf
 install -d -m 0750 %{buildroot}%{_sysconfdir}/svmm/pki
-install -d -m 0750 %{buildroot}%{_localstatedir}/lib/svmm
 install -D -m 0644 packaging/svmm.firewalld.xml %{buildroot}%{_firewalld_dir}/svmm.xml
 install -D -m 0644 packaging/svmm-agent.firewalld.xml %{buildroot}%{_firewalld_dir}/svmm-agent.xml
 install -D -m 0644 packaging/svmm-cluster.firewalld.xml %{buildroot}%{_firewalld_dir}/svmm-cluster.xml
@@ -147,6 +154,5 @@ fi
 %dir %attr(0750,root,svmm) %{_sysconfdir}/svmm
 %config(noreplace) %attr(0640,root,svmm) %{_sysconfdir}/svmm/svmm.conf
 %dir %attr(0750,root,svmm) %{_sysconfdir}/svmm/pki
-%dir %attr(0750,svmm,svmm) %{_localstatedir}/lib/svmm
 
 %changelog

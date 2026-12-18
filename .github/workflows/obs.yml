@@ -19,6 +19,15 @@ jobs:
         with:
           ref: ${{ github.event.release.tag_name }}
           fetch-depth: 0
+      - name: The tag must match VERSION
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          mine="$(cat VERSION)"
+          if [ "$TAG" != "v$mine" ]; then
+            echo "::error::release $TAG but VERSION says v$mine"
+            exit 1
+          fi
       - uses: erlef/setup-beam@v1
         with:
           elixir-version: "1.20.5"
