@@ -45,6 +45,28 @@ defmodule SvmmScheduler.ReservationsTest do
     assert Reservations.totals([hold()], done(1), [%{uuid: "other"}], @now) == %{"h" => 10}
   end
 
+  test "a VM with the same uuid on another agent does not end a hold" do
+    held = Map.put(hold(), :agent_id, "a1")
+
+    assert Reservations.totals([held], done(1), [%{agent_id: "a2", uuid: "vm"}], @now) == %{
+             "h" => 10
+           }
+
+    assert Reservations.totals([held], done(1), [%{agent_id: "a1", uuid: "vm"}], @now) == %{}
+  end
+
+  test "an arity 2 place gets the VMs the holds were pruned with" do
+    me = self()
+
+    assert {:error, :nope} =
+             Reservations.reserve(1, fn totals, vms ->
+               send(me, {:placed, totals, vms})
+               {:error, :nope}
+             end)
+
+    assert_received {:placed, %{}, vms} when is_list(vms)
+  end
+
   test "any hold older than 15 minutes is dropped" do
     pending = fn _ -> %{status: :pending} end
     assert Reservations.totals([hold(age: 15 * 60)], pending, [], @now) == %{"h" => 10}
