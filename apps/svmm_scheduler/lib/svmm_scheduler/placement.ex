@@ -12,7 +12,8 @@ defmodule SvmmScheduler.Placement do
       libvirt connection), so the caller must name it
       (`agent_id`).
 
-  Creating a VM has no owner yet: `choose_host/4` picks the host among the live ones.
+  Creating a VM has no owner yet: `choose_host/4` picks the host among the live ones, with
+  hard filters and a score (`evaluate/4`).
   Anything else is refused by `target/4`.
   """
 
@@ -82,6 +83,117 @@ defmodule SvmmScheduler.Placement do
 
   def target(_action, _params, _pin, _vms), do: {:error, :unknown_action}
 
+  @typedoc "Why `evaluate/4` left a host out, in the order the filters run."
+  @type rejection ::
+          :default_cluster
+          | :other_cluster
+          | :host_offline
+          | :system_connection_required
+          | :architecture
+          | :vhostmd_unavailable
+          | :insufficient_memory
+
+  @typedoc "One host, judged for a new VM. `score` is set only when `result` is `:ok`; the bigger wins."
+  @type verdict :: %{
+          host_uuid: String.t(),
+          agent_id: String.t() | nil,
+          result: :ok | {:rejected, rejection()},
+          score: term() | nil
+        }
+
+  @doc """
+  Judges every host for a VM needing `memory_bytes`: one verdict per host, in the order given.
+
+  The hard filters run in this order and the first that fails is the reason: not in the
+  Default cluster, in the `:cluster_id` asked for, online (a live connection with libvirt
+  working), a system connection when `:needs_system`, an architecture the agent builds, a
+  working vhostmd when `:needs_vhostmd` (unknown counts as working), and room for the memory.
+  A host that passes them all gets a score, `{kvm?, free_bytes, uuid}`: hardware
+  virtualization first, then the most free memory.
+
+  Free memory is host memory minus the memory of every VM defined on it, running or not, and
+  minus `:reserved` (`%{host_uuid => bytes}`, the creates still in flight). Takes the same
+  options as `choose_host/4`, except `:host_uuid` and `:agent_id`.
+  """
+  @spec evaluate(non_neg_integer(), [map()], [map()], keyword()) :: [verdict()]
+  def evaluate(memory_bytes, hosts, vms, opts \\ []) do
+    used = used_memory(vms, Keyword.get(opts, :reserved, %{}))
+
+    ctx = %{
+      memory_bytes: memory_bytes,
+      cluster_id: Keyword.get(opts, :cluster_id),
+      needs_system: Keyword.get(opts, :needs_system, false),
+      needs_vhostmd: Keyword.get(opts, :needs_vhostmd, false),
+      default_cluster: default_cluster()
+    }
+
+    for host <- hosts, do: verdict(host_context(host, used, ctx))
+  end
+
+  defp host_context(host, used, ctx) do
+    usable = usable_connections(host)
+    system = Enum.filter(usable, &(&1.connection_type == :system))
+    conn = if ctx.needs_system, do: List.first(system), else: List.first(usable)
+
+    Map.merge(ctx, %{
+      host: host,
+      usable: usable,
+      conn: conn,
+      free: free_memory(host, used)
+    })
+  end
+
+  defp verdict(c) do
+    result = Enum.find_value(filters(), :ok, &rejection(&1.(c)))
+
+    %{
+      host_uuid: c.host.uuid,
+      agent_id: c.conn && c.conn.agent_id,
+      result: result,
+      score: if(result == :ok, do: score(c))
+    }
+  end
+
+  defp rejection(:ok), do: nil
+  defp rejection({:rejected, _} = r), do: r
+
+  # The hard filters, in the order they are checked. Each takes the host context and says
+  # `:ok` or why not.
+  defp filters do
+    [
+      &not_default_cluster/1,
+      &in_cluster/1,
+      &online/1,
+      &system_connection/1,
+      &architecture/1,
+      &vhostmd/1,
+      &memory/1
+    ]
+  end
+
+  defp not_default_cluster(%{host: h, default_cluster: d}),
+    do: check(h.cluster_id != d, :default_cluster)
+
+  defp in_cluster(%{cluster_id: nil}), do: :ok
+  defp in_cluster(%{host: h, cluster_id: id}), do: check(h.cluster_id == id, :other_cluster)
+
+  defp online(%{usable: usable}), do: check(usable != [], :host_offline)
+
+  defp system_connection(%{conn: conn}), do: check(conn != nil, :system_connection_required)
+
+  defp architecture(%{host: h}), do: check(buildable?(h), :architecture)
+
+  defp vhostmd(%{needs_vhostmd: false}), do: :ok
+  defp vhostmd(%{host: h}), do: check(Svmm.Vhostmd.usable?(h), :vhostmd_unavailable)
+
+  defp memory(%{memory_bytes: 0}), do: :ok
+  defp memory(%{memory_bytes: m, free: free}), do: check(free >= m, :insufficient_memory)
+
+  defp check(true, _reason), do: :ok
+  defp check(false, reason), do: {:rejected, reason}
+
+  defp score(c), do: {kvm?(c.host), c.free, c.host.uuid}
+
   @doc """
   Chooses the host and the agent connection that will create a VM needing
   `memory_bytes` (0 when unknown, as for raw XML). `hosts` is
@@ -99,14 +211,15 @@ defmodule SvmmScheduler.Placement do
     * `:needs_system` - the VM pins or reserves host resources (`Svmm.Agents.VmTuning.needs_system?/1`),
       which only a system libvirt connection can do: only system connections are used, and a host
       with a session connection alone is refused (`:system_connection_required`).
+    * `:reserved` - `%{host_uuid => bytes}` held by creates still in flight
+      (`SvmmScheduler.Reservations`), counted as used memory.
 
   The hosts of the Default cluster are never chosen automatically: name the host.
 
-  Without `:host_uuid` the scheduler considers the live hosts whose libvirt works and
-  that can run x86_64 or aarch64 guests (the architectures the agent builds, always for the host's own), and keeps those
-  with room: host memory minus the memory of **all** VMs defined on it, running or
-  not, since a stopped VM will want its memory again. It prefers hosts with hardware
-  virtualization, then the one with the most free memory.
+  Without `:host_uuid` the scheduler runs `evaluate/4` and takes the passing host with the
+  best score. When none passes it says why: `:insufficient_memory` when some host only lacks
+  room, `{:vhostmd_unavailable, text}` when some only lacks vhostmd, `:system_connection_required`
+  when a session connection would have done, and `:no_host_available` otherwise.
 
   The connection used is the live one with libvirt working, a system connection
   first.
@@ -121,12 +234,55 @@ defmodule SvmmScheduler.Placement do
              | :system_connection_required
              | {:vhostmd_unavailable, String.t()}}
   def choose_host(memory_bytes, hosts, vms, opts \\ []) do
-    system? = Keyword.get(opts, :needs_system, false)
-    result = choose(memory_bytes, system_only(hosts, system?), vms, opts)
+    case Keyword.get(opts, :host_uuid) do
+      uuid when is_binary(uuid) and uuid != "" -> named_host(uuid, hosts, opts)
+      _ -> automatic_host(memory_bytes, hosts, vms, opts)
+    end
+  end
 
-    # Say why, when the hosts are there but only with a session connection.
-    if system? and result in [{:error, :host_offline}, {:error, :no_host_available}] and
-         match?({:ok, _}, choose(memory_bytes, hosts, vms, opts)),
+  defp automatic_host(memory_bytes, hosts, vms, opts) do
+    verdicts = evaluate(memory_bytes, hosts, vms, opts)
+
+    case Enum.filter(verdicts, &(&1.result == :ok)) do
+      [] ->
+        no_host(verdicts, memory_bytes, hosts, vms, opts)
+
+      ok ->
+        best = Enum.max_by(ok, & &1.score)
+        {:ok, %{host_uuid: best.host_uuid, agent_id: best.agent_id}}
+    end
+  end
+
+  defp no_host(verdicts, memory_bytes, hosts, vms, opts) do
+    reasons = MapSet.new(verdicts, fn %{result: {:rejected, r}} -> r end)
+
+    cond do
+      :insufficient_memory in reasons ->
+        {:error, :insufficient_memory}
+
+      :vhostmd_unavailable in reasons ->
+        {:error, {:vhostmd_unavailable, "No host has a working vhostmd."}}
+
+      # Say why, when a host would do but only with its session connection.
+      :system_connection_required in reasons and
+          match?(
+            {:ok, _},
+            automatic_host(memory_bytes, hosts, vms, Keyword.put(opts, :needs_system, false))
+          ) ->
+        {:error, :system_connection_required}
+
+      true ->
+        {:error, :no_host_available}
+    end
+  end
+
+  defp named_host(uuid, hosts, opts) do
+    system? = Keyword.get(opts, :needs_system, false)
+    result = explicit_host(uuid, system_only(hosts, system?), opts)
+
+    # Say why, when the host is there but only with a session connection.
+    if system? and result == {:error, :host_offline} and
+         match?({:ok, _}, explicit_host(uuid, hosts, opts)),
        do: {:error, :system_connection_required},
        else: result
   end
@@ -138,71 +294,13 @@ defmodule SvmmScheduler.Placement do
 
   defp system_only(hosts, _), do: hosts
 
-  defp choose(memory_bytes, hosts, vms, opts) do
-    case Keyword.get(opts, :host_uuid) do
-      uuid when is_binary(uuid) and uuid != "" ->
-        explicit_host(
-          uuid,
-          hosts,
-          Keyword.get(opts, :agent_id),
-          Keyword.get(opts, :needs_vhostmd, false)
-        )
-
-      _ ->
-        automatic_host(
-          memory_bytes,
-          hosts,
-          vms,
-          Keyword.get(opts, :cluster_id),
-          Keyword.get(opts, :needs_vhostmd, false)
-        )
-    end
-  end
-
-  defp explicit_host(uuid, hosts, agent_id, vhostmd?) do
+  defp explicit_host(uuid, hosts, opts) do
     with %{} = host <- Enum.find(hosts, &(&1.uuid == uuid)) || {:error, :host_not_found},
-         :ok <- vhostmd_ok(host, vhostmd?),
-         %{agent_id: agent_id} <- usable_connection(host, agent_id) || {:error, :host_offline} do
+         :ok <- vhostmd_ok(host, Keyword.get(opts, :needs_vhostmd, false)),
+         %{agent_id: agent_id} <-
+           usable_connection(host, Keyword.get(opts, :agent_id)) || {:error, :host_offline} do
       {:ok, %{host_uuid: uuid, agent_id: agent_id}}
     end
-  end
-
-  defp automatic_host(memory_bytes, hosts, vms, cluster_id, vhostmd?) do
-    used =
-      Enum.reduce(
-        vms,
-        %{},
-        &Map.update(&2, &1.host_uuid, &1.memory_bytes, fn n -> n + &1.memory_bytes end)
-      )
-
-    capable = capable_hosts(hosts, used, cluster_id)
-    candidates = Enum.filter(capable, &(not vhostmd? or Svmm.Vhostmd.usable?(&1.host)))
-    fitting = Enum.filter(candidates, &(memory_bytes == 0 or &1.free >= memory_bytes))
-
-    choose(candidates, fitting, vhostmd? and capable != [])
-  end
-
-  defp capable_hosts(hosts, used, cluster_id) do
-    for host <- hosts,
-        host.cluster_id != default_cluster(),
-        cluster_id == nil or host.cluster_id == cluster_id,
-        conn = usable_connection(host),
-        conn != nil,
-        buildable?(host) do
-      %{host: host, conn: conn, free: free_memory(host, used)}
-    end
-  end
-
-  # `vhostmd_only?`: there are capable hosts, but none has a working vhostmd.
-  defp choose([], _fitting, true),
-    do: {:error, {:vhostmd_unavailable, "No host has a working vhostmd."}}
-
-  defp choose([], _fitting, false), do: {:error, :no_host_available}
-  defp choose(_candidates, [], _vhostmd_only?), do: {:error, :insufficient_memory}
-
-  defp choose(_candidates, fitting, _vhostmd_only?) do
-    best = Enum.max_by(fitting, &{kvm?(&1.host), &1.free, &1.host.uuid})
-    {:ok, %{host_uuid: best.host.uuid, agent_id: best.conn.agent_id}}
   end
 
   defp vhostmd_ok(_host, false), do: :ok
@@ -219,7 +317,7 @@ defmodule SvmmScheduler.Placement do
   defp default_cluster, do: Svmm.Topology.default_cluster_id()
 
   # The connection the caller named, when it is usable; otherwise the best one.
-  defp usable_connection(host, nil), do: usable_connection(host)
+  defp usable_connection(host, nil), do: List.first(usable_connections(host))
 
   defp usable_connection(host, agent_id),
     do:
@@ -228,11 +326,17 @@ defmodule SvmmScheduler.Placement do
         &(&1.agent_id == agent_id and &1.alive? and &1.libvirt_status == :ok)
       )
 
-  defp usable_connection(host) do
+  # The live connections with libvirt working, the system ones first.
+  defp usable_connections(host) do
     host.connections
     |> Enum.filter(&(&1.alive? and &1.libvirt_status == :ok))
     |> Enum.sort_by(&{&1.connection_type != :system, &1.agent_id})
-    |> List.first()
+  end
+
+  defp used_memory(vms, reserved) do
+    Enum.reduce(vms, reserved, fn vm, acc ->
+      Map.update(acc, vm.host_uuid, vm.memory_bytes, &(&1 + vm.memory_bytes))
+    end)
   end
 
   defp free_memory(%{memory_bytes: total, uuid: uuid}, used),
