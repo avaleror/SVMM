@@ -8,7 +8,8 @@ import Config
 # The block below contains prod specific runtime configuration.
 
 # Settings come from the OS environment first, then from svmm.conf (searched in
-# ./svmm.conf, then /etc/svmm.conf, the same order and format as Svmm.Config).
+# ./svmm.conf, then /etc/svmm/svmm.conf (the packages), then /etc/svmm.conf, the same order and
+# format as Svmm.Config).
 # Anything set in neither place keeps the default of the current environment:
 # dev and test need no secret or host, prod requires SECRET_KEY_BASE.
 # The file is not read in the test environment, so tests do not depend on the
@@ -16,7 +17,10 @@ import Config
 file_config =
   with true <- config_env() != :test,
        path when is_binary(path) <-
-         Enum.find([Path.expand("svmm.conf"), "/etc/svmm.conf"], &File.exists?/1) do
+         Enum.find(
+           [Path.expand("svmm.conf"), "/etc/svmm/svmm.conf", "/etc/svmm.conf"],
+           &File.exists?/1
+         ) do
     path
     |> File.read!()
     |> String.split("\n")

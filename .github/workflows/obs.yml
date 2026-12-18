@@ -1,0 +1,46 @@
+# Builds the packages on https://build.opensuse.org (project home:socon:svmm, package svmm)
+# every time a release is published:
+#   1. makes svmm-bundle.tar.gz (the production dependencies and the compiled web assets, since
+#      OBS builds have no network) and attaches it to the release,
+#   2. moves the branch "obs-release" to the release's tag (packaging/_service builds it),
+#   3. asks OBS to run its services.
+# Needs the repository secret OBS_TOKEN (osc token --create --operation runservice ...).
+name: obs
+on:
+  release:
+    types: [published]
+permissions:
+  contents: write
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          fetch-depth: 0
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: "1.20"
+          otp-version: "29"
+      - name: Fetch the production dependencies
+        run: MIX_ENV=prod mix deps.get --only prod
+      - name: Build the web assets
+        run: |
+          MIX_ENV=prod mix assets.setup
+          cd apps/svmm_web && MIX_ENV=prod mix assets.deploy
+      - name: Pack the bundle
+        run: tar -czf svmm-bundle.tar.gz deps apps/svmm_web/priv/static
+      - name: Attach it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" svmm-bundle.tar.gz --clobber
+      - name: Point obs-release at the release
+        run: git push --force origin "HEAD:refs/heads/obs-release"
+      - name: Ask OBS to build it
+        env:
+          OBS_TOKEN: ${{ secrets.OBS_TOKEN }}
+        run: |
+          curl --fail-with-body -sS -X POST \
+            -H "Authorization: Token ${OBS_TOKEN}" \
+            "https://api.opensuse.org/trigger/runservice?project=home:socon:svmm&package=svmm"

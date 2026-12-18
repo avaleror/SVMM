@@ -1,0 +1,137 @@
+#
+# spec file for package svmm
+#
+# Copyright (c) 2026 the SVMM authors
+# Licensed under the Apache License, Version 2.0.
+#
+
+# The release carries its own Erlang runtime (ERTS), so the installed Erlang is not needed.
+%global debug_package %{nil}
+%global __os_install_post %{nil}
+%global _firewalld_dir %{_prefix}/lib/firewalld/services
+
+Name:           svmm
+Version:        0.5.0
+Release:        0
+Summary:        Simple Virtual Machine Manager: control plane for libvirt hosts
+License:        Apache-2.0
+URL:            https://github.com/virtmm/SVMM
+Source0:        %{name}-%{version}.tar.gz
+# The Hex and Git dependencies and the compiled web assets, made by the GitHub workflow
+# (.github/workflows/obs.yml) and fetched by the download_url service: OBS builds have no network.
+Source1:        svmm-bundle.tar.gz
+BuildRequires:  elixir >= 1.20
+BuildRequires:  elixir-hex
+BuildRequires:  erlang >= 28
+BuildRequires:  erlang-rebar3
+BuildRequires:  gcc
+BuildRequires:  git-core
+BuildRequires:  make
+BuildRequires:  systemd-rpm-macros
+%sysusers_requires
+%{?systemd_requires}
+Requires:       iproute2
+Requires:       openssl
+Recommends:     firewalld
+Recommends:     iputils
+Recommends:     vhostmd
+Suggests:       svmm-agent
+
+%description
+SVMM manages virtual machines on libvirt hosts. This is the control plane: the web UI and
+REST API, the scheduler and the topology store, and the gRPC channel the SVMM agents
+(package svmm-agent) connect to. It is one Elixir release that includes its Erlang
+runtime. A primary and its replicas run the same package; failover is manual.
+
+After installing: edit /etc/svmm/svmm.conf (SERVER_IP is required), make the certificates with
+svmm-pki, then start the service with: systemctl enable --now svmm
+
+%prep
+%autosetup -p1
+tar xzf %{SOURCE1}
+test -d deps && test -d apps/svmm_web/priv/static/assets
+
+%build
+export MIX_ENV=prod
+export HEX_OFFLINE=1
+export MIX_REBAR3=%{_bindir}/rebar3
+export EKV_BUILD=1
+export SVMM_VERSION=%{version}
+export LANG=C.UTF-8
+mix release svmm --path release --overwrite
+
+%install
+install -d %{buildroot}%{_prefix}/lib/svmm
+cp -a release/. %{buildroot}%{_prefix}/lib/svmm/
+# A cookie made at build time would be the same on every installation: %%post makes one.
+rm -f %{buildroot}%{_prefix}/lib/svmm/releases/COOKIE
+install -d %{buildroot}%{_bindir}
+cat > %{buildroot}%{_bindir}/svmm <<'WRAP'
+#!/bin/sh
+exec /usr/lib/svmm/bin/svmm "$@"
+WRAP
+chmod 0755 %{buildroot}%{_bindir}/svmm
+install -m 0755 scripts/svmm-promote %{buildroot}%{_bindir}/svmm-promote
+install -m 0755 scripts/dev-pki.sh %{buildroot}%{_bindir}/svmm-pki
+install -D -m 0644 packaging/svmm.service %{buildroot}%{_unitdir}/svmm.service
+install -D -m 0644 packaging/svmm.sysusers %{buildroot}%{_sysusersdir}/svmm.conf
+install -D -m 0640 packaging/svmm.conf %{buildroot}%{_sysconfdir}/svmm/svmm.conf
+install -d -m 0750 %{buildroot}%{_sysconfdir}/svmm/pki
+install -d -m 0750 %{buildroot}%{_localstatedir}/lib/svmm
+install -D -m 0644 packaging/svmm.firewalld.xml %{buildroot}%{_firewalld_dir}/svmm.xml
+install -D -m 0644 packaging/svmm-agent.firewalld.xml %{buildroot}%{_firewalld_dir}/svmm-agent.xml
+install -D -m 0644 packaging/svmm-cluster.firewalld.xml %{buildroot}%{_firewalld_dir}/svmm-cluster.xml
+
+%pre -f svmm.pre
+%service_add_pre svmm.service
+
+%post
+%service_add_post svmm.service
+conf=%{_sysconfdir}/svmm/svmm.conf
+# Secrets are made once, on the first install; the file is never replaced afterwards.
+if [ "$1" -eq 1 ] && [ -f "$conf" ]; then
+  umask 077
+  grep -q '^SECRET_KEY_BASE=' "$conf" || printf 'SECRET_KEY_BASE=%%s\n' "$(openssl rand -base64 64 | tr -d '\n')" >> "$conf"
+  grep -q '^ERLANG_COOKIE=' "$conf" || printf 'ERLANG_COOKIE=%%s\n' "$(openssl rand -hex 32)" >> "$conf"
+  chown root:svmm "$conf"; chmod 0640 "$conf"
+fi
+# Web UI and agent channel are opened in the default zone of a running firewalld. The cluster
+# service (svmm-cluster, for a replica) is only defined: the operator opens it, for the other
+# node only. Nothing else about the firewall is changed.
+if [ "$1" -eq 1 ] && command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+  firewall-cmd --reload >/dev/null 2>&1 || :
+  for s in svmm svmm-agent; do
+    firewall-cmd --permanent --add-service=$s >/dev/null 2>&1 || :
+    firewall-cmd --add-service=$s >/dev/null 2>&1 || :
+  done
+fi
+
+%preun
+%service_del_preun svmm.service
+
+%postun
+%service_del_postun svmm.service
+if [ "$1" -eq 0 ] && command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+  for s in svmm svmm-agent svmm-cluster; do
+    firewall-cmd --permanent --remove-service=$s >/dev/null 2>&1 || :
+  done
+fi
+
+%files
+%license LICENSE
+%doc README.md
+%{_bindir}/svmm
+%{_bindir}/svmm-promote
+%{_bindir}/svmm-pki
+%{_prefix}/lib/svmm
+%{_unitdir}/svmm.service
+%{_sysusersdir}/svmm.conf
+%{_firewalld_dir}/svmm.xml
+%{_firewalld_dir}/svmm-agent.xml
+%{_firewalld_dir}/svmm-cluster.xml
+%dir %attr(0750,root,svmm) %{_sysconfdir}/svmm
+%config(noreplace) %attr(0640,root,svmm) %{_sysconfdir}/svmm/svmm.conf
+%dir %attr(0750,root,svmm) %{_sysconfdir}/svmm/pki
+%dir %attr(0750,svmm,svmm) %{_localstatedir}/lib/svmm
+
+%changelog

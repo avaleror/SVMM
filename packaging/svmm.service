@@ -1,0 +1,30 @@
+[Unit]
+Description=SVMM: Simple Virtual Machine Manager (control plane)
+Documentation=https://github.com/virtmm/SVMM/wiki
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=svmm
+Group=svmm
+# Ports 80 and 443 without root.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+StateDirectory=svmm
+WorkingDirectory=/var/lib/svmm
+Environment=HOME=/var/lib/svmm
+Environment=RELEASE_TMP=/var/lib/svmm/tmp
+# The settings are read from /etc/svmm/svmm.conf by the application and by the release scripts.
+ExecStart=/usr/lib/svmm/bin/svmm start
+ExecStop=/usr/lib/svmm/bin/svmm stop
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

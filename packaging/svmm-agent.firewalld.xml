@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<service>
+  <short>SVMM agents</short>
+  <description>The channel the SVMM agents on the compute nodes connect to (gRPC, mutual TLS).</description>
+  <port protocol="tcp" port="1139"/>
+</service>

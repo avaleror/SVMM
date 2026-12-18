@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<service>
+  <short>SVMM web UI</short>
+  <description>The SVMM web interface and REST API: HTTP (redirected to HTTPS) and HTTPS.</description>
+  <port protocol="tcp" port="80"/>
+  <port protocol="tcp" port="443"/>
+</service>
