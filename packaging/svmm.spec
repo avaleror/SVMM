@@ -98,8 +98,14 @@ conf=%{_sysconfdir}/svmm/svmm.conf
 # Secrets are made once, on the first install; the file is never replaced afterwards.
 if [ "$1" -eq 1 ] && [ -f "$conf" ]; then
   umask 077
-  grep -q '^SECRET_KEY_BASE=' "$conf" || printf 'SECRET_KEY_BASE=%%s\n' "$(openssl rand -base64 64 | tr -d '\n')" >> "$conf"
-  grep -q '^ERLANG_COOKIE=' "$conf" || printf 'ERLANG_COOKIE=%%s\n' "$(openssl rand -hex 32)" >> "$conf"
+  if ! grep -q '^SECRET_KEY_BASE=' "$conf"; then
+    key=$(head -c 64 /dev/urandom | base64 | tr -d '\n=' | tr '+/' '-_')
+    [ -n "$key" ] && printf 'SECRET_KEY_BASE=%%s\n' "$key" >> "$conf"
+  fi
+  if ! grep -q '^ERLANG_COOKIE=' "$conf"; then
+    cookie=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+    [ -n "$cookie" ] && printf 'ERLANG_COOKIE=%%s\n' "$cookie" >> "$conf"
+  fi
   chown root:svmm "$conf"; chmod 0640 "$conf"
 fi
 # Web UI and agent channel are opened in the default zone of a running firewalld. The cluster
@@ -133,6 +139,8 @@ fi
 %{_prefix}/lib/svmm
 %{_unitdir}/svmm.service
 %{_sysusersdir}/svmm.conf
+%dir %{_prefix}/lib/firewalld
+%dir %{_firewalld_dir}
 %{_firewalld_dir}/svmm.xml
 %{_firewalld_dir}/svmm-agent.xml
 %{_firewalld_dir}/svmm-cluster.xml

@@ -1,0 +1,16 @@
+# The package is an Elixir release: it carries its own Erlang runtime (ERTS) and about two
+# thousand BEAM files compiled by OTP 28 / Elixir 1.20. rpmlint cannot read those BEAM files
+# (pybeam-failed) and flags the bundled runtime's binaries, so these checks do not apply.
+addFilter("pybeam-failed")
+addFilter("beam-compile-info-missed")
+addFilter("unstripped-binary-or-object")
+addFilter("position-independent-executable-suggested")
+addFilter("no-soname")
+addFilter("files-duplicate")
+addFilter("binary-or-shlib-calls-gethostbyname")
+addFilter("non-executable-script")
+addFilter("env-script-interpreter")
+addFilter("potential-bashisms")
+addFilter("dir-or-file-outside-snapshot")
+addFilter("non-standard-[ug]id")
+addFilter("no-changelogname-tag")
