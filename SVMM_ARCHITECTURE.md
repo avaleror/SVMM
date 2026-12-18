@@ -1904,7 +1904,7 @@ Permissions are those of `Svmm.Auth.Policy`: `view` is any role, `operate` is `p
 | `GET /api/v1/workloads` | view | Workloads the caller can see; filters `cluster_id`, `managed_by`, `phase` |
 | `GET /api/v1/workloads/:id` | view | One workload: `spec`, `status`, `generation`; `ETag: "<generation>"` |
 | `PUT /api/v1/workloads/:id` | operate | Create (`If-None-Match: *`) or replace (`If-Match: "<generation>"`) the spec |
-| `DELETE /api/v1/workloads/:id` | operate | Removes the workload; `remove_storage` as in `DELETE /vms`, default false |
+| `DELETE /api/v1/workloads/:id` | operate | Removes the workload; `remove_storage` as in `DELETE /vms`, default false; honours `If-Match` |
 | `POST /api/v1/vms/:agent_id/:uuid/workload` | operate | Turns an existing managed VM into a workload (adopt, §23.9) |
 
 `:id` is the VM uuid, lower case 8-4-4-4-12. It is the identity for the life of the workload, also after a
@@ -1922,7 +1922,7 @@ The fields of `POST /vms` `vm` (name, memory_mib, vcpus, firmware, network, disk
 * `failover`: `none` (default), `on_goodbye`, `on_loss`; `restart_grace` in seconds (default 300).
 * `power`: `running` or `stopped`, the desired power at creation. A stop from the UI or CLI later is kept.
 * `orphan`: what the reconciler does when gitops drops the workload, `enforce` (keep it from starting) or
-  `strict` (delete the VM; its disks are always kept). Default from the cluster.
+  `strict` (delete the VM and its disks, as answered in #4). Default from the cluster.
 * `cloud_init`: `user_data`, `meta_data`, `network_config`; the agent builds the seed ISO (TODO, "Cloud-init
   install"). Never stored in the domain XML (TODO, "Never persist secrets").
 * `managed_by`: free text set by the writer, for example `gitops:<repo_id>`. A PUT whose `managed_by`
@@ -1945,7 +1945,10 @@ Written only by the reconciler:
 #### Concurrency
 
 Every PUT raises `generation`. `If-Match` with an older one gets 412; a create on an id that exists gets 412
-with `If-None-Match: *`. Placement holds memory for in-flight creates (§23.3 reservations), so two workloads
+with `If-None-Match: *`. A `DELETE` with `If-Match` on an older generation gets 412 too, so a writer that read
+the workload before someone else changed or took it over does not remove it; gitops always sends it when it
+prunes. The `ETag` names the spec generation only: the reconciler changes `status` without changing it, so a
+`GET` never answers 304 and a reader that wants fresh status reads again. Placement holds memory for in-flight creates (§23.3 reservations), so two workloads
 placed at once do not land on the same last gigabytes.
 
 #### Errors
