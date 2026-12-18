@@ -1897,7 +1897,9 @@ changes `/api/v1/vms`: a workload points at its VM by uuid, and the VM routes ke
 
 #### Routes
 
-| Route | Role | What it does |
+Permissions are those of `Svmm.Auth.Policy`: `view` is any role, `operate` is `power_user` or `admin`.
+
+| Route | Permission | What it does |
 |---|---|---|
 | `GET /api/v1/workloads` | view | Workloads the caller can see; filters `cluster_id`, `managed_by`, `phase` |
 | `GET /api/v1/workloads/:id` | view | One workload: `spec`, `status`, `generation`; `ETag: "<generation>"` |
@@ -1906,7 +1908,9 @@ changes `/api/v1/vms`: a workload points at its VM by uuid, and the VM routes ke
 | `POST /api/v1/vms/:agent_id/:uuid/workload` | operate | Turns an existing managed VM into a workload (adopt, §23.9) |
 
 `:id` is the VM uuid, lower case 8-4-4-4-12. It is the identity for the life of the workload, also after a
-failover: the reconciler creates the VM with that uuid (S1).
+failover: the reconciler creates the VM with that uuid (`VmSpec.uuid`, proto v0.4.0). v1 covers workloads of
+**one replica**, so one workload is one VM. Workloads with several replicas (§23.1) need one uuid per replica
+and a workload id of their own; they are not part of v1.
 
 #### Spec
 
@@ -1919,7 +1923,8 @@ The fields of `POST /vms` `vm` (name, memory_mib, vcpus, firmware, network, disk
 * `power`: `running` or `stopped`, the desired power at creation. A stop from the UI or CLI later is kept.
 * `orphan`: what the reconciler does when gitops drops the workload, `enforce` (keep it from starting) or
   `strict` (delete the VM; its disks are always kept). Default from the cluster.
-* `cloud_init`: `user_data`, `meta_data`, `network_config`; the agent builds the seed (S4).
+* `cloud_init`: `user_data`, `meta_data`, `network_config`; the agent builds the seed ISO (TODO, "Cloud-init
+  install"). Never stored in the domain XML (TODO, "Never persist secrets").
 * `managed_by`: free text set by the writer, for example `gitops:<repo_id>`. A PUT whose `managed_by`
   differs from the stored one is refused (409 `managed_elsewhere`) unless `force=true`, so two writers do not fight.
 
