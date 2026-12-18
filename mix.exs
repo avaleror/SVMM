@@ -4,8 +4,10 @@ defmodule Svmm.Umbrella.MixProject do
   def project do
     [
       apps_path: "apps",
-      # The packages set SVMM_VERSION to the release tag.
-      version: System.get_env("SVMM_VERSION", "0.1.0"),
+      # One version for the release and every app: VERSION, or SVMM_VERSION (the packages set it
+      # to the release tag).
+      version:
+        System.get_env("SVMM_VERSION") || String.trim(File.read!(Path.expand("VERSION", __DIR__))),
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       aliases: aliases(),

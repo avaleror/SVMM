@@ -4,7 +4,10 @@ defmodule SvmmTopology.MixProject do
   def project do
     [
       app: :svmm_topology,
-      version: "0.3.0",
+      # The version of every app is SVMM/VERSION (the packages set SVMM_VERSION to the tag).
+      version:
+        System.get_env("SVMM_VERSION") ||
+          String.trim(File.read!(Path.expand("../../VERSION", __DIR__))),
       build_path: "../../_build",
       config_path: "../../config/config.exs",
       deps_path: "../../deps",

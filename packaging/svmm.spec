@@ -11,7 +11,7 @@
 %global _firewalld_dir %{_prefix}/lib/firewalld/services
 
 Name:           svmm
-Version:        0.5.0
+Version:        0.5.2
 Release:        0
 Summary:        Simple Virtual Machine Manager: control plane for libvirt hosts
 License:        Apache-2.0
