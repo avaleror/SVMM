@@ -9,6 +9,8 @@ Fri Dec 18 17:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
   * removing the package also takes the firewall services out of
     the running firewall
   * the release uses UTF-8 file names without a UTF-8 locale (+fnu)
+  * /usr/bin/svmm runs from /: `sudo -u svmm svmm rpc` crashed in a
+    folder the svmm user cannot read
 
 -------------------------------------------------------------------
 Fri Dec 18 15:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>

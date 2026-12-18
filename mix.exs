@@ -73,8 +73,9 @@ defmodule Svmm.Umbrella.MixProject do
   # and cannot be accessed from applications inside the apps/ folder.
   defp aliases do
     [
-      # run `mix setup` in all child apps
-      setup: ["cmd mix setup"],
+      # Dependencies of every app first (the apps cannot load without them), then the web assets.
+      # `cmd mix setup` in every app failed on a fresh clone: three apps have no setup alias.
+      setup: ["deps.get", "cmd --app svmm_web mix do assets.setup + assets.build"],
       precommit: [
         "compile --warnings-as-errors",
         "deps.unlock --unused",

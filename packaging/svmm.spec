@@ -84,6 +84,9 @@ rm -f %{buildroot}%{_prefix}/lib/svmm/releases/COOKIE
 install -d %{buildroot}%{_bindir}
 cat > %{buildroot}%{_bindir}/svmm <<'WRAP'
 #!/bin/sh
+# From /: the Erlang VM does not boot in a folder its user cannot read (sudo -u svmm from a home
+# folder), and the release scripts would read a ./svmm.conf of the current folder.
+cd / || exit 1
 exec /usr/lib/svmm/bin/svmm "$@"
 WRAP
 chmod 0755 %{buildroot}%{_bindir}/svmm
