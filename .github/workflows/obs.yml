@@ -21,8 +21,8 @@ jobs:
           fetch-depth: 0
       - uses: erlef/setup-beam@v1
         with:
-          elixir-version: "1.20"
-          otp-version: "29"
+          elixir-version: "1.20.5"
+          otp-version: "28.5"
       - name: Fetch the production dependencies
         run: MIX_ENV=prod mix deps.get --only prod
       - name: Build the web assets
