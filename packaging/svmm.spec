@@ -28,8 +28,9 @@ BuildRequires:  gcc
 BuildRequires:  git-core
 BuildRequires:  make
 BuildRequires:  systemd-rpm-macros
-%sysusers_requires
+%{?sysusers_requires}
 %{?systemd_requires}
+Requires(pre):  shadow
 Requires:       iproute2
 Requires:       openssl
 Recommends:     firewalld
@@ -53,6 +54,10 @@ test -d deps && test -d apps/svmm_web/priv/static/assets
 
 %build
 export MIX_ENV=prod
+# Mix finds Hex only as an archive; the elixir-hex package ships it as an Elixir library.
+export MIX_HOME=$PWD/.mix
+mkdir -p "$MIX_HOME/archives/hex"
+ln -sfn %{_prefix}/lib/elixir/lib/hex "$MIX_HOME/archives/hex/hex"
 export HEX_OFFLINE=1
 export MIX_REBAR3=%{_bindir}/rebar3
 export EKV_BUILD=1
@@ -82,7 +87,9 @@ install -D -m 0644 packaging/svmm.firewalld.xml %{buildroot}%{_firewalld_dir}/sv
 install -D -m 0644 packaging/svmm-agent.firewalld.xml %{buildroot}%{_firewalld_dir}/svmm-agent.xml
 install -D -m 0644 packaging/svmm-cluster.firewalld.xml %{buildroot}%{_firewalld_dir}/svmm-cluster.xml
 
-%pre -f svmm.pre
+%pre
+getent group svmm >/dev/null || groupadd -r svmm
+getent passwd svmm >/dev/null || useradd -r -g svmm -d %{_localstatedir}/lib/svmm -s /sbin/nologin -c "SVMM control plane" svmm
 %service_add_pre svmm.service
 
 %post

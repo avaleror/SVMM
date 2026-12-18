@@ -5,6 +5,7 @@
        The version comes from the tag (v0.5.0 -> 0.5.0). -->
   <service name="obs_scm">
     <param name="scm">git</param>
+    <param name="filename">svmm</param>
     <param name="url">https://github.com/virtmm/SVMM.git</param>
     <param name="revision">obs-release</param>
     <param name="versionformat">@PARENT_TAG@</param>
