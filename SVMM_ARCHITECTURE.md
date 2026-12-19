@@ -1929,6 +1929,9 @@ The fields of `POST /vms` `vm` (name, memory_mib, vcpus, firmware, network, disk
   differs from the stored one is refused (409 `managed_elsewhere`) unless `force=true`, so two writers do not fight.
 
 Unknown fields are refused with 422 and the field named (today `VmSpec.normalize/1` drops them).
+`GET` returns the `spec` exactly as the last PUT stored it: the server adds no defaults and normalises no
+value in it. Defaults it applies go in `status`, so a client that compares its file with `spec` sees no change
+when nothing changed.
 
 #### Status
 
