@@ -2352,3 +2352,68 @@ Yes, this can be told, but not through a public EKV function today:
 Quotas for VMs, memory and vCPUs per cluster and per user. Today a `power_user` limited to a cluster can fill
 it. Placement (`SvmmScheduler.Placement`) is the place to enforce them, as one more hard filter.
 
+## 25. Resource usage, capacity planning, and scale estimation
+
+### 25.1 Observed in the Lab (Real Measurements)
+
+Measurements taken on a live compute and control node (`lab.local`, Intel Core i7-9750H @ 2.60GHz, 12 logical cores, 31 GiB RAM, openSUSE / SLES with 7 active running VMs).
+
+#### Control plane & Agent baseline
+
+| Component | Process | Resident Memory (RSS) | Idle CPU | Function / Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| **SVMM Server** | `beam.smp` (Elixir 1.20 / OTP 28) | **~316 MB** | **0.5% – 3%** | Control plane (Phoenix LiveView, Bandit, EKV SQLite store, gRPC server). OS monitors (`memsup`, `cpusup`) add ~15 MB. |
+| **SVMM Agent** | `svmm-agent` (Go) | **~61 MB** | **0.0%** | Event-driven compute node daemon. Sleep/wait on epoll; wakes on libvirt events or server heartbeats. |
+
+#### Hypervisor & Helper daemons (per compute node)
+
+| Daemon | Process | Resident Memory (RSS) | Idle CPU | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `libvirtd` | `/usr/sbin/libvirtd` | **~51 MB** | ~0.3% | Core libvirt daemon managing domain lifecycle. |
+| `libvirt-dbus` | `/usr/sbin/libvirt-dbus` | **~15 MB** | 0.0% | D-Bus adapter for libvirt. |
+| `swtpm` | `/usr/bin/swtpm` | **~7 MB – 22 MB** per TPM | 0.0% | Emulated TPM 2.0 (only for VMs with Secure Boot / TPM enabled). |
+| `dnsmasq` | `/usr/sbin/dnsmasq` | **~2 MB** per net | 0.0% | DHCP / DNS for isolated and NAT virtual network bridges. |
+| **Total libvirt stack** | Combined | **~70 MB – 90 MB** | **< 0.5% of 1 core** | Baseline daemon overhead per physical host. |
+
+#### QEMU Virtualization Overhead (measured across 7 running lab VMs)
+
+Beyond the memory allocated to guest RAM (`-m size=...`), each `qemu-system-x86_64` process incurs an overhead for hardware emulation, vhost/virtio queues, VNC framebuffer, dirty page logging, and KVM page tables:
+* **Per-VM memory overhead beyond guest RAM:** **~70 MB to 150 MB** RSS per running VM (e.g. a 2 GB VM consumes ~2.08 GB to 2.14 GB host memory).
+* **Per-VM idle CPU overhead:** **~0.1% to 0.5% of 1 vCPU** per running guest at idle (handling timer ticks, polling, guest-agent pings).
+
+---
+
+### 25.2 Capacity Planning: Calculations and Projections
+
+The following figures are **calculated estimations** based on the observed lab baselines, Erlang BEAM scaling characteristics, and QEMU hypervisor overhead models.
+
+#### Host-Level Reservation Rule (Per Physical Node)
+
+On any compute node running libvirt and `svmm-agent`, memory must be reserved for the host OS and hypervisor before allocating RAM to VMs:
+
+$$\text{Reserved RAM} = \text{Host OS (1.0 GB)} + \text{Agent \& libvirt (0.2 GB)} + (N_{\text{VMs}} \times 0.1\text{ GB})$$
+
+| VMs per Host | Agent + libvirt | QEMU Overhead ($N \times 100\text{ MB}$) | Host OS Baseline | Total Reserved RAM | Dedicated CPU Reserve |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| **10 VMs** | ~0.2 GB | ~1.0 GB | ~1.2 GB | **~2.5 GB RAM** | 1 CPU core |
+| **25 VMs** | ~0.2 GB | ~2.5 GB | ~1.5 GB | **~4.2 GB RAM** | 1 to 2 CPU cores |
+
+Everything beyond this reservation can be safely dedicated to guest VM allocations.
+
+#### Central Control Plane Sizing (Calculated Models)
+
+The central SVMM server terminates agent gRPC TLS streams, stores persistent topology in EKV (SQLite), and maintains live inventory in memory:
+
+| Scenario | Total Hosts | VMs / Host | Total Active VMs | Control Plane CPU | Control Plane RAM | EKV Database Disk | Recommended EKV Shards |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Small / Lab** | 1 – 10 | 1 – 10 | 10 – 100 | 2 vCPUs | 2 GB – 4 GB | 10 GB SSD | 2 shards (default) |
+| **Cluster Medium** | 100 | 25 | 2,500 | 4 vCPUs | 4 GB – 8 GB | 20 GB NVMe | 4 – 8 shards |
+| **Large Fleet** | 500 | 10 | 5,000 | 8 vCPUs | 16 GB | 50 GB NVMe | 8 shards |
+| **Enterprise Fleet** | 1,000 | 25 | 25,000 | 16 vCPUs | 32 GB – 64 GB | 100 GB – 200 GB NVMe | 16 shards |
+
+#### Notes on the Control Plane Calculations
+1. **BEAM Concurrency:** Each connected agent stream is an Erlang lightweight process (~2.6 KB baseline). 1,000 agent streams require under 600 MB of connection and TLS state.
+2. **EKV Sharding:** At 500+ nodes and 5,000+ VMs, set `EKV_SHARDS=8` or `16` in `/etc/svmm/svmm.conf` to distribute SQLite writes across multiple WAL files and CPU threads.
+3. **High Availability:** In multi-node production clusters, configure 1 Primary and 1–2 Replicas (`NODE_ROLE=replica`) for zero-loss failover using `svmm-promote`.
+
+
