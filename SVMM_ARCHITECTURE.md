@@ -1913,6 +1913,76 @@ reports the host's bridges) and the builder to put the network device first in t
 also needs the iPXE ROMs for QEMU (usually the `ipxe-qemu` package); the agent should report if they are
 missing.
 
+### 23.10 Workloads API v1 (proposed)
+
+The REST contract for §23.1 workloads, so `svmmctl`, the UI and gitops speak to one store. A PUT only
+stores; the reconciler (§23.2) is the only thing that creates, starts, stops or moves a VM. Nothing here
+changes `/api/v1/vms`: a workload points at its VM by uuid, and the VM routes keep working on it.
+
+#### Routes
+
+Permissions are those of `Svmm.Auth.Policy`: `view` is any role, `operate` is `power_user` or `admin`.
+
+| Route | Permission | What it does |
+|---|---|---|
+| `GET /api/v1/workloads` | view | Workloads the caller can see; filters `cluster_id`, `managed_by`, `phase` |
+| `GET /api/v1/workloads/:id` | view | One workload: `spec`, `status`, `generation`; `ETag: "<generation>"` |
+| `PUT /api/v1/workloads/:id` | operate | Create (`If-None-Match: *`) or replace (`If-Match: "<generation>"`) the spec |
+| `DELETE /api/v1/workloads/:id` | operate | Removes the workload; `remove_storage` as in `DELETE /vms`, default false; honours `If-Match` |
+| `POST /api/v1/vms/:agent_id/:uuid/workload` | operate | Turns an existing managed VM into a workload (adopt, §23.9) |
+
+`:id` is the VM uuid, lower case 8-4-4-4-12. It is the identity for the life of the workload, also after a
+failover: the reconciler creates the VM with that uuid (`VmSpec.uuid`, proto v0.4.0). v1 covers workloads of
+**one replica**, so one workload is one VM. Workloads with several replicas (§23.1) need one uuid per replica
+and a workload id of their own; they are not part of v1.
+
+#### Spec
+
+The fields of `POST /vms` `vm` (name, memory_mib, vcpus, firmware, network, disk, source, tuning) plus:
+
+* `placement`: `{"pinned": host_uuid}` or `{"cluster": cluster_id, "host_selector": {...}}`.
+* `lifecycle`: `create` (made once, then left alone), `libvirt-autostart` (pinned only; the agent sets
+  autostart) or `cluster` (the reconciler restarts it, on another host when `failover` allows; §23.4).
+* `failover`: `none` (default), `on_goodbye`, `on_loss`; `restart_grace` in seconds (default 300).
+* `power`: `running` or `stopped`, the desired power at creation. A stop from the UI or CLI later is kept.
+* `orphan`: what the reconciler does when gitops drops the workload, `enforce` (keep it from starting) or
+  `strict` (delete the VM and its disks, as answered in #4). Default from the cluster.
+* `cloud_init`: `user_data`, `meta_data`, `network_config`; the agent builds the seed ISO (TODO, "Cloud-init
+  install"). Never stored in the domain XML (TODO, "Never persist secrets").
+* `managed_by`: free text set by the writer, for example `gitops:<repo_id>`. A PUT whose `managed_by`
+  differs from the stored one is refused (409 `managed_elsewhere`) unless `force=true`, so two writers do not fight.
+
+Unknown fields are refused with 422 and the field named (today `VmSpec.normalize/1` drops them).
+`GET` returns the `spec` exactly as the last PUT stored it: the server adds no defaults and normalises no
+value in it. Defaults it applies go in `status`, so a client that compares its file with `spec` sees no change
+when nothing changed.
+
+#### Status
+
+Written only by the reconciler:
+
+* `phase`: `pending` (not placed yet), `creating`, `running`, `stopped`, `failed`, `orphaned`.
+* `host_uuid`, `agent_id`: where it runs or last ran.
+* `reasons`: the list of `{host_uuid, reason}` from `Placement.evaluate/4` when it cannot be placed.
+* `restart_required`: the spec changed in a way that needs a power cycle.
+* `incarnation`: the generation counter written in the domain `<metadata>`; a copy with a lower one is stale.
+* `genid` (x86 only): last seen value; a change SVMM did not make means a revert or clone outside SVMM.
+* `observed_generation`: the spec generation the reconciler last acted on.
+
+#### Concurrency
+
+Every PUT raises `generation`. `If-Match` with an older one gets 412; a create on an id that exists gets 412
+with `If-None-Match: *`. A `DELETE` with `If-Match` on an older generation gets 412 too, so a writer that read
+the workload before someone else changed or took it over does not remove it; gitops always sends it when it
+prunes. The `ETag` names the spec generation only: the reconciler changes `status` without changing it, so a
+`GET` never answers 304 and a reader that wants fresh status reads again. Placement holds memory for in-flight creates (§23.3 reservations), so two workloads
+placed at once do not land on the same last gigabytes.
+
+#### Errors
+
+The usual shape `{"error": {"code", "message", "fields"}}`: 404, 409 `managed_elsewhere`, 412
+`generation_mismatch`, 422 with `fields`, 428 `precondition_required` for a PUT with neither `If-Match` nor `If-None-Match`.
+
 ### 21.12 UI organisation
 
 The nav is Overview (`/`), Clusters, Hosts, VMs. "Infrastructure" (`/server`, the state of the SVMM control plane) is in the user menu: it is operations of SVMM itself, not needed all the time. The host page follows Cockpit: VMs first with per-row actions, then collapsed network and storage cards with expandable rows, then connections, hardware and capabilities. The hosts list expands each host's agent connections. Networks and storage have no top-level page; a cluster-level view would be derived from the hosts and is not built. See `docs/inventory-views.md`.
