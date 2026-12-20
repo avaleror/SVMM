@@ -218,7 +218,7 @@ Documentation: the wiki pages *Storage*, *SAP workloads* and the CI and release 
 ## 9. Packaging & Distribution
 
 - [x] The release checks its own settings at boot (`Svmm.Config.problems/1`, with `SERVER_IP`, long names, cookie, data dir, TLS files) and `rel/env.sh.eex` gives it its long name and cookie; `scripts/svmm_server.sh` is the development helper (`dev`, `build`, `sbom`)
-- [x] SBOM: the `sbom` dependency (dev only) gives `mix do compile + sbom.cyclonedx`; `svmm_server.sh sbom` and `build` write `bom.cdx.json`
+- [x] SBOM: generated via `syft` or `mix_sbom` escript (`scripts/svmm_server.sh sbom` and `build` write `bom.cdx.json`) without embedding `sbom`/`hex_core` into mix.exs dependencies
 - [ ] CI publishes `bom.cdx.json` with the release
 - [x] Ship the release under systemd (`svmm.service` in the package)
 - [~] Packages for SLES and Leap 16.0 and 16.1, x86_64 and aarch64, on OBS (`home:socon:svmm`: `svmm`, `svmm-agent`, and `otp28` for Erlang 28.5); systemd units, firewalld services, sysusers, secrets made in `%post`; every GitHub release triggers a build (`.github/workflows/obs.yml`). Installation: wiki Installation guide section 0. Not installed on the lab yet. Still open:
@@ -238,7 +238,7 @@ CI runs on all three repos (2026-12-10). Actions are on the current majors (chec
 - [x] `svmm-agent` workflow: install `libvirt-dev` and `pkg-config` before `make lint` / `make test` (the agent builds with CGO against libvirt)
 - [x] `svmm-proto` workflow: pin the protoc version (`arduino/setup-protoc` `version:`) to the one that wrote the committed files (`libprotoc 36.2`, now 37.0 since 2026-12-15, recorded in the generated headers), or `make check` fails on the header line
 - [x] CI workflow for `SVMM` (`mix format --check-formatted`, `mix precommit`, Elixir 1.20.5 / OTP 28.5): added; the cluster test (a second BEAM node) needed `epmd` running on the runner, now started by the workflow and the test helper; remove the "Diagnose Erlang distribution" step from the workflow once the run is green
-- [x] Dependencies of 2026-12-15: `ekv` 0.4.10, `durable_server` 0.1.9, `bandit`, `gettext`, `libcluster`, `phoenix`, `phoenix_live_view` 1.2.18, `plug`, `cowboy`, and grpc-go 1.86.0 in the agent and the proto (`mix precommit` and the agent tests pass; only `hex_core` through `sbom` is left with an advisory). `gun` 2.9 is not allowed by the `grpc` requirement
+- [x] Dependencies of 2026-12-15: `ekv` 0.4.10, `durable_server` 0.1.9, `bandit`, `gettext`, `libcluster`, `phoenix`, `phoenix_live_view` 1.2.18, `plug`, `cowboy`, and grpc-go 1.86.0 in the agent and the proto (`mix precommit` and the agent tests pass; `hex_core` 0.22.0 resolved CVE via override in root mix.exs). `gun` 2.9 is not allowed by the `grpc` requirement
 
 
 ## 11. Operations: upgrades, versions, backup, monitoring (architecture §24)

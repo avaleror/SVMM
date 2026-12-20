@@ -2346,6 +2346,7 @@ Yes, this can be told, but not through a public EKV function today:
   inventory, PubSub and the LiveViews slow down.
 * **Releases across the four repositories.** A changelog per repository, release notes that list the
   supported server, agent and proto versions together, and a support policy (which versions get fixes).
+* **SBOM generation.** An SBOM (CycloneDX `bom.cdx.json`) is generated during release builds using external tools (`syft dir:. -o cyclonedx-json=bom.cdx.json` or a global `mix_sbom` escript) rather than embedding in-tree Mix dependencies (`sbom`/`hex_core`), keeping the dependency tree minimal and free of unmaintained transitive CVE advisories.
 
 ### 24.7 Limits per cluster and user
 

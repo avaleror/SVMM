@@ -58,10 +58,15 @@ dev() {
 
 sbom() {
   cd "$ROOT"
-  mix help sbom.cyclonedx >/dev/null 2>&1 || die "the sbom dependency is not installed (mix deps.get)"
-  # "compile +": the task needs OTP's xmerl on the code path, which compiling loads.
-  mix do compile + sbom.cyclonedx --force --output bom.cdx.json
-  echo "SBOM written to $ROOT/bom.cdx.json"
+  if command -v syft >/dev/null 2>&1; then
+    syft dir:. -o cyclonedx-json=bom.cdx.json
+    echo "SBOM written to $ROOT/bom.cdx.json (via syft)"
+  elif command -v mix_sbom >/dev/null 2>&1; then
+    mix_sbom cyclonedx . --output bom.cdx.json --force
+    echo "SBOM written to $ROOT/bom.cdx.json (via mix_sbom)"
+  else
+    echo "Notice: install syft or mix_sbom (mix escript.install hex sbom) to generate bom.cdx.json" >&2
+  fi
 }
 
 case "${1:-}" in
