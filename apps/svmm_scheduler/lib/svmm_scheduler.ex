@@ -109,12 +109,12 @@ defmodule SvmmScheduler do
       |> Keyword.put(:needs_vhostmd, !!(tuning && tuning.vhostmd))
 
     # Placing and holding the memory happen in one call, so two quick creates do not both
-    # read the same stale inventory.
-    Reservations.reserve(memory, fn reserved ->
+    # read the same stale inventory. `vms` is the snapshot the holds were pruned with.
+    Reservations.reserve(memory, fn reserved, vms ->
       opts = Keyword.put(opts, :reserved, reserved)
 
       with {:ok, %{agent_id: agent_id, host_uuid: host_uuid}} <-
-             Placement.choose_host(memory, Inventory.list_hosts(), Inventory.list_vms(), opts),
+             Placement.choose_host(memory, Inventory.list_hosts(), vms, opts),
            {:ok, id} <- Agents.command(agent_id, action, params) do
         {:ok, %{id: id, agent_id: agent_id, host_uuid: host_uuid}}
       end
