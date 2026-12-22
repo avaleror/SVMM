@@ -39,7 +39,6 @@ Requires:       iproute2
 Requires:       openssl
 Recommends:     firewalld
 Recommends:     iputils
-Recommends:     vhostmd
 Suggests:       svmm-agent
 
 %description
@@ -50,7 +49,7 @@ runtime. A primary and its replicas run the same package; failover is manual.
 
 After installing: set SERVER_IP in /etc/svmm/svmm.conf (it overrides the defaults of
 /usr/etc/svmm/svmm.conf, which is not edited), make the certificates with
-svmm-pki, then start the service with: systemctl enable --now svmm
+"svmm-pki init <name>", then start the service with: systemctl enable --now svmm
 
 %prep
 %autosetup -p1
