@@ -18,6 +18,13 @@
     <param name="host">github.com</param>
     <param name="path">/virtmm/SVMM/releases/latest/download/svmm-bundle.tar.gz</param>
   </service>
+  <!-- The spec, the changelog and the rpmlint settings are taken from the tagged source, so a release
+       never builds from an older copy stored in OBS (it happened: 0.5.4 and 0.5.5 were built from the
+       0.5.3 spec). -->
+  <service name="extract_file">
+    <param name="archive">*.obscpio</param>
+    <param name="files">*/packaging/svmm.spec */packaging/svmm.changes */packaging/svmm-rpmlintrc</param>
+  </service>
   <service name="tar" mode="buildtime"/>
   <service name="recompress" mode="buildtime">
     <param name="file">*.tar</param>
