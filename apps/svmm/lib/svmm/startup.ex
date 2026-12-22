@@ -35,8 +35,8 @@ defmodule Svmm.Startup do
 
   defp config_lines do
     case Svmm.Config.config_source() do
-      {:ok, path} ->
-        ["  Configuration:    Reading from folder #{Path.dirname(path)} (file #{path})"]
+      {:ok, files} ->
+        ["  Configuration:    #{Enum.join(files, ", then ")} (later files override earlier ones)"]
 
       :none ->
         [

@@ -9,6 +9,8 @@
 %global debug_package %{nil}
 %global __os_install_post %{nil}
 %global _firewalld_dir %{_prefix}/lib/firewalld/services
+# UsrEtc: the defaults of the package are in /usr/etc, the administrator's settings in /etc.
+%{!?_distconfdir:%global _distconfdir %{_prefix}/etc}
 
 Name:           svmm
 Version:        0.5.4
@@ -46,7 +48,8 @@ REST API, the scheduler and the topology store, and the gRPC channel the SVMM ag
 (package svmm-agent) connect to. It is one Elixir release that includes its Erlang
 runtime. A primary and its replicas run the same package; failover is manual.
 
-After installing: edit /etc/svmm/svmm.conf (SERVER_IP is required), make the certificates with
+After installing: set SERVER_IP in /etc/svmm/svmm.conf (it overrides the defaults of
+/usr/etc/svmm/svmm.conf, which is not edited), make the certificates with
 svmm-pki, then start the service with: systemctl enable --now svmm
 
 %prep
@@ -94,7 +97,8 @@ install -m 0755 scripts/svmm-promote %{buildroot}%{_bindir}/svmm-promote
 install -m 0755 scripts/dev-pki.sh %{buildroot}%{_bindir}/svmm-pki
 install -D -m 0644 packaging/svmm.service %{buildroot}%{_unitdir}/svmm.service
 install -D -m 0644 packaging/svmm.sysusers %{buildroot}%{_sysusersdir}/svmm.conf
-install -D -m 0640 packaging/svmm.conf %{buildroot}%{_sysconfdir}/svmm/svmm.conf
+install -D -m 0644 packaging/svmm.conf %{buildroot}%{_distconfdir}/svmm/svmm.conf
+install -d -m 0750 %{buildroot}%{_sysconfdir}/svmm
 install -d -m 0750 %{buildroot}%{_sysconfdir}/svmm/pki
 install -D -m 0644 packaging/svmm.firewalld.xml %{buildroot}%{_firewalld_dir}/svmm.xml
 install -D -m 0644 packaging/svmm-agent.firewalld.xml %{buildroot}%{_firewalld_dir}/svmm-agent.xml
@@ -106,9 +110,20 @@ install -D -m 0644 packaging/svmm-cluster.firewalld.xml %{buildroot}%{_firewalld
 %post
 %service_add_post svmm.service
 conf=%{_sysconfdir}/svmm/svmm.conf
-# Secrets are made once, on the first install; the file is never replaced afterwards.
-if [ "$1" -eq 1 ] && [ -f "$conf" ]; then
+# The defaults are in /usr/etc/svmm/svmm.conf and are never edited. /etc/svmm/svmm.conf holds the
+# administrator's settings and the secrets: made on the first install, with only what is local,
+# and never replaced afterwards (an upgrade from 0.5.3 or earlier keeps its complete file).
+if [ "$1" -eq 1 ]; then
   umask 077
+  if [ ! -f "$conf" ]; then
+    cat > "$conf" <<'CONF'
+# Settings of this SVMM server. They override the defaults of /usr/etc/svmm/svmm.conf (read that
+# file for every setting and its explanation; it is replaced on update and can be read-only, so it
+# is not edited). Put here only what you change, for example SERVER_IP (required). Values are read
+# literally: no quotes. This file holds secrets: keep it private, and use the same ERLANG_COOKIE on
+# every node of the cluster.
+CONF
+  fi
   if ! grep -q '^SECRET_KEY_BASE=' "$conf"; then
     key=$(head -c 64 /dev/urandom | base64 | tr -d '\n=' | tr '+/' '-_')
     [ -n "$key" ] && printf 'SECRET_KEY_BASE=%%s\n' "$key" >> "$conf"
@@ -159,7 +174,9 @@ fi
 %{_firewalld_dir}/svmm-agent.xml
 %{_firewalld_dir}/svmm-cluster.xml
 %dir %attr(0750,root,svmm) %{_sysconfdir}/svmm
-%config(noreplace) %attr(0640,root,svmm) %{_sysconfdir}/svmm/svmm.conf
+%dir %{_distconfdir}/svmm
+%{_distconfdir}/svmm/svmm.conf
+%ghost %config(noreplace) %attr(0640,root,svmm) %{_sysconfdir}/svmm/svmm.conf
 %dir %attr(0750,root,svmm) %{_sysconfdir}/svmm/pki
 
 %changelog

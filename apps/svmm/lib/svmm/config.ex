@@ -3,8 +3,23 @@ defmodule Svmm.Config do
   Reads configuration from a dotenv-style svmm.conf file.
   The configuration file allows for you to provide configuration in different ways, for different use cases.
 
-  Searches in order: `./svmm.conf`, `/etc/svmm/svmm.conf` (the packages), `/etc/svmm.conf`.
-  Environment varilables take precedence over the config file, and application environment takes precedence over both.
+  Reads these files, **every one that exists**, from the lowest priority to the highest:
+
+    1. `/usr/etc/svmm/svmm.conf`: the defaults the package ships (openSUSE UsrEtc: `/usr/etc` belongs to the
+       package and can be read-only, so it is never edited),
+    2. `/etc/svmm.conf`,
+    3. `/etc/svmm/svmm.conf`: the administrator's settings and the secrets made at the first install,
+    4. `./svmm.conf`: for development.
+
+  Next to each file, the files of its `.d` directory (`svmm.conf.d/*.conf`) are read after it, in
+  alphabetical order: this is the way the openSUSE UsrEtc page recommends to change a setting
+  (`/etc/svmm/svmm.conf.d/50-local.conf`), because an update never touches it.
+
+  The files are merged key by key: a key in a later file replaces the same key of an earlier one, and a key
+  it does not have keeps the earlier value (the page's "variant 2", plus drop-ins). So
+  `/etc/svmm/svmm.conf` needs only the settings that differ, and a copy of the whole shipped file works as
+  well. Environment variables take precedence over the files, and the
+  application environment takes precedence over both.
 
   Falls back to environment variables if no file is found.
 
@@ -46,16 +61,16 @@ defmodule Svmm.Config do
   @spec load() :: %{String.t() => String.t()}
   def load do
     file_config =
-      case find_config_file() do
-        {:ok, path} ->
-          parse_file(path)
-
-        :none ->
+      case config_files() do
+        [] ->
           Logger.debug(
             "No svmm.conf found at #{inspect(config_paths())}, using environment variables"
           )
 
           %{}
+
+        files ->
+          Enum.reduce(files, %{}, &Map.merge(&2, parse_file(&1)))
       end
 
     # Precedence (highest first), matching the moduledoc: application
@@ -306,27 +321,39 @@ defmodule Svmm.Config do
     }
   end
 
-  @doc false
+  # From the lowest priority to the highest (see the moduledoc). `:config_paths` lets a test use others.
   defp config_paths do
-    [Path.expand("svmm.conf"), "/etc/svmm/svmm.conf", "/etc/svmm.conf"]
+    Application.get_env(:svmm, :config_paths) ||
+      [
+        "/usr/etc/svmm/svmm.conf",
+        "/etc/svmm.conf",
+        "/etc/svmm/svmm.conf",
+        Path.expand("svmm.conf")
+      ]
   end
 
   @doc """
-  The configuration file in use, or `:none` when only environment variables and
-  defaults apply. `load/0` is called from several places, so it stays silent;
-  `Svmm.Startup` reports this once at boot.
+  The configuration files in use, from the lowest priority to the highest, or `:none` when only
+  environment variables and defaults apply. `load/0` is called from several places, so it stays
+  silent; `Svmm.Startup` reports this once at boot.
   """
-  @spec config_source() :: {:ok, String.t()} | :none
-  def config_source, do: find_config_file()
+  @spec config_source() :: {:ok, [String.t()]} | :none
+  def config_source do
+    case config_files() do
+      [] -> :none
+      files -> {:ok, files}
+    end
+  end
 
-  @doc "The locations searched for `svmm.conf`, in order."
+  @doc "The locations searched for `svmm.conf`, from the lowest priority to the highest."
   @spec search_paths() :: [String.t()]
   def search_paths, do: config_paths()
 
-  defp find_config_file do
-    Enum.find_value(config_paths(), :none, fn path ->
-      if File.exists?(path), do: {:ok, path}
-    end)
+  # Each file, then the files of its `.d` directory in alphabetical order.
+  defp config_files do
+    config_paths()
+    |> Enum.flat_map(&[&1 | Enum.sort(Path.wildcard(&1 <> ".d/*.conf"))])
+    |> Enum.filter(&File.regular?/1)
   end
 
   @doc false

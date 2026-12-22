@@ -22,7 +22,8 @@ StateDirectoryMode=0750
 WorkingDirectory=/var/lib/svmm
 Environment=HOME=/var/lib/svmm
 Environment=RELEASE_TMP=/var/lib/svmm/tmp
-# The settings are read from /etc/svmm/svmm.conf by the application and by the release scripts.
+# The settings are read by the application and by the release scripts from /usr/etc/svmm/svmm.conf (the
+# defaults of the package) and /etc/svmm/svmm.conf (yours, overriding the defaults key by key).
 ExecStart=/usr/lib/svmm/bin/svmm start
 ExecStop=/usr/lib/svmm/bin/svmm stop
 Restart=on-failure

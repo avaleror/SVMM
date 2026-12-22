@@ -7,32 +7,34 @@ import Config
 # any compile-time configuration in here, as it won't be applied.
 # The block below contains prod specific runtime configuration.
 
-# Settings come from the OS environment first, then from svmm.conf (searched in
-# ./svmm.conf, then /etc/svmm/svmm.conf (the packages), then /etc/svmm.conf, the same order and
-# format as Svmm.Config).
+# Settings come from the OS environment first, then from svmm.conf. Every svmm.conf that exists is read,
+# from the lowest priority to the highest, and merged key by key (the same files and order as
+# Svmm.Config): /usr/etc/svmm/svmm.conf (what the package ships; UsrEtc, read-only), /etc/svmm.conf,
+# /etc/svmm/svmm.conf (the administrator's, with the secrets of the first install) and ./svmm.conf; after
+# each file, the files of its `.d` directory (svmm.conf.d/*.conf) in alphabetical order.
 # Anything set in neither place keeps the default of the current environment:
 # dev and test need no secret or host, prod requires SECRET_KEY_BASE.
-# The file is not read in the test environment, so tests do not depend on the
+# The files are not read in the test environment, so tests do not depend on the
 # machine they run on.
 file_config =
-  with true <- config_env() != :test,
-       path when is_binary(path) <-
-         Enum.find(
-           [Path.expand("svmm.conf"), "/etc/svmm/svmm.conf", "/etc/svmm.conf"],
-           &File.exists?/1
-         ) do
-    path
-    |> File.read!()
-    |> String.split("\n")
-    |> Enum.reduce(%{}, fn line, acc ->
-      case String.split(String.trim(line), "=", parts: 2) do
-        ["#" <> _, _] -> acc
-        [key, value] when key != "" -> Map.put(acc, String.trim(key), String.trim(value))
-        _ -> acc
-      end
-    end)
+  if config_env() == :test do
+    %{}
   else
-    _ -> %{}
+    ["/usr/etc/svmm/svmm.conf", "/etc/svmm.conf", "/etc/svmm/svmm.conf", Path.expand("svmm.conf")]
+    |> Enum.flat_map(&[&1 | Enum.sort(Path.wildcard(&1 <> ".d/*.conf"))])
+    |> Enum.filter(&File.regular?/1)
+    |> Enum.reduce(%{}, fn path, merged ->
+      path
+      |> File.read!()
+      |> String.split("\n")
+      |> Enum.reduce(merged, fn line, acc ->
+        case String.split(String.trim(line), "=", parts: 2) do
+          ["#" <> _, _] -> acc
+          [key, value] when key != "" -> Map.put(acc, String.trim(key), String.trim(value))
+          _ -> acc
+        end
+      end)
+    end)
   end
 
 setting = fn key, default ->

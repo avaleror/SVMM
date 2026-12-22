@@ -240,12 +240,12 @@ end
 
 ## 4. Configuration Module (`Svmm.Config`)
 
-Reads from `./svmm.conf` or `/etc/svmm.conf` (dotenv-style) and merges it with environment variables and `Application.get_env/2`.
+Reads every `svmm.conf` that exists (dotenv-style), from the lowest priority to the highest: `/usr/etc/svmm/svmm.conf` (the defaults the package ships; openSUSE UsrEtc, never edited, replaced by an update), `/etc/svmm.conf`, `/etc/svmm/svmm.conf` (the administrator's settings and the secrets made at the first install) and `./svmm.conf`, each followed by the files of its `.d` directory (`svmm.conf.d/*.conf`, alphabetical). This is the openSUSE UsrEtc scheme (hermetic-usr): the shipped file is never edited and not marked `%config`; the page's variant 2, `/etc` holds only the overrides and is merged, plus the drop-in directories of variant 1. The files are merged key by key, then with environment variables and `Application.get_env/2`. The release scripts (`rel/env.sh.eex`), `svmm-promote` (which writes to `/etc/svmm/svmm.conf`) and `config/runtime.exs` use the same files in the same order; the agent's systemd unit reads `/usr/etc/svmm-agent/agent.conf`, then `/etc/svmm-agent/agent.conf`.
 
 **Configuration priority (highest to lowest):**
 
 ```
-Application.get_env(:svmm, key) > environment variables > svmm.conf file
+Application.get_env(:svmm, key) > environment variables > ./svmm.conf > /etc/svmm/svmm.conf > /etc/svmm.conf > /usr/etc/svmm/svmm.conf
 ```
 
 The file can also be used as a systemd `EnvironmentFile`.

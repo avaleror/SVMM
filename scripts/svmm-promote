@@ -10,9 +10,13 @@
 #                                            svmm-promote replica <address of the new primary>
 #   anywhere:                                svmm-promote status
 #
-# It reads the settings of the SVMM configuration file ($SVMM_CONF, else /etc/svmm/svmm.conf,
-# /etc/svmm.conf): FLOATING_IP (required), and for the address on this machine FLOATING_IP_DEV
-# (interface, required) and FLOATING_IP_PREFIX (default 24). SVMM itself ignores the last two.
+# It reads FLOATING_IP (required) and, for the address on this machine, FLOATING_IP_DEV (the
+# interface, required) and FLOATING_IP_PREFIX (default 24) from the SVMM configuration; SVMM itself
+# ignores the last two. The files read are /usr/etc/svmm/svmm.conf (shipped), /etc/svmm.conf and
+# /etc/svmm/svmm.conf, each followed by the files of its .d directory, a later one overriding the keys of
+# an earlier one; its own changes are written to /etc/svmm/svmm.conf, so do not set NODE_ROLE, NODE_NAME,
+# SERVER_IP or DNS_CLUSTER_QUERY in a .d file (it would override what svmm-promote writes).
+# SVMM_CONF names one file to read and write instead.
 #
 # Options: -y (do not ask), -n (only say what would be done).
 set -eu
@@ -42,17 +46,34 @@ CMD=${1:-}
 [ -n "$CMD" ] || usage 2
 shift
 
-CONF=${SVMM_CONF:-}
-if [ -z "$CONF" ]; then
-  for f in /etc/svmm/svmm.conf /etc/svmm.conf; do
-    [ -f "$f" ] && CONF=$f && break
-  done
-fi
-[ -n "$CONF" ] && [ -f "$CONF" ] || die "no svmm.conf found (set SVMM_CONF)"
+# Settings are read from every configuration file that exists, from the lowest priority to the
+# highest (the same files and order as the application): /usr/etc/svmm/svmm.conf (shipped by the
+# package, never edited: UsrEtc), /etc/svmm.conf, /etc/svmm/svmm.conf. A later file replaces
+# the keys of an earlier one. Changes are written to /etc/svmm/svmm.conf (created when missing).
+# SVMM_CONF names one file to read and write instead.
+CONF=${SVMM_CONF:-/etc/svmm/svmm.conf}
 
-# The value of KEY in the configuration file (the last uncommented line wins), without quotes.
+# The files, lowest priority first: each one, then the files of its .d directory in order.
+conf_files() {
+  for b in /usr/etc/svmm/svmm.conf /etc/svmm.conf /etc/svmm/svmm.conf; do
+    [ -f "$b" ] && printf '%s\n' "$b"
+    for d in "$b".d/*.conf; do [ -f "$d" ] && printf '%s\n' "$d"; done
+  done
+}
+
+if [ -n "${SVMM_CONF:-}" ]; then
+  [ -f "$SVMM_CONF" ] || die "SVMM_CONF=$SVMM_CONF does not exist"
+  CONF_FILES=$SVMM_CONF
+else
+  CONF_FILES=$(conf_files)
+  [ -n "$CONF_FILES" ] || die "no svmm.conf found (looked in /usr/etc/svmm, /etc/svmm.conf, /etc/svmm; set SVMM_CONF)"
+fi
+
+# The value of KEY: the last uncommented line of the last file that has it, without quotes.
 conf_get() {
-  sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$CONF" | tail -n 1 |
+  printf '%s\n' "$CONF_FILES" | while IFS= read -r f; do
+    [ -f "$f" ] && sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$f"
+  done | tail -n 1 |
     sed 's/[[:space:]]*#.*$//; s/^"\(.*\)"$/\1/; s/^'"'"'\(.*\)'"'"'$/\1/'
 }
 
@@ -60,6 +81,10 @@ conf_get() {
 conf_set() {
   key=$1 value=$2
   if [ "$DRY" = 1 ]; then say "would set $key=$value in $CONF"; return 0; fi
+  if [ ! -f "$CONF" ]; then
+    (umask 027; : >"$CONF")
+    chgrp svmm "$CONF" 2>/dev/null || :
+  fi
   if grep -q "^[[:space:]]*$key[[:space:]]*=" "$CONF"; then
     tmp=$(mktemp "$CONF.XXXXXX")
     sed "s|^[[:space:]]*$key[[:space:]]*=.*|$key=$value|" "$CONF" >"$tmp"
@@ -69,9 +94,10 @@ conf_set() {
   fi
 }
 
-# Like conf_set, but only when the file already has the key (DNS_CLUSTER_QUERY wins over SERVER_IP).
+# Like conf_set, but only when a configuration file already sets the key (DNS_CLUSTER_QUERY wins
+# over SERVER_IP). The new value goes to $CONF, which overrides the shipped one.
 conf_set_if_present() {
-  if grep -q "^[[:space:]]*$1[[:space:]]*=" "$CONF"; then conf_set "$1" "$2"; fi
+  if [ -n "$(conf_get "$1")" ]; then conf_set "$1" "$2"; fi
 }
 
 run() {
@@ -91,8 +117,8 @@ PREFIX=$(conf_get FLOATING_IP_PREFIX)
 PREFIX=${PREFIX:-24}
 
 need_fip() {
-  [ -n "$FIP" ] || die "FLOATING_IP is not set in $CONF"
-  [ -n "$DEV" ] || die "FLOATING_IP_DEV (the interface for $FIP) is not set in $CONF"
+  [ -n "$FIP" ] || die "FLOATING_IP is not set in the SVMM configuration ($CONF)"
+  [ -n "$DEV" ] || die "FLOATING_IP_DEV (the interface for $FIP) is not set in the SVMM configuration ($CONF)"
 }
 
 # Does this machine hold the address?
@@ -112,7 +138,7 @@ service_active() { systemctl is-active --quiet "$SERVICE"; }
 
 cmd_status() {
   need_fip
-  say "configuration: $CONF"
+  say "configuration: $(printf '%s' "$CONF_FILES" | tr '\n' ' ')(later files override earlier ones; changes go to $CONF)"
   say "NODE_ROLE=$(conf_get NODE_ROLE) FLOATING_IP=$FIP ($DEV/$PREFIX)"
   if holds; then say "this machine holds $FIP"; else say "this machine does not hold $FIP"; fi
   if service_active; then say "$SERVICE is running"; else say "$SERVICE is not running"; fi

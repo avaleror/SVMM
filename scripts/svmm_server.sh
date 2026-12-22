@@ -15,15 +15,18 @@ ROOT="$SCRIPT_DIR/.."
 
 die() { echo "svmm_server: $*" >&2; exit 1; }
 
-# A value from the environment, else from ./svmm.conf or /etc/svmm.conf.
+# A value from the environment, else from the configuration files, every one that exists, the
+# later overriding the earlier (the same files and order as the application).
 setting() {
-  local key=$1 val="${!1:-}" f
+  local key=$1 val="${!1:-}" b f v
   if [ -z "$val" ]; then
-    for f in ./svmm.conf /etc/svmm.conf; do
-      if [ -f "$f" ]; then
-        val=$(sed -n "s/^[[:space:]]*$key[[:space:]]*=[[:space:]]*//p" "$f" | tail -1 | tr -d "\"'")
-        break
-      fi
+    for b in /usr/etc/svmm/svmm.conf /etc/svmm.conf /etc/svmm/svmm.conf ./svmm.conf; do
+      for f in "$b" "$b".d/*.conf; do
+        if [ -f "$f" ]; then
+          v=$(sed -n "s/^[[:space:]]*$key[[:space:]]*=[[:space:]]*//p" "$f" | tail -1 | tr -d "\"'")
+          [ -n "$v" ] && val=$v
+        fi
+      done
     done
   fi
   printf '%s' "$val"

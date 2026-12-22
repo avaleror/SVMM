@@ -250,7 +250,7 @@ Update DNS or your load balancer so clients point to Machine B's IP.
 
 ## Using `svmm.conf` files instead of env vars
 
-The application reads `./svmm.conf` or `/etc/svmm.conf` at startup (dotenv-style format, compatible with systemd `EnvironmentFile`). Environment variables override file values.
+The application reads every `svmm.conf` that exists at startup, merged key by key, the later overriding the earlier (`/usr/etc/svmm/svmm.conf`, `/etc/svmm.conf`, `/etc/svmm/svmm.conf`, `./svmm.conf`) (dotenv-style format, compatible with systemd `EnvironmentFile`). Environment variables override file values.
 
 All recognised keys:
 
