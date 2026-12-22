@@ -1,4 +1,24 @@
 -------------------------------------------------------------------
+Tue Dec 22 19:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
+
+- 0.5.6: svmm-pki has commands and sets the permissions itself:
+  * svmm-pki init <server-addr> (alias primary): the CA, if missing,
+    and the certificate of the agent channel; --additional-server-addr
+    adds names and IP addresses (every server node and the floating IP)
+  * svmm-pki web <web-addr> (aliases gui, api): an optional separate
+    certificate for the web UI and the API (WEB_TLS_CERT, WEB_TLS_KEY)
+  * svmm-pki agent <host-id>: the certificate of one compute node, for
+    the agent id svma-<host-id>; it prints how to install it on the node
+  * an existing certificate is never replaced without --force, and the
+    CA never is; --dir changes /etc/svmm/pki; svmm-pki help
+  * as root it gives server.key and web.key to the group svmm (0640);
+    ca.key and the agent keys stay readable by root only, so the
+    chgrp and chmod step of the installation guide is gone
+  * the old form "svmm-pki DIR server-name agent-id..." is gone
+- the server package no longer recommends vhostmd: only the agent
+  package needs it
+
+-------------------------------------------------------------------
 Tue Dec 22 18:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
 
 - 0.5.5: configuration follows openSUSE UsrEtc (hermetic-usr):
