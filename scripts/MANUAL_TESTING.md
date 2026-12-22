@@ -42,10 +42,10 @@ The Phoenix web server starts on **port 4000**.
 In the iex shell, add some data:
 
 ```elixir
-Svmm.Hosts.add_host("myserver.example.com")
-Svmm.Hosts.add_host("otherserver.example.com")
-Svmm.Hosts.get_hosts()
-# => ["otherserver.example.com", "myserver.example.com"]
+Svmm.Topology.create_cluster("lab-a")
+Svmm.Topology.create_cluster("lab-b")
+Enum.map(Svmm.Topology.list_clusters(), & &1.name)
+# => ["Default", "lab-a", "lab-b"]
 ```
 
 Verify no other node is connected yet:
@@ -87,10 +87,10 @@ Verify EKV data is being replicated (the REPLICA runs EKV in observer mode and s
 
 ```elixir
 EKV.scan(:svmm_cluster, "") |> Enum.to_list()
-# => a list containing the hosts entries written on the primary
+# => a list containing the cluster entries written on the primary
 ```
 
-> **Note:** `Svmm.Hosts.get_hosts()` only works on the PRIMARY because `DurableServer.Supervisor` is not started on replicas. Use `EKV.scan/2` to verify replication on the replica side.
+> **Note:** `Svmm.Topology` writes and the app that reads it only run on the PRIMARY, because a replica starts nothing but clustering and EKV. Use `EKV.scan/2` to verify replication on the replica side.
 
 Verify the REPLICA has **no web server**:
 
@@ -124,8 +124,8 @@ This exports:
 Verify the data is intact (loaded from the replica's EKV store):
 
 ```elixir
-Svmm.Hosts.get_hosts()
-# => ["otherserver.example.com", "myserver.example.com"]
+Enum.map(Svmm.Topology.list_clusters(), & &1.name)
+# => ["Default", "lab-a", "lab-b"]
 ```
 
 Verify the web UI is now available:
@@ -141,8 +141,8 @@ curl http://localhost:4002
 |-------|----------|
 | `Node.list()` on REPLICA after startup | `[:"primary@127.0.0.1"]` |
 | `curl localhost:4001` (while REPLICA is running) | `connection refused` |
-| `EKV.scan(:svmm_cluster, "")` on REPLICA | contains hosts entries |
-| `Svmm.Hosts.get_hosts()` on promoted PRIMARY | same list as original PRIMARY |
+| `EKV.scan(:svmm_cluster, "")` on REPLICA | contains cluster entries |
+| `Svmm.Topology.list_clusters()` on promoted PRIMARY | same list as original PRIMARY |
 | `curl localhost:4002` after promotion | HTTP 200 |
 
 ---
@@ -178,10 +178,10 @@ export EKV_DATA_DIR="/var/lib/svmm/ekv_store"
 Add data in the iex shell:
 
 ```elixir
-Svmm.Hosts.add_host("myserver.example.com")
-Svmm.Hosts.add_host("otherserver.example.com")
-Svmm.Hosts.get_hosts()
-# => ["otherserver.example.com", "myserver.example.com"]
+Svmm.Topology.create_cluster("lab-a")
+Svmm.Topology.create_cluster("lab-b")
+Enum.map(Svmm.Topology.list_clusters(), & &1.name)
+# => ["Default", "lab-a", "lab-b"]
 ```
 
 Verify the web UI (on Machine A):
@@ -214,7 +214,7 @@ Verify EKV replication:
 
 ```elixir
 EKV.scan(:svmm_cluster, "") |> Enum.to_list()
-# => contains the hosts entries
+# => contains the cluster entries
 ```
 
 ### Promoting Machine B to PRIMARY
@@ -235,8 +235,8 @@ export PORT="4000"
 Verify data and web UI (on Machine B):
 
 ```elixir
-Svmm.Hosts.get_hosts()
-# => ["otherserver.example.com", "myserver.example.com"]
+Enum.map(Svmm.Topology.list_clusters(), & &1.name)
+# => ["Default", "lab-a", "lab-b"]
 ```
 
 ```bash
