@@ -1782,6 +1782,18 @@ hence the grace period; fencing (§21.22: IPMI or Redfish, started by an operato
 * A workload tracks its VM by UUID wherever it is; a VM reported by two agents during a migration is not
   `:ambiguous_vm`.
 * Cordon (no new placements) and drain (evacuate by migration, else restart) per host.
+* **Live migration (vMotion)** is `migrate_vm`: libvirt's peer-to-peer migration from the source host to the
+  target's libvirt, over `qemu+tls` (the agent certificates, as for the agent channel) or `qemu+ssh`. One
+  command, progress events with the data transferred and the downtime, an abort, and options for bandwidth,
+  auto-converge, post-copy and maximum downtime. A pinned or SAP VM moves only to a host with the same CPU
+  layout, huge pages and vhostmd; a VM with passthrough devices does not move live.
+* **Storage migration (storage vMotion)** moves disks, not the VM: on one host, `virDomainBlockCopy` copies a
+  running VM's disk to another pool and a pivot switches the VM to the copy (a shut-off VM uses the volume copy
+  and a redefine); between hosts that share no storage, `migrate_vm` with copied storage (non-shared disks over
+  NBD) moves both. It makes sense where storage is local or a pool is being retired; between hosts that share a
+  pool the data does not move at all. The source volume is deleted only after the pivot and only on request.
+  Refused: shareable and block disks, a backing chain or external snapshots (as for clone), a target pool
+  without room, a session connection.
 
 ### 23.6 Order
 
@@ -2231,7 +2243,7 @@ Certificates are made by hand for now (`scripts/dev-pki.sh`, openssl only). **No
 
 Every signed-in LiveView is rendered inside `SvmmWeb.Layouts.shell/1` (the `layout:` of the `:authenticated` live session), which puts `SvmmWeb.TreeComponents.hierarchy_tree/1` (clusters, hosts, VMs) beside the page. The pages keep their own `Layouts.app` header and content, so nothing in them changed. `SvmmWeb.LiveRefresh` (already on every such page) builds the tree with `SvmmWeb.TreeData.build_tree/2` for the signed-in principal (`Scope` limits it to the clusters the user may see), rebuilds it on the same debounced `:reload` that refreshes the page, and marks the current cluster, host or VM from the URL (`handle_params` hook). The console window (`VmLive.Console`) has no tree. Folds and the hidden state live in `localStorage` (`svmm:tree`, colocated hook `.TreeState`). `/networks` (`NetworkLive.Index`, `Svmm.NetworkVisibility`) and `/storage` (`StorageLive.Index`, `Svmm.StorageVisibility`) are read-only pages. **What was tested:** LiveView tests (every page has the tree, selection, refresh on an agent event, a limited user's scope, no tree in the console) and, in a real browser against a local server with two fake agents, the clicks, the folds and their persistence, and the hide toggle; not on the lab yet. Miller columns (cluster, host, VM) are not built.
 
-## 24. Running SVMM over time: upgrades, versions, backup, monitoring (design, not built)
+## 24. Running SVMM over time: upgrades, versions, backup, monitoring, metrics (design, not built)
 
 What a real installation needs after day one. Nothing here is built unless it says so; `TODO.md` section 11
 tracks it, and upgrades are the first item of its "Up next" list.
@@ -2352,6 +2364,70 @@ Yes, this can be told, but not through a public EKV function today:
 
 Quotas for VMs, memory and vCPUs per cluster and per user. Today a `power_user` limited to a cluster can fill
 it. Placement (`SvmmScheduler.Placement`) is the place to enforce them, as one more hard filter.
+
+### 24.8 Metrics of VMs, hosts and clusters (design, not built)
+
+What an operator needs to see, at three levels, for CPU, memory, storage, network I/O and storage I/O.
+
+* **VM**: CPU, memory used and total, network bytes, packets, errors and drops per interface, disk read and
+  write bytes, operations and latency per disk, and capacity and allocation per volume. Source: libvirt
+  `virDomainListGetStats` on the agent, sent as counters in an extended `VmUsage.Sample` (additive fields); the
+  server derives rates, and treats a counter that goes back as a restart.
+* **Host**: CPU (user, system, iowait, steal), memory (used, cache, swap), load, I/O per NIC and per disk, and
+  the free space of every pool. Source: a new `HostUsage` event from the agent (`/proc`, `virNodeGetCPUStats`,
+  `virNodeGetMemoryStats`, pool info).
+* **Cluster**: computed on the server from its hosts and VMs, never reported: vCPUs allocated against CPUs,
+  memory allocated against installed, storage by pool (a shared pool counted once), I/O sums and the top VMs.
+* **Prometheus is the way out (decided).** The primary serves `/metrics` with the VM, host and cluster series and
+  the labels `cluster`, `host` and `vm` (name and uuid). Counters are exposed as counters and Prometheus computes
+  the rates, so SVMM keeps no rate history for it. The scrape uses a token that can read metrics only (a
+  role below `viewer`, never an admin token), the cluster scope applies to it, and a replica serves none. The
+  endpoint is separate from the health metrics of 24.5 (agents, commands, EKV, replica lag), so an operator can
+  scrape one without the other. Per-disk and per-interface series are optional and off by default to bound the
+  cardinality (2000 VMs with 2 disks and 2 NICs and ten series each is already about 80,000 series). The docs
+  ship an example scrape configuration, recording rules and a Grafana dashboard for each level. The long term,
+  alerting and dashboards are Prometheus and Grafana's job, as for §24.5.
+* **History for the UI**: a small bounded series in memory on the primary (for example 10 s for 1 hour, 1 minute
+  for 24 hours), only so the pages can draw a graph without a Prometheus. Not in EKV: it is replicated and a
+  write per sample per VM would dominate its traffic. Lost on a restart. Later, the UI may read a configured
+  Prometheus (`PROMETHEUS_URL`) instead and drop the in-memory series.
+* **REST**: `GET /vms/:agent/:uuid/metrics`, `/hosts/:uuid/metrics` and `/clusters/:id/metrics` with `range` and
+  `step`, served from the in-memory series, for `svmmctl` and scripts.
+* **Access**: a user sees the metrics of their clusters only (the same scope as the inventory).
+* **Scale**: with the fake agent at 50 hosts and 2000 VMs, measure samples per second, series memory and the
+  cost to the LiveViews before choosing the sample rate (the §25 numbers are the baseline).
+
+### 24.9 VM backup and disaster recovery (design, not built)
+
+What breaks, and what gets it back. A replica (24.4) and the failover of §10 cover the loss of the primary; they are
+not a backup (a mistake on the primary reaches the replica in seconds), and they do nothing for the VMs.
+
+| Failure | What is lost | What brings it back |
+|---|---|---|
+| A VM is deleted or damaged | the VM's disks | a VM backup or a snapshot (a snapshot on the same storage is not a backup) |
+| A host dies | the VMs on its local disks; none on shared storage | cluster-managed restart (§23) for VMs on shared storage; a VM backup for the rest |
+| A pool or its array dies | every disk on it | the VM backups, restored to another pool |
+| The primary dies | nothing, if a replica is synced | manual promotion (§10) |
+| The primary and its replicas die | the topology, users, tokens, workloads, fencing settings | the control-plane backup (24.3) restored on new hardware; the agents reconnect and report the VMs again |
+| The whole site is lost | everything on it | the copies kept outside the site: control-plane backup, `/etc/svmm`, VM backups |
+
+* **VM backup** uses libvirt's backup API (`virDomainBackupBegin`: a full copy, then incremental ones from qcow2
+  dirty bitmaps; a push to a pool, or a pull over NBD), run by the agent as a command with progress. A running VM
+  is made consistent with the guest agent's filesystem freeze when it is there; without it the copy is
+  crash-consistent and the result says so. A schedule and a retention count per VM or per cluster; the target is a
+  pool (NFS is the first), later an object store. A VM with external snapshots has its chain handled first (as for
+  clone). Backups are checked: a restore of a sample is part of the job, because an untested backup is not one.
+* **Restore** of a VM creates it on a chosen host of the cluster, from a backup, as a new VM or over the old one,
+  with the XML it had and a new identity unless the operator asks for the same (the generation of §23.9 is bumped
+  so the reconciler does not see two incarnations).
+* **What leaves the site.** The control-plane backup, a copy of `/etc/svmm` (the CA and its key, the certificates,
+  `secret_key_base` and the fencing key: without them the stored passwords and tokens cannot be read) and the VM
+  backups. The docs say which of these are secrets and must be encrypted at the destination.
+* **RPO and RTO** are stated per failure in the docs from what was measured, not promised: the schedule gives the
+  recovery point; a restore drill gives the time.
+* **The drill.** CI restores a control-plane backup on a clean node with the fake agent and checks that the hosts
+  and VMs come back; by hand, on the lab, a VM is restored from its backup onto another host. The duration of each
+  is recorded in `TODO.md`.
 
 ## 25. Resource usage, capacity planning, and scale estimation
 
