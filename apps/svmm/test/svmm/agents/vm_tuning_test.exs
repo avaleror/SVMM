@@ -39,7 +39,7 @@ defmodule Svmm.Agents.VmTuningTest do
         %{"id" => 1, "vcpus" => "4-7", "memory_bytes" => 8 * @gib}
       ],
       "hugepage_kib" => 1_048_576,
-      "locked_memory" => true,
+      "locked_memory" => false,
       "no_balloon" => true,
       "cpu_cache_passthrough" => true,
       "vhostmd" => true
@@ -55,7 +55,7 @@ defmodule Svmm.Agents.VmTuningTest do
              %{id: 1, vcpus: "4-7", memory_bytes: 8 * @gib, host_node: nil}
            ]
 
-    assert t.hugepage_kib == 1_048_576 and t.locked_memory and t.no_balloon and t.vhostmd
+    assert t.hugepage_kib == 1_048_576 and t.no_balloon and not t.locked_memory and t.vhostmd
     assert VmSpec.valid?(spec)
     assert VmTuning.needs_system?(t)
   end
@@ -113,5 +113,17 @@ defmodule Svmm.Agents.VmTuningTest do
     assert VmTuning.cpuset("3-1") == :error
     assert VmTuning.cpuset("1-2-3") == :error
     assert VmTuning.cpuset(5) == :error
+  end
+
+  test "locked memory is refused together with huge pages, and fine on its own" do
+    both = %{"hugepage_kib" => 2048, "locked_memory" => true}
+    assert {:error, %{tuning_locked_memory: text}} = spec(both)
+    assert text =~ "never swapped"
+
+    assert {:ok, %{tuning: %{locked_memory: true, hugepage_kib: 0}}} =
+             spec(%{"locked_memory" => true})
+
+    assert {:ok, %{tuning: %{locked_memory: false, hugepage_kib: 2048}}} =
+             spec(%{"hugepage_kib" => 2048})
   end
 end

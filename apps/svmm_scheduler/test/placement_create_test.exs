@@ -113,6 +113,45 @@ defmodule SvmmScheduler.PlacementCreateTest do
     assert {:error, :no_host_available} = Placement.choose_host(@gib, [], [], needs_vhostmd: true)
   end
 
+  test "huge pages: a host without them reserved is left out, an unknown one is not" do
+    pages = fn size, total -> %{size_kib: size, total: total, free: total} end
+
+    with_pages = fn host, list ->
+      conn = hd(host.connections)
+
+      %{
+        host
+        | connections: [
+            Map.put(conn, :resources, %{topology: %{numa_cells: [], hugepages: list}})
+          ]
+      }
+    end
+
+    none = with_pages.(host("none", 64, [conn("a1")]), [pages.(2048, 0)])
+    few = with_pages.(host("few", 8, [conn("a2")]), [pages.(2048, 256)])
+    enough = with_pages.(host("enough", 8, [conn("a3")]), [pages.(2048, 1024)])
+    unknown = host("unknown", 8, [conn("a4")])
+    opts = [hugepage_kib: 2048]
+
+    assert {:ok, %{host_uuid: "none"}} = Placement.choose_host(@gib, [none, enough], [])
+
+    assert {:ok, %{host_uuid: "enough"}} =
+             Placement.choose_host(@gib, [none, few, enough], [], opts)
+
+    assert {:ok, %{host_uuid: "unknown"}} = Placement.choose_host(@gib, [none, unknown], [], opts)
+
+    assert {:error, {:hugepages_unavailable, text}} =
+             Placement.choose_host(@gib, [none, few], [], opts)
+
+    assert text =~ "No host"
+
+    assert {:error, {:hugepages_unavailable, text}} =
+             Placement.choose_host(2 * @gib, [few, enough], [], [host_uuid: "few"] ++ opts)
+
+    assert text =~ "512 MiB of 2 MiB" and text =~ "needs 2048 MiB"
+    assert {:ok, _} = Placement.choose_host(@gib, [none], [], host_uuid: "none")
+  end
+
   test "stopped VMs still reserve their memory" do
     hosts = [host("h1", 8, [conn("a1")])]
     # The VM list does not say whether the VM runs: every VM counts.

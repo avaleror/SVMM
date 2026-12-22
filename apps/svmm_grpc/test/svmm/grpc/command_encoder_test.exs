@@ -188,7 +188,7 @@ defmodule Svmm.Grpc.CommandEncoderTest do
           iothread_pins: [%{iothread: 1, host_cpus: "2"}],
           numa_cells: [%{id: 0, vcpus: "0-3", memory_mib: 2048, host_node: 1}],
           hugepage_kib: 2048,
-          locked_memory: true,
+          locked_memory: false,
           vhostmd: true
         }
       })
@@ -200,7 +200,7 @@ defmodule Svmm.Grpc.CommandEncoderTest do
     assert t.emulator_cpus == "0-1" and t.iothreads == 1
     assert [%{iothread: 1, host_cpus: "2"}] = t.iothread_pins
     assert [%{id: 0, vcpus: "0-3", memory_bytes: 2_147_483_648, host_node: 1}] = t.numa_cells
-    assert t.hugepage_kib == 2048 and t.locked_memory and t.vhostmd
+    assert t.hugepage_kib == 2048 and not t.locked_memory and t.vhostmd
     refute t.no_balloon or t.cpu_cache_passthrough
 
     assert {:ok, %{spec: %{uuid: ""}}} = Events.parse_create_vm(ev)

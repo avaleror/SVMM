@@ -346,6 +346,7 @@ defmodule SvmmWeb.VmLive.New do
       {:tuning_emulator_cpus, m} -> {:t_emulator_cpus, m}
       {:tuning_iothreads, m} -> {:t_iothreads, m}
       {:tuning_hugepage_kib, m} -> {:t_hugepage_kib, m}
+      {:tuning_locked_memory, m} -> {:t_locked_memory, m}
       other -> other
     end)
   end
@@ -431,6 +432,9 @@ defmodule SvmmWeb.VmLive.New do
 
   defp schedule_error({:vhostmd_unavailable, text}),
     do: "This VM needs the vhostmd channel (host metrics for SAP). #{text}"
+
+  defp schedule_error({:hugepages_unavailable, text}),
+    do: "This VM is backed by huge pages, and the host does not have them reserved. #{text}"
 
   defp schedule_error(:system_connection_required),
     do:

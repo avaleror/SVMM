@@ -128,6 +128,12 @@ defmodule Svmm.Agents.VmTuning do
       t.hugepage_kib == 0 or rem(memory, t.hugepage_kib * 1024) == 0,
       "memory must be a whole number of huge pages"
     )
+    |> check(
+      :tuning_locked_memory,
+      not (t.hugepage_kib != 0 and t.locked_memory),
+      "huge pages are never swapped, so locking the memory adds nothing; turn one of them off " <>
+        "(a VM with both crashed at start-up twice in about 20 starts on the lab)"
+    )
   end
 
   defp topology(errors, %{sockets: 0, cores: 0, threads: 0}, _vcpus), do: errors

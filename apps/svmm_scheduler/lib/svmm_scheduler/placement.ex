@@ -91,6 +91,7 @@ defmodule SvmmScheduler.Placement do
           | :system_connection_required
           | :architecture
           | :vhostmd_unavailable
+          | :hugepages_unavailable
           | :insufficient_memory
 
   @typedoc "One host, judged for a new VM. `score` is set only when `result` is `:ok`; the bigger wins."
@@ -107,7 +108,9 @@ defmodule SvmmScheduler.Placement do
   The hard filters run in this order and the first that fails is the reason: not in the
   Default cluster, in the `:cluster_id` asked for, online (a live connection with libvirt
   working), a system connection when `:needs_system`, an architecture the agent builds, a
-  working vhostmd when `:needs_vhostmd` (unknown counts as working), and room for the memory.
+  working vhostmd when `:needs_vhostmd` (unknown counts as working), huge pages reserved for
+  the whole memory when `:hugepage_kib` is set (unknown counts as enough, `Svmm.HugePages`), and
+  room for the memory.
   A host that passes them all gets a score, `{kvm?, free_bytes, uuid}`: hardware
   virtualization first, then the most free memory.
 
@@ -124,6 +127,7 @@ defmodule SvmmScheduler.Placement do
       cluster_id: Keyword.get(opts, :cluster_id),
       needs_system: Keyword.get(opts, :needs_system, false),
       needs_vhostmd: Keyword.get(opts, :needs_vhostmd, false),
+      hugepage_kib: Keyword.get(opts, :hugepage_kib, 0),
       default_cluster: default_cluster()
     }
 
@@ -167,6 +171,7 @@ defmodule SvmmScheduler.Placement do
       &system_connection/1,
       &architecture/1,
       &vhostmd/1,
+      &hugepages/1,
       &memory/1
     ]
   end
@@ -185,6 +190,11 @@ defmodule SvmmScheduler.Placement do
 
   defp vhostmd(%{needs_vhostmd: false}), do: :ok
   defp vhostmd(%{host: h}), do: check(Svmm.Vhostmd.usable?(h), :vhostmd_unavailable)
+
+  defp hugepages(%{hugepage_kib: 0}), do: :ok
+
+  defp hugepages(%{host: h, hugepage_kib: kib, memory_bytes: m}),
+    do: check(Svmm.HugePages.usable?(h, kib, m), :hugepages_unavailable)
 
   defp memory(%{memory_bytes: 0}), do: :ok
   defp memory(%{memory_bytes: m, free: free}), do: check(free >= m, :insufficient_memory)
@@ -208,6 +218,9 @@ defmodule SvmmScheduler.Placement do
       (not installed, not running, no virtio transport, a wrong channel path) are skipped, and a
       named one is refused (`{:vhostmd_unavailable, reason_text}`). A host whose agent does not
       report vhostmd (`Svmm.Vhostmd.status/1` is `:unknown`) is given the benefit of the doubt.
+    * `:hugepage_kib` - the VM's memory is backed by huge pages of this size (2048 or 1048576, 0
+      for none): hosts that report fewer reserved pages than the memory needs are left out, and a
+      named one is refused (`{:hugepages_unavailable, reason_text}`). Unknown counts as enough.
     * `:needs_system` - the VM pins or reserves host resources (`Svmm.Agents.VmTuning.needs_system?/1`),
       which only a system libvirt connection can do: only system connections are used, and a host
       with a session connection alone is refused (`:system_connection_required`).
@@ -218,7 +231,8 @@ defmodule SvmmScheduler.Placement do
 
   Without `:host_uuid` the scheduler runs `evaluate/4` and takes the passing host with the
   best score. When none passes it says why: `:insufficient_memory` when some host only lacks
-  room, `{:vhostmd_unavailable, text}` when some only lacks vhostmd, `:system_connection_required`
+  room, `{:vhostmd_unavailable, text}` when some only lacks vhostmd,
+  `{:hugepages_unavailable, text}` when some only lacks reserved huge pages, `:system_connection_required`
   when a session connection would have done, and `:no_host_available` otherwise.
 
   The connection used is the live one with libvirt working, a system connection
@@ -232,10 +246,11 @@ defmodule SvmmScheduler.Placement do
              | :no_host_available
              | :insufficient_memory
              | :system_connection_required
-             | {:vhostmd_unavailable, String.t()}}
+             | {:vhostmd_unavailable, String.t()}
+             | {:hugepages_unavailable, String.t()}}
   def choose_host(memory_bytes, hosts, vms, opts \\ []) do
     case Keyword.get(opts, :host_uuid) do
-      uuid when is_binary(uuid) and uuid != "" -> named_host(uuid, hosts, opts)
+      uuid when is_binary(uuid) and uuid != "" -> named_host(uuid, memory_bytes, hosts, opts)
       _ -> automatic_host(memory_bytes, hosts, vms, opts)
     end
   end
@@ -263,6 +278,9 @@ defmodule SvmmScheduler.Placement do
       :vhostmd_unavailable in reasons ->
         {:error, {:vhostmd_unavailable, "No host has a working vhostmd."}}
 
+      :hugepages_unavailable in reasons ->
+        {:error, {:hugepages_unavailable, "No host has enough huge pages reserved."}}
+
       # Say why, when a host would do but only with its session connection.
       :system_connection_required in reasons and
           match?(
@@ -276,13 +294,13 @@ defmodule SvmmScheduler.Placement do
     end
   end
 
-  defp named_host(uuid, hosts, opts) do
+  defp named_host(uuid, memory_bytes, hosts, opts) do
     system? = Keyword.get(opts, :needs_system, false)
-    result = explicit_host(uuid, system_only(hosts, system?), opts)
+    result = explicit_host(uuid, memory_bytes, system_only(hosts, system?), opts)
 
     # Say why, when the host is there but only with a session connection.
     if system? and result == {:error, :host_offline} and
-         match?({:ok, _}, explicit_host(uuid, hosts, opts)),
+         match?({:ok, _}, explicit_host(uuid, memory_bytes, hosts, opts)),
        do: {:error, :system_connection_required},
        else: result
   end
@@ -294,12 +312,22 @@ defmodule SvmmScheduler.Placement do
 
   defp system_only(hosts, _), do: hosts
 
-  defp explicit_host(uuid, hosts, opts) do
+  defp explicit_host(uuid, memory_bytes, hosts, opts) do
     with %{} = host <- Enum.find(hosts, &(&1.uuid == uuid)) || {:error, :host_not_found},
          :ok <- vhostmd_ok(host, Keyword.get(opts, :needs_vhostmd, false)),
+         :ok <- hugepages_ok(host, Keyword.get(opts, :hugepage_kib, 0), memory_bytes),
          %{agent_id: agent_id} <-
            usable_connection(host, Keyword.get(opts, :agent_id)) || {:error, :host_offline} do
       {:ok, %{host_uuid: uuid, agent_id: agent_id}}
+    end
+  end
+
+  defp hugepages_ok(_host, 0, _memory_bytes), do: :ok
+
+  defp hugepages_ok(host, kib, memory_bytes) do
+    case Svmm.HugePages.problem(host, kib, memory_bytes) do
+      nil -> :ok
+      text -> {:error, {:hugepages_unavailable, text}}
     end
   end
 

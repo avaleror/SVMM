@@ -234,11 +234,31 @@ defmodule SvmmWeb.VmSettingsEditLiveTest do
     # The new vCPU count is what the topology is checked against.
     view
     |> form("#settings-form",
-      settings: %{vcpus: "3", t_cores: "3", t_numa: "0=0-2/2048", t_vcpu_pins: "0=2"}
+      settings: %{
+        vcpus: "3",
+        t_cores: "3",
+        t_numa: "0=0-2/2048",
+        t_vcpu_pins: "0=2",
+        t_hugepage_kib: "0"
+      }
     )
     |> render_submit()
 
     assert_receive {:sent, _, %{params: %{vcpus: 3, tuning: %{cores: 3}}}}
+  end
+
+  test "locked memory together with huge pages is refused, with the reason",
+       %{conn: conn} = ctx do
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.tuned}")
+    view |> element("#edit-settings") |> render_click()
+
+    # The VM has both; a save that keeps both says why it cannot.
+    view |> form("#settings-form", settings: %{t_vhostmd: "false"}) |> render_submit()
+    assert render(view) =~ "huge pages are never swapped"
+    refute_receive {:sent, _, %{action: :change_vm_settings}}, 50
+
+    view |> form("#settings-form", settings: %{t_locked_memory: "false"}) |> render_submit()
+    assert_receive {:sent, _, %{params: %{tuning: %{locked_memory: false, hugepage_kib: 2048}}}}
   end
 
   test "the NUMA cells are read from and written to the form", %{conn: conn} = ctx do
@@ -247,7 +267,13 @@ defmodule SvmmWeb.VmSettingsEditLiveTest do
 
     view
     |> form("#settings-form",
-      settings: %{t_cores: "1", t_threads: "1", t_sockets: "2", t_numa: "0=0/1024/0; 1=1/1024"}
+      settings: %{
+        t_cores: "1",
+        t_threads: "1",
+        t_sockets: "2",
+        t_numa: "0=0/1024/0; 1=1/1024",
+        t_hugepage_kib: "0"
+      }
     )
     |> render_submit()
 

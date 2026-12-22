@@ -34,6 +34,7 @@ defmodule SvmmScheduler do
           | :insufficient_memory
           | :system_connection_required
           | {:vhostmd_unavailable, String.t()}
+          | {:hugepages_unavailable, String.t()}
           | :too_many_sessions
           | :unknown_action
           | :invalid_params
@@ -107,6 +108,7 @@ defmodule SvmmScheduler do
       opts
       |> Keyword.put(:needs_system, VmTuning.needs_system?(tuning))
       |> Keyword.put(:needs_vhostmd, !!(tuning && tuning.vhostmd))
+      |> Keyword.put(:hugepage_kib, (tuning && tuning.hugepage_kib) || 0)
 
     # Placing and holding the memory happen in one call, so two quick creates do not both
     # read the same stale inventory. `vms` is the snapshot the holds were pruned with.

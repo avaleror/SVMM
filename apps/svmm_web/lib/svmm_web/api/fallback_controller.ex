@@ -55,6 +55,15 @@ defmodule SvmmWeb.API.FallbackController do
         "This VM needs the vhostmd channel (host metrics for SAP). #{text}"
       )
 
+  def call(conn, {:error, {:hugepages_unavailable, text}}),
+    do:
+      error(
+        conn,
+        409,
+        "invalid_state",
+        "This VM is backed by huge pages, and the host does not have them reserved. #{text}"
+      )
+
   def call(conn, {:error, :system_connection_required}),
     do:
       error(

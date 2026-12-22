@@ -40,6 +40,29 @@ defmodule SvmmScheduler.PlacementFiltersTest do
     result
   end
 
+  test "huge pages: the configured total must cover the memory, and the order of filters holds" do
+    topology = fn total ->
+      %{topology: %{numa_cells: [], hugepages: [%{size_kib: 2048, total: total, free: total}]}}
+    end
+
+    with_topology = fn host, total ->
+      %{host | connections: [Map.put(hd(host.connections), :resources, topology.(total))]}
+    end
+
+    h = with_topology.(host("h", 8, [conn("a1")]), 512)
+    assert result(@gib, h, hugepage_kib: 2048) == :ok
+    assert result(2 * @gib, h, hugepage_kib: 2048) == {:rejected, :hugepages_unavailable}
+    assert result(2 * @gib, h) == :ok
+
+    # Memory is judged after huge pages; a broken vhostmd comes first.
+    big = with_topology.(host("b", 1, [conn("a2")], vhostmd: %{@ready | active: false}), 0)
+
+    assert result(@gib, big, hugepage_kib: 2048, needs_vhostmd: true) ==
+             {:rejected, :vhostmd_unavailable}
+
+    assert result(@gib, big, hugepage_kib: 2048) == {:rejected, :hugepages_unavailable}
+  end
+
   test "vhostmd: a host known to lack it is rejected, an unknown one is not" do
     broken = host("b", 8, [conn("a1")], vhostmd: %{@ready | active: false})
     good = host("g", 8, [conn("a2")], vhostmd: @ready)
