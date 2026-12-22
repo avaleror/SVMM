@@ -83,6 +83,23 @@ if config_env() == :prod do
 
   config :svmm_web, SvmmWeb.Endpoint, url: [host: host], secret_key_base: secret_key_base
 
+  # More names browsers may use for the UI (PHX_HOST_ALIASES, comma separated): a name, an IP
+  # address or a wildcard such as *.internal. The live pages and the console sockets refuse a
+  # page whose host is not PHX_HOST or one of these (the origin check, which protects a logged-in
+  # user from other websites). A scheme or path in an entry is dropped (any scheme is accepted); a port is kept, so an
+  # entry with a port accepts only that port. Without aliases Phoenix keeps its own check against PHX_HOST.
+  phx_host_aliases =
+    setting.("PHX_HOST_ALIASES", "")
+    |> String.split(",")
+    |> Enum.map(&(&1 |> String.trim() |> String.replace(~r{^[a-zA-Z][a-zA-Z0-9+.-]*://}, "")))
+    |> Enum.map(&String.replace(&1, ~r{/.*$}, ""))
+    |> Enum.reject(&(&1 == ""))
+
+  if phx_host_aliases != [] do
+    config :svmm_web, SvmmWeb.Endpoint,
+      check_origin: Enum.map(Enum.uniq([host | phx_host_aliases]), &("//" <> &1))
+  end
+
   # HTTPS of the web UI and the API (WEB_TLS):
   #
   #   true   (default) the server has its own HTTPS listener on HTTPS_PORT (4443) and redirects

@@ -1,4 +1,19 @@
 -------------------------------------------------------------------
+Mon Dec 22 12:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
+
+- 0.5.4:
+  * PHX_HOST_ALIASES: more names, addresses or wildcards (*.internal)
+    that browsers may use for the web UI; before, the live pages
+    accepted only PHX_HOST and showed "We can't find the internet"
+    for any other name or the server's IP address
+  * a VM with huge pages is only placed on a host that has reserved
+    enough of them, and a named host that has not is refused (409)
+  * locked memory together with huge pages is refused (huge pages are
+    never swapped; a VM with both crashed at start-up on the lab)
+  * reservations keep their holds when reading the inventory fails and
+    match VMs by agent and uuid
+
+-------------------------------------------------------------------
 Fri Dec 18 17:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
 
 - 0.5.3: fixes from the first install test (Leap 16.1, 0.5.2):
