@@ -1,4 +1,23 @@
 -------------------------------------------------------------------
+Tue Dec 22 18:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
+
+- 0.5.5: configuration follows openSUSE UsrEtc (hermetic-usr):
+  * the defaults are /usr/etc/svmm/svmm.conf, shipped by the package,
+    never edited, read from there; the settings of the administrator
+    are /etc/svmm/svmm.conf, which overrides the defaults key by key
+    (it needs only the settings that change, a full copy also works),
+    followed by the files of /etc/svmm/svmm.conf.d/*.conf, which is the
+    recommended way to change a setting
+  * every svmm.conf that exists is read (/usr/etc/svmm/svmm.conf,
+    /etc/svmm.conf, /etc/svmm/svmm.conf, ./svmm.conf, each followed by
+    its .conf.d files); before, only the first one found was used
+  * the first install creates /etc/svmm/svmm.conf with the generated
+    SECRET_KEY_BASE and ERLANG_COOKIE; an existing complete file (0.5.4
+    and earlier) is kept and still overrides the new defaults
+  * svmm-promote reads all of them and writes to /etc/svmm/svmm.conf
+  * check for *.rpmnew and *.rpmsave files in /etc/svmm after the update
+
+-------------------------------------------------------------------
 Mon Dec 22 12:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
 
 - 0.5.4:
