@@ -42,3 +42,6 @@ npm-debug.log
 # Ignore AI local files
 /.claude/
 /.openai/
+# Runtime EKV store and coverage output in umbrella apps.
+/apps/*/data/
+/apps/*/cover/
