@@ -21,7 +21,7 @@ Ordered; the detail is in the sections below.
 11. **VM backup and disaster recovery** (section 4, section 11, architecture §24.3 and §24.9): after the control-plane backup (item 3), back up the VMs themselves (full and incremental through the libvirt backup API, schedules, retention, a copy outside the host), restore a VM to the same or another host, and the disaster-recovery plan around it: what is lost in each failure (a VM, a host, a pool, the primary, the site), the recovery point and time each backup gives, a runbook, and a recovery test that is run, not only written. Not built; the control-plane part is designed (§24.3), the VM part is a single line today.
 12. **Relationship views and diagrams** (section 3, `docs/inventory-views.md` §13): show how clusters, hosts, VMs, pools, networks and the control plane relate, in the UI (a map per cluster, "uses" and "used by" on every object, the effect of losing a host, pool or network) and in the documentation (the diagrams of the architecture and the wiki redrawn and kept in step). Not built; the inventory has no graph view.
 13. **`svmmctl`** (`../svmmctl`): the first contributions are under review (PRs #2, the skeleton, and #3, `vm` and `command` commands); see section 8.
-14. **Monitoring** (section 11, architecture §24.5): `/healthz`, Prometheus metrics, replica lag on the primary.
+14. **Monitoring** (section 11, architecture §24.5): `/healthz`, Prometheus metrics, replica lag on the primary, and the memory, CPU and network traffic of each SVMM node and agent on the Server page (section 3, "Resource use of SVMM itself").
 15. **Security:** `svmm pki` and `svmm-agent enroll`, certificate renewal, replica security (cluster TLS and the single cluster port are built, 2026-12-23: try them on two machines; then the allowlist), SBOM in the release (sections 6, 7 and 9).
 
 ### Recently done
@@ -99,6 +99,11 @@ Documentation: the wiki pages *Storage*, *SAP workloads* and the CI and release 
   - [ ] UI: graphs on the VM, host and cluster pages; the disk "usage graph" of section 4 is the same work
   - [ ] Per cluster access: a `power_user` sees the metrics of their clusters only
   - [ ] Scale check with the fake agent (2000 VMs, 50 hosts): samples per second, memory of the series, the cost to the LiveViews
+- [ ] **Resource use of SVMM itself in the infrastructure view** (Server page, `/server`; asked 2026-12-23): memory and CPU, ideally network traffic too, of every SVMM node (primary and replicas) and of every agent, so an operator sees what the control plane costs and spots a node or an agent that grows. Today the page shows nodes, roles and agents, not what they use.
+  - [ ] Server nodes: the BEAM's memory (`:erlang.memory/0`: total, processes, binaries, ETS), its CPU (scheduler utilisation, `:scheduler.utilization/1`, or the OS process's CPU time), the process count, the EKV data size on disk, and network traffic of the cluster link and of the agent channel (bytes in and out per socket from `:inet.getstat/2`, or the OS counters of the process). A replica reports its own over distribution, so the primary's page shows every node.
+  - [ ] Agents: their own process (RSS, CPU time, goroutines, open file descriptors; Go's `runtime` and `/proc/self`) and the bytes they send and receive on the gRPC stream, reported in the heartbeat or a small new event (an additive proto field; older agents show nothing). Not the host's or the VMs' use: that is the metrics item above.
+  - [ ] UI: a row per node and per agent on the Server page (current value, and a short history once the in-memory series of the metrics item exists); the same numbers in the Prometheus endpoint (`svmm_node_*`, `svmm_agent_*`) and in REST.
+  - [ ] Warn when a node or agent keeps growing (memory) or the BEAM's run queue stays long.
 - [x] Show networks and storage pools configured in KVM host
 - [x] Show network interfaces and virtual disks configured inside the VM
 - [ ] VM list filter by name and state; state labels *(spec: `vm.md` §5.3)*

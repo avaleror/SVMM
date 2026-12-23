@@ -1,4 +1,27 @@
 -------------------------------------------------------------------
+Wed Dec 23 10:30:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
+
+- 0.6.1: installation and configuration:
+  * the package no longer creates /etc/svmm/svmm.conf: copy
+    /usr/etc/svmm/svmm.conf there (root:svmm 0640) and edit the copy;
+    an existing file is used as it is
+  * the shipped file has placeholders for ERLANG_COOKIE and
+    SECRET_KEY_BASE (REPLACE_WITH_A_SECRET) and the commands that fill
+    them in; svmm refuses to start while one is left or missing, and
+    says which and what to run (before, a missing cookie only showed
+    "cat: .../releases/COOKIE: No such file or directory")
+  * configuration errors exit with 78 and the service is not restarted
+    on them (RestartPreventExitStatus), instead of every 5 seconds
+  * SERVER_IP (or DNS_CLUSTER_QUERY) with a port is refused, with the
+    setting to write: the ports are CLUSTER_PORT and GRPC_PORT; the
+    startup summary of a replica shows the cluster port
+  * svmm-pki init and web write an IP address as an IP entry of the
+    certificate, so a setup without DNS works (agents that connect by
+    IP refused the certificate: "IP address mismatch")
+  * development from source is not affected: the placeholders count as
+    unset and the development defaults apply
+
+-------------------------------------------------------------------
 Wed Dec 23 09:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
 
 - 0.6.0: the cluster link between the primary and the replicas uses
