@@ -101,6 +101,9 @@ defmodule SvmmWeb.API.Serializer do
         settings: settings(live_xml(v)),
         inactive_xml: Map.get(v, :inactive_xml, ""),
         pending_changes: Svmm.VmSettings.pending(live_xml(v), Map.get(v, :inactive_xml)),
+        # Pinned to its host or cluster-managed, why, and what it holds there (CPUs, huge pages,
+        # PCI devices): Svmm.PlacementMode.
+        placement: Svmm.PlacementMode.of(v.xml),
         snapshots: Svmm.Agents.VmSnapshots.get(v.agent_id, v.uuid)
       })
     else

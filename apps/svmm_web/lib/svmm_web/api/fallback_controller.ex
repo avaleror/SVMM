@@ -64,13 +64,31 @@ defmodule SvmmWeb.API.FallbackController do
         "This VM is backed by huge pages, and the host does not have them reserved. #{text}"
       )
 
+  def call(conn, {:error, {:devices_unavailable, text}}),
+    do:
+      error(
+        conn,
+        409,
+        "invalid_state",
+        "The PCI devices this VM asks for are not free on the host. #{text}"
+      )
+
+  def call(conn, {:error, {:resources_taken, text}}),
+    do:
+      error(
+        conn,
+        409,
+        "invalid_state",
+        "Another VM of the host holds what this VM needs exclusively. #{text}"
+      )
+
   def call(conn, {:error, :system_connection_required}),
     do:
       error(
         conn,
         409,
         "invalid_state",
-        "This VM pins CPUs or reserves memory, which needs a system libvirt connection; the host has only a session one."
+        "This VM pins CPUs, reserves memory or uses host PCI devices, which needs a system libvirt connection; the host has only a session one."
       )
 
   def call(conn, {:error, reason})

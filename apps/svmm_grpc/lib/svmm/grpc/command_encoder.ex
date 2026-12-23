@@ -288,7 +288,9 @@ defmodule Svmm.Grpc.CommandEncoder do
       vnc: spec.vnc,
       serial: spec.serial,
       tuning: tuning(Map.get(spec, :tuning)),
-      uuid: Map.get(spec, :uuid, "")
+      uuid: Map.get(spec, :uuid, ""),
+      # The addresses the scheduler chose (Svmm.Passthrough), each IOMMU group whole.
+      host_devices: Enum.map(Map.get(spec, :host_devices, []), &%VmSpec.HostDevice{address: &1})
     }
   end
 

@@ -429,7 +429,9 @@ defmodule SvmmWeb.API.VmController do
       vnc: vm["vnc"],
       serial: vm["serial"],
       tuning: vm["tuning"],
-      uuid: vm["uuid"]
+      uuid: vm["uuid"],
+      host_devices: vm["host_devices"],
+      device_requests: vm["device_requests"]
     }
 
     case VmSpec.normalize(attrs) do

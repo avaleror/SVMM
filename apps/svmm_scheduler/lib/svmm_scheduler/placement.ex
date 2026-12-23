@@ -17,6 +17,8 @@ defmodule SvmmScheduler.Placement do
   Anything else is refused by `target/4`.
   """
 
+  alias Svmm.{HostClaims, Passthrough}
+
   @vm_actions [
     :start_vm,
     :stop_vm,
@@ -92,14 +94,24 @@ defmodule SvmmScheduler.Placement do
           | :architecture
           | :vhostmd_unavailable
           | :hugepages_unavailable
+          | :devices_unavailable
+          | :resources_taken
           | :insufficient_memory
 
-  @typedoc "One host, judged for a new VM. `score` is set only when `result` is `:ok`; the bigger wins."
+  @typedoc """
+  One host, judged for a new VM. `score` is set only when `result` is `:ok`; the bigger wins.
+  `detail` says why in a sentence, for the rejections that have one (`:devices_unavailable`,
+  `:resources_taken`). `host_devices` are the PCI addresses the VM would get there (`[]` when it
+  asks for none), and `claim` what it would hold (`Svmm.HostClaims`).
+  """
   @type verdict :: %{
           host_uuid: String.t(),
           agent_id: String.t() | nil,
           result: :ok | {:rejected, rejection()},
-          score: term() | nil
+          score: term() | nil,
+          detail: String.t() | nil,
+          host_devices: [String.t()],
+          claim: Svmm.HostClaims.claim()
         }
 
   @doc """
@@ -109,8 +121,10 @@ defmodule SvmmScheduler.Placement do
   Default cluster, in the `:cluster_id` asked for, online (a live connection with libvirt
   working), a system connection when `:needs_system`, an architecture the agent builds, a
   working vhostmd when `:needs_vhostmd` (unknown counts as working), huge pages reserved for
-  the whole memory when `:hugepage_kib` is set (unknown counts as enough, `Svmm.HugePages`), and
-  room for the memory.
+  the whole memory when `:hugepage_kib` is set (unknown counts as enough, `Svmm.HugePages`), the
+  PCI devices asked for (`:host_devices`, `:device_requests`, `Svmm.Passthrough`), what the VM
+  would hold exclusively not held by another VM of the host or a create in flight (pinned CPUs,
+  huge pages, devices: `:tuning`, `:pending_claims`, `Svmm.HostClaims`), and room for the memory.
   A host that passes them all gets a score, `{kvm?, free_bytes, uuid}`: hardware
   virtualization first, then the most free memory.
 
@@ -131,35 +145,99 @@ defmodule SvmmScheduler.Placement do
       default_cluster: default_cluster()
     }
 
+    ctx = Map.merge(ctx, claim_context(memory_bytes, vms, opts))
     for host <- hosts, do: verdict(host_context(host, used, ctx))
+  end
+
+  # What the VM would hold, and what the others hold, host by host. Nothing is parsed for a VM
+  # that holds nothing (most of them).
+  defp claim_context(memory_bytes, vms, opts) do
+    addresses = Keyword.get(opts, :host_devices, [])
+    requests = Keyword.get(opts, :device_requests, [])
+
+    claim =
+      Keyword.get(opts, :claim) ||
+        HostClaims.from_request(Keyword.get(opts, :tuning), memory_bytes, addresses)
+
+    wants_devices = Passthrough.wanted?(addresses, requests)
+
+    holders =
+      if HostClaims.empty?(claim) and not wants_devices,
+        do: %{},
+        else: HostClaims.by_host(vms, Keyword.get(opts, :pending_claims, []))
+
+    %{
+      claim: claim,
+      addresses: addresses,
+      requests: requests,
+      wants_devices: wants_devices,
+      holders: holders
+    }
   end
 
   defp host_context(host, used, ctx) do
     usable = usable_connections(host)
     system = Enum.filter(usable, &(&1.connection_type == :system))
     conn = if ctx.needs_system, do: List.first(system), else: List.first(usable)
+    holders = Map.get(ctx.holders, host.uuid, [])
+    devices = host_devices(host, conn, holders, ctx)
+
+    claim = with_devices(ctx, devices)
 
     Map.merge(ctx, %{
       host: host,
       usable: usable,
       conn: conn,
-      free: free_memory(host, used)
+      free: free_memory(host, used),
+      host_holders: holders,
+      host_devices: devices,
+      host_claim: claim
     })
   end
 
+  # The claim with the devices this host gives. A VM that asks for none keeps the devices of its
+  # claim (a raw XML's `<hostdev>`).
+  defp with_devices(%{wants_devices: true, claim: claim}, {:ok, addresses}),
+    do: %{claim | devices: MapSet.new(addresses)}
+
+  defp with_devices(%{claim: claim}, _devices), do: claim
+
+  defp host_devices(_host, _conn, _holders, %{wants_devices: false}), do: {:ok, []}
+
+  defp host_devices(host, conn, holders, ctx) do
+    if conn == nil or Passthrough.agent_supports?(conn) do
+      Passthrough.resolve(host, ctx.addresses, ctx.requests, HostClaims.union(holders).devices)
+    else
+      {:error,
+       "The agent of this host (#{conn.agent_version || "an unknown version"}) cannot give PCI " <>
+         "devices to a VM: it needs svmm-agent 0.6.0 or later."}
+    end
+  end
+
   defp verdict(c) do
-    result = Enum.find_value(filters(), :ok, &rejection(&1.(c)))
+    {result, detail} =
+      Enum.find_value(filters(), {:ok, nil}, fn filter ->
+        case filter.(c) do
+          :ok -> nil
+          {:rejected, reason} -> {{:rejected, reason}, nil}
+          {:rejected, reason, text} -> {{:rejected, reason}, text}
+        end
+      end)
 
     %{
       host_uuid: c.host.uuid,
       agent_id: c.conn && c.conn.agent_id,
       result: result,
-      score: if(result == :ok, do: score(c))
+      score: if(result == :ok, do: score(c)),
+      detail: detail,
+      host_devices:
+        case c.host_devices do
+          {:ok, addresses} -> addresses
+          _ -> []
+        end,
+      claim: c.host_claim
     }
   end
-
-  defp rejection(:ok), do: nil
-  defp rejection({:rejected, _} = r), do: r
 
   # The hard filters, in the order they are checked. Each takes the host context and says
   # `:ok` or why not.
@@ -172,6 +250,8 @@ defmodule SvmmScheduler.Placement do
       &architecture/1,
       &vhostmd/1,
       &hugepages/1,
+      &devices/1,
+      &claims/1,
       &memory/1
     ]
   end
@@ -195,6 +275,16 @@ defmodule SvmmScheduler.Placement do
 
   defp hugepages(%{host: h, hugepage_kib: kib, memory_bytes: m}),
     do: check(Svmm.HugePages.usable?(h, kib, m), :hugepages_unavailable)
+
+  defp devices(%{host_devices: {:ok, _}}), do: :ok
+  defp devices(%{host_devices: {:error, text}}), do: {:rejected, :devices_unavailable, text}
+
+  defp claims(%{host_claim: claim, host_holders: holders, host: host}) do
+    case HostClaims.conflicts(host, holders, claim) do
+      [] -> :ok
+      [{_kind, text} | _] -> {:rejected, :resources_taken, text}
+    end
+  end
 
   defp memory(%{memory_bytes: 0}), do: :ok
   defp memory(%{memory_bytes: m, free: free}), do: check(free >= m, :insufficient_memory)
@@ -226,20 +316,41 @@ defmodule SvmmScheduler.Placement do
       with a session connection alone is refused (`:system_connection_required`).
     * `:reserved` - `%{host_uuid => bytes}` held by creates still in flight
       (`SvmmScheduler.Reservations`), counted as used memory.
+    * `:tuning` - the VM's normalized tuning: the host CPUs its vCPUs, emulator and I/O threads
+      are pinned to and its huge pages must not be held by another VM of the host
+      (`Svmm.HostClaims`); a host where they are is left out, and a named one is refused
+      (`{:resources_taken, text}`).
+    * `:host_devices`, `:device_requests` - the PCI devices asked for, by address and by kind
+      (`Svmm.Passthrough`): a host that does not have them free and assignable, or whose agent is
+      too old, is left out, and a named one is refused (`{:devices_unavailable, text}`). The
+      addresses the VM gets there, its IOMMU groups completed, are in the result's `host_devices`.
+    * `:pending_claims` - `[%{host_uuid, name, claim}]`, what the creates in flight will hold.
+    * `:claim` - what the VM holds, when it is known whole already (a raw XML,
+      `Svmm.HostClaims.from_xml/1`); it replaces what `:tuning` and `:host_devices` would give.
 
   The hosts of the Default cluster are never chosen automatically: name the host.
 
   Without `:host_uuid` the scheduler runs `evaluate/4` and takes the passing host with the
   best score. When none passes it says why: `:insufficient_memory` when some host only lacks
   room, `{:vhostmd_unavailable, text}` when some only lacks vhostmd,
-  `{:hugepages_unavailable, text}` when some only lacks reserved huge pages, `:system_connection_required`
+  `{:hugepages_unavailable, text}` when some only lacks reserved huge pages, `{:devices_unavailable,
+  text}` and `{:resources_taken, text}` (the reason of the first such host), `:system_connection_required`
   when a session connection would have done, and `:no_host_available` otherwise.
+
+  The result has `host_uuid`, `agent_id`, `host_devices` (the PCI addresses to give the VM) and
+  `claim` (what the VM will hold, for `SvmmScheduler.Reservations`).
 
   The connection used is the live one with libvirt working, a system connection
   first.
   """
   @spec choose_host(non_neg_integer(), [map()], [map()], keyword()) ::
-          {:ok, %{host_uuid: String.t(), agent_id: String.t()}}
+          {:ok,
+           %{
+             host_uuid: String.t(),
+             agent_id: String.t(),
+             host_devices: [String.t()],
+             claim: Svmm.HostClaims.claim()
+           }}
           | {:error,
              :host_not_found
              | :host_offline
@@ -247,10 +358,12 @@ defmodule SvmmScheduler.Placement do
              | :insufficient_memory
              | :system_connection_required
              | {:vhostmd_unavailable, String.t()}
-             | {:hugepages_unavailable, String.t()}}
+             | {:hugepages_unavailable, String.t()}
+             | {:devices_unavailable, String.t()}
+             | {:resources_taken, String.t()}}
   def choose_host(memory_bytes, hosts, vms, opts \\ []) do
     case Keyword.get(opts, :host_uuid) do
-      uuid when is_binary(uuid) and uuid != "" -> named_host(uuid, memory_bytes, hosts, opts)
+      uuid when is_binary(uuid) and uuid != "" -> named_host(uuid, memory_bytes, hosts, vms, opts)
       _ -> automatic_host(memory_bytes, hosts, vms, opts)
     end
   end
@@ -264,7 +377,14 @@ defmodule SvmmScheduler.Placement do
 
       ok ->
         best = Enum.max_by(ok, & &1.score)
-        {:ok, %{host_uuid: best.host_uuid, agent_id: best.agent_id}}
+
+        {:ok,
+         %{
+           host_uuid: best.host_uuid,
+           agent_id: best.agent_id,
+           host_devices: best.host_devices,
+           claim: best.claim
+         }}
     end
   end
 
@@ -281,6 +401,12 @@ defmodule SvmmScheduler.Placement do
       :hugepages_unavailable in reasons ->
         {:error, {:hugepages_unavailable, "No host has enough huge pages reserved."}}
 
+      :resources_taken in reasons ->
+        {:error, {:resources_taken, first_detail(verdicts, :resources_taken)}}
+
+      :devices_unavailable in reasons ->
+        {:error, {:devices_unavailable, first_detail(verdicts, :devices_unavailable)}}
+
       # Say why, when a host would do but only with its session connection.
       :system_connection_required in reasons and
           match?(
@@ -294,13 +420,20 @@ defmodule SvmmScheduler.Placement do
     end
   end
 
-  defp named_host(uuid, memory_bytes, hosts, opts) do
+  defp first_detail(verdicts, reason) do
+    Enum.find_value(verdicts, fn
+      %{result: {:rejected, ^reason}, detail: text} when is_binary(text) -> text
+      _ -> nil
+    end)
+  end
+
+  defp named_host(uuid, memory_bytes, hosts, vms, opts) do
     system? = Keyword.get(opts, :needs_system, false)
-    result = explicit_host(uuid, memory_bytes, system_only(hosts, system?), opts)
+    result = explicit_host(uuid, memory_bytes, system_only(hosts, system?), vms, opts)
 
     # Say why, when the host is there but only with a session connection.
     if system? and result == {:error, :host_offline} and
-         match?({:ok, _}, explicit_host(uuid, memory_bytes, hosts, opts)),
+         match?({:ok, _}, explicit_host(uuid, memory_bytes, hosts, vms, opts)),
        do: {:error, :system_connection_required},
        else: result
   end
@@ -312,15 +445,35 @@ defmodule SvmmScheduler.Placement do
 
   defp system_only(hosts, _), do: hosts
 
-  defp explicit_host(uuid, memory_bytes, hosts, opts) do
+  # The operator's host: its memory is not checked (they may overcommit on purpose), but what a VM
+  # holds exclusively is, since two VMs cannot both have it.
+  defp explicit_host(uuid, memory_bytes, hosts, vms, opts) do
     with %{} = host <- Enum.find(hosts, &(&1.uuid == uuid)) || {:error, :host_not_found},
          :ok <- vhostmd_ok(host, Keyword.get(opts, :needs_vhostmd, false)),
          :ok <- hugepages_ok(host, Keyword.get(opts, :hugepage_kib, 0), memory_bytes),
-         %{agent_id: agent_id} <-
-           usable_connection(host, Keyword.get(opts, :agent_id)) || {:error, :host_offline} do
-      {:ok, %{host_uuid: uuid, agent_id: agent_id}}
+         %{agent_id: agent_id} = conn <-
+           usable_connection(host, Keyword.get(opts, :agent_id)) || {:error, :host_offline},
+         {:ok, devices, claim} <- exclusive_ok(host, conn, memory_bytes, vms, opts) do
+      {:ok, %{host_uuid: uuid, agent_id: agent_id, host_devices: devices, claim: claim}}
     end
   end
+
+  defp exclusive_ok(host, conn, memory_bytes, vms, opts) do
+    ctx = claim_context(memory_bytes, vms, opts)
+    holders = Map.get(ctx.holders, host.uuid, [])
+
+    with {:ok, devices} <- named_devices(host_devices(host, conn, holders, ctx)),
+         claim = with_devices(ctx, {:ok, devices}),
+         [] <- HostClaims.conflicts(host, holders, claim) do
+      {:ok, devices, claim}
+    else
+      [{_kind, text} | _] -> {:error, {:resources_taken, text}}
+      {:error, _} = error -> error
+    end
+  end
+
+  defp named_devices({:ok, _} = ok), do: ok
+  defp named_devices({:error, text}), do: {:error, {:devices_unavailable, text}}
 
   defp hugepages_ok(_host, 0, _memory_bytes), do: :ok
 

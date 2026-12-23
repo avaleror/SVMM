@@ -23,7 +23,9 @@ defmodule Svmm.Agents.VmSpecTest do
              vnc: true,
              serial: true,
              tuning: nil,
-             uuid: ""
+             uuid: "",
+             host_devices: [],
+             device_requests: []
            }
   end
 
@@ -71,6 +73,37 @@ defmodule Svmm.Agents.VmSpecTest do
     for path <- ["", "rel.img", "/a/../b.img"] do
       assert {:error, %{disk_path: _}} =
                VmSpec.normalize(params(%{disk_kind: :existing, disk_path: path}))
+    end
+  end
+
+  test "host devices and device requests" do
+    base = %{name: "gpu", memory_bytes: 1_073_741_824, vcpus: 2}
+
+    assert {:ok, %{host_devices: [], device_requests: []}} = VmSpec.normalize(base)
+
+    assert {:ok, spec} =
+             VmSpec.normalize(
+               Map.merge(base, %{
+                 "host_devices" => "0000:41:00.0, 0000:AF:00.1",
+                 "device_requests" => [
+                   %{"vendor_id" => "0x10DE", "product_id" => "", "count" => "2"}
+                 ]
+               })
+             )
+
+    assert spec.host_devices == ["0000:41:00.0", "0000:af:00.1"]
+    assert spec.device_requests == [%{vendor_id: "10de", product_id: "", count: 2}]
+
+    assert {:ok, %{host_devices: ["0000:41:00.0"]}} =
+             VmSpec.normalize(Map.put(base, :host_devices, [%{address: "0000:41:00.0"}]))
+
+    for bad <- [["41:00.0"], ["0000:41:00.0", "0000:41:00.0"], [7], List.duplicate("x", 9)] do
+      assert {:error, %{host_devices: _}} = VmSpec.normalize(Map.put(base, :host_devices, bad))
+    end
+
+    for bad <- [[%{vendor_id: "nvidia"}], [%{vendor_id: "10de", count: 9}], ["10de"]] do
+      assert {:error, %{device_requests: _}} =
+               VmSpec.normalize(Map.put(base, :device_requests, bad))
     end
   end
 

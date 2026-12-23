@@ -35,6 +35,8 @@ defmodule SvmmScheduler do
           | :system_connection_required
           | {:vhostmd_unavailable, String.t()}
           | {:hugepages_unavailable, String.t()}
+          | {:devices_unavailable, String.t()}
+          | {:resources_taken, String.t()}
           | :too_many_sessions
           | :unknown_action
           | :invalid_params
@@ -54,8 +56,11 @@ defmodule SvmmScheduler do
   def submit(action, params \\ %{}) when is_map(params) do
     {pin, params} = Map.pop(params, :agent_id)
 
-    with {:ok, agent_id} <- Placement.target(action, params, pin, Inventory.list_vms()),
+    vms = Inventory.list_vms()
+
+    with {:ok, agent_id} <- Placement.target(action, params, pin, vms),
          :ok <- check_shared_storage(action, agent_id, params),
+         :ok <- check_claims(action, agent_id, params, vms),
          {:ok, id} <- Agents.command(agent_id, action, params) do
       {:ok, %{id: id, agent_id: agent_id}}
     end
@@ -72,6 +77,30 @@ defmodule SvmmScheduler do
 
   defp check_shared_storage(_action, _agent_id, _params), do: :ok
 
+  # A new tuning must not take what another VM of the host holds: its pinned CPUs, or more huge
+  # pages than the host reserves for all of them (`Svmm.HostClaims`). The VM's own devices stay.
+  defp check_claims(:change_vm_settings, agent_id, %{tuning: tuning} = params, vms)
+       when is_map(tuning) do
+    with %{} = vm <- Enum.find(vms, &(&1.agent_id == agent_id and &1.uuid == params.vm_uuid)),
+         %{} = host <- Enum.find(Inventory.list_hosts(), &(&1.uuid == vm.host_uuid)) do
+      own = Svmm.HostClaims.from_xml(vm.xml)
+      memory = Map.get(params, :memory_bytes) || vm.memory_bytes
+      claim = %{Svmm.HostClaims.from_request(tuning, memory) | devices: own.devices}
+
+      holders =
+        Map.get(Svmm.HostClaims.by_host(vms, [], except: {agent_id, vm.uuid}), host.uuid, [])
+
+      case Svmm.HostClaims.conflicts(host, holders, claim) do
+        [] -> :ok
+        [{_kind, text} | _] -> {:error, {:resources_taken, text}}
+      end
+    else
+      _ -> :ok
+    end
+  end
+
+  defp check_claims(_action, _agent_id, _params, _vms), do: :ok
+
   @doc """
   Creates a VM, choosing the host. `source` is `{:xml, xml}` (define from raw libvirt
   XML) or `{:spec, spec}` (a normalized `Svmm.Agents.VmSpec` the agent builds the XML
@@ -81,8 +110,12 @@ defmodule SvmmScheduler do
   `SvmmScheduler.Placement.choose_host/4`), `:cluster_id` (restrict automatic choice)
   and `:start` (start the VM once defined, default `false`).
 
-  The VM's memory is held on the chosen host until the VM shows up in the inventory
-  (`SvmmScheduler.Reservations`), and counted as used by the next placements.
+  The VM's memory, and what it holds exclusively (pinned CPUs, huge pages, PCI devices,
+  `Svmm.HostClaims`), are held on the chosen host until the VM shows up in the inventory
+  (`SvmmScheduler.Reservations`), and counted as used by the next placements. A spec's
+  `host_devices` and `device_requests` become the PCI addresses of the chosen host, each IOMMU
+  group whole (`Svmm.Passthrough`), before the spec is sent. A raw XML's pinned CPUs, huge pages and
+  `<hostdev>` devices are checked the same way.
 
   Returns the command to follow and where it went. When the command succeeds its
   result data carries `vm_uuid` and `name`; a failure to *start* still reports them,
@@ -104,24 +137,53 @@ defmodule SvmmScheduler do
            Map.get(spec, :tuning)}
       end
 
+    {addresses, requests} = device_wishes(source)
+    devices? = Svmm.Passthrough.wanted?(addresses, requests)
+
     opts =
       opts
-      |> Keyword.put(:needs_system, VmTuning.needs_system?(tuning))
+      |> Keyword.put(:needs_system, VmTuning.needs_system?(tuning) or devices?)
       |> Keyword.put(:needs_vhostmd, !!(tuning && tuning.vhostmd))
       |> Keyword.put(:hugepage_kib, (tuning && tuning.hugepage_kib) || 0)
+      |> Keyword.put(:tuning, tuning)
+      |> Keyword.put(:host_devices, addresses)
+      |> Keyword.put(:device_requests, requests)
+      |> put_xml_claim(source)
 
     # Placing and holding the memory happen in one call, so two quick creates do not both
     # read the same stale inventory. `vms` is the snapshot the holds were pruned with.
-    Reservations.reserve(memory, fn reserved, vms ->
-      opts = Keyword.put(opts, :reserved, reserved)
+    Reservations.reserve(memory, fn reserved, vms, pending ->
+      opts = opts |> Keyword.put(:reserved, reserved) |> Keyword.put(:pending_claims, pending)
 
-      with {:ok, %{agent_id: agent_id, host_uuid: host_uuid}} <-
+      with {:ok, %{agent_id: agent_id, host_uuid: host_uuid} = placed} <-
              Placement.choose_host(memory, Inventory.list_hosts(), vms, opts),
+           params = with_devices(params, placed),
            {:ok, id} <- Agents.command(agent_id, action, params) do
-        {:ok, %{id: id, agent_id: agent_id, host_uuid: host_uuid}}
+        {:ok, %{id: id, agent_id: agent_id, host_uuid: host_uuid, claim: placed.claim}}
       end
     end)
+    |> drop_claim()
   end
+
+  defp device_wishes({:spec, spec}),
+    do: {Map.get(spec, :host_devices, []), Map.get(spec, :device_requests, [])}
+
+  defp device_wishes(_xml), do: {[], []}
+
+  # A raw XML is placed with what its definition holds (it has no tuning map).
+  defp put_xml_claim(opts, {:xml, xml}),
+    do: Keyword.put(opts, :claim, Svmm.HostClaims.from_xml(xml))
+
+  defp put_xml_claim(opts, _spec), do: opts
+
+  # The spec goes to the agent with the addresses of the host chosen, the groups completed.
+  defp with_devices(%{spec: spec} = params, %{host_devices: devices}),
+    do: %{params | spec: Map.put(spec, :host_devices, devices)}
+
+  defp with_devices(params, _placed), do: params
+
+  defp drop_claim({:ok, result}), do: {:ok, Map.delete(result, :claim)}
+  defp drop_claim(other), do: other
 
   @doc """
   Opens a VNC console to a VM for `owner` (the user who will watch it).

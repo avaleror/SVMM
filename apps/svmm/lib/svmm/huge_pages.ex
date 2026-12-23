@@ -25,7 +25,7 @@ defmodule Svmm.HugePages do
   def status(host, size_kib, memory_bytes) do
     case topology(host) do
       nil -> :unknown
-      topology -> judge(configured_kib(topology, size_kib), size_kib, memory_bytes)
+      topology -> judge(configured(topology, size_kib), size_kib, memory_bytes)
     end
   end
 
@@ -40,6 +40,18 @@ defmodule Svmm.HugePages do
     case status(host, size_kib, memory_bytes) do
       {:short, text} -> text
       _ -> nil
+    end
+  end
+
+  @doc """
+  The KiB of huge pages of `size_kib` the host reserves, or `nil` when it did not report its
+  topology.
+  """
+  @spec configured_kib(map(), pos_integer()) :: non_neg_integer() | nil
+  def configured_kib(host, size_kib) do
+    case topology(host) do
+      nil -> nil
+      topology -> configured(topology, size_kib)
     end
   end
 
@@ -78,7 +90,7 @@ defmodule Svmm.HugePages do
 
   defp topology(_host), do: nil
 
-  defp configured_kib(topology, size_kib) do
+  defp configured(topology, size_kib) do
     cells = Map.get(topology, :numa_cells, [])
 
     pages =

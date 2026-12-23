@@ -1,6 +1,7 @@
 defmodule SvmmScheduler.Reservations do
   @moduledoc """
-  Memory held for VM creates that are in flight (SVMM_ARCHITECTURE.md §23.2).
+  Memory held for VM creates that are in flight (SVMM_ARCHITECTURE.md §23.2), and what they will
+  hold exclusively (pinned CPUs, huge pages, PCI devices: a `Svmm.HostClaims` claim, §23.7).
 
   A create is placed on the inventory, but the new VM only shows up there once its agent
   reports it. Without a hold, two quick creates read the same stale inventory and can land
@@ -27,7 +28,8 @@ defmodule SvmmScheduler.Reservations do
   @type hold :: %{
           required(:host_uuid) => String.t(),
           optional(:agent_id) => String.t(),
-          required(:bytes) => pos_integer(),
+          required(:bytes) => non_neg_integer(),
+          optional(:claim) => Svmm.HostClaims.claim(),
           required(:command_id) => String.t(),
           required(:at) => DateTime.t()
         }
@@ -37,10 +39,11 @@ defmodule SvmmScheduler.Reservations do
 
   @doc """
   Runs `place` with the live totals (`%{host_uuid => bytes}`) and, when it returns
-  `{:ok, %{id: command_id, host_uuid: host}}` (and `agent_id`) and `bytes` is above 0, holds
-  `bytes` on that host. Returns what `place` returned. Calls are serialized. A `place` of
-  arity 2 also gets the inventory's VMs, the same list the holds were pruned with, so a VM
-  that shows up in between is not counted twice. If `place` raises or exits, the caller gets
+  `{:ok, %{id: command_id, host_uuid: host}}` (and `agent_id`, and `claim`), holds `bytes` and the
+  claim on that host, unless both are nothing. Returns what `place` returned. Calls are
+  serialized. A `place` of arity 2 also gets the inventory's VMs, the same list the holds were
+  pruned with, so a VM that shows up in between is not counted twice; one of arity 3 also gets the
+  claims in flight, `[%{host_uuid, name, claim}]` (`Svmm.HostClaims`). If `place` raises or exits, the caller gets
   `{:error, :placement_failed}` and the holds already recorded stay. If the inventory cannot
   be read, the caller gets `{:error, :inventory_unavailable}`.
   """
@@ -49,8 +52,10 @@ defmodule SvmmScheduler.Reservations do
              place:
                (%{String.t() => non_neg_integer()} -> result)
                | (%{String.t() => non_neg_integer()}, [map()] -> result)
+               | (%{String.t() => non_neg_integer()}, [map()], [map()] -> result)
   def reserve(bytes, place)
-      when is_integer(bytes) and (is_function(place, 1) or is_function(place, 2)),
+      when is_integer(bytes) and
+             (is_function(place, 1) or is_function(place, 2) or is_function(place, 3)),
       do: GenServer.call(__MODULE__, {:reserve, bytes, place}, 30_000)
 
   @doc "The memory held per host, `%{host_uuid => bytes}`."
@@ -119,29 +124,51 @@ defmodule SvmmScheduler.Reservations do
     case inventory() do
       {:ok, vms} ->
         holds = prune(holds, vms)
-        reply_reserve(run(place, sum(holds), vms), bytes, holds)
+        reply_reserve(run(place, sum(holds), vms, claims(holds)), bytes, holds)
 
       :error ->
         {:reply, {:error, :inventory_unavailable}, holds}
     end
   end
 
-  defp reply_reserve({:ok, %{id: id, host_uuid: host} = placed} = ok, bytes, holds)
-       when bytes > 0 do
-    hold = %{host_uuid: host, bytes: bytes, command_id: id, at: DateTime.utc_now()}
+  defp reply_reserve({:ok, %{id: id, host_uuid: host} = placed} = ok, bytes, holds) do
+    claim = placed[:claim] || Svmm.HostClaims.empty()
 
-    hold =
-      if is_binary(placed[:agent_id]), do: Map.put(hold, :agent_id, placed.agent_id), else: hold
+    if bytes > 0 or not Svmm.HostClaims.empty?(claim) do
+      hold = %{
+        host_uuid: host,
+        bytes: max(bytes, 0),
+        claim: claim,
+        command_id: id,
+        at: DateTime.utc_now()
+      }
 
-    {:reply, ok, [hold | holds]}
+      hold =
+        if is_binary(placed[:agent_id]), do: Map.put(hold, :agent_id, placed.agent_id), else: hold
+
+      {:reply, ok, [hold | holds]}
+    else
+      {:reply, ok, holds}
+    end
   end
 
   defp reply_reserve(other, _bytes, holds), do: {:reply, other, holds}
 
+  # What the creates in flight will hold, for the next placement.
+  defp claims(holds) do
+    for %{claim: claim} = h <- holds,
+        not Svmm.HostClaims.empty?(claim),
+        do: %{host_uuid: h.host_uuid, name: "a VM being created", claim: claim}
+  end
+
   # A create that raises (a busy `Svmm.Agents.Commands`, a bug) must not take the holds of the
   # other creates in flight with it.
-  defp run(place, totals, vms) do
-    if is_function(place, 2), do: place.(totals, vms), else: place.(totals)
+  defp run(place, totals, vms, claims) do
+    cond do
+      is_function(place, 3) -> place.(totals, vms, claims)
+      is_function(place, 2) -> place.(totals, vms)
+      true -> place.(totals)
+    end
   catch
     kind, reason ->
       Logger.error(
@@ -169,6 +196,9 @@ defmodule SvmmScheduler.Reservations do
       fallback
   end
 
-  defp sum(holds),
-    do: Enum.reduce(holds, %{}, &Map.update(&2, &1.host_uuid, &1.bytes, fn n -> n + &1.bytes end))
+  defp sum(holds) do
+    holds
+    |> Enum.filter(&(&1.bytes > 0))
+    |> Enum.reduce(%{}, &Map.update(&2, &1.host_uuid, &1.bytes, fn n -> n + &1.bytes end))
+  end
 end

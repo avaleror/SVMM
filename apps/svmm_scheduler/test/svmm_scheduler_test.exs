@@ -206,6 +206,119 @@ defmodule SvmmSchedulerTest do
       assert {:error, :invalid_params} = SvmmScheduler.create_vm({:xml, ""}, host_uuid: ctx.host)
     end
 
+    test "create_vm gives a spec the devices of the host chosen, and holds them while in flight" do
+      n = System.unique_integer([:positive])
+      agent = "pt-agent-#{n}"
+      host = "pt-host-#{n}"
+
+      Ingress.handle(%Event{
+        kind: :registration,
+        agent_id: agent,
+        received_at: DateTime.utc_now(),
+        payload: %{
+          connection_type: :system,
+          user: "",
+          agent_version: "0.6.0",
+          host: %{uuid: host, hostname: "gpu", os: %{}, cpu_model: "x", cpu_count: 8}
+        }
+      })
+
+      nic = fn address, group ->
+        %{
+          address: address,
+          iommu_group: group,
+          vendor_id: "8086",
+          product_id: "1572",
+          class: "0x020000",
+          assignable: true,
+          assignable_reason: ""
+        }
+      end
+
+      Ingress.handle(%Event{
+        kind: :host_resources,
+        agent_id: agent,
+        received_at: DateTime.utc_now(),
+        payload: %{
+          networks: [],
+          pools: [],
+          interfaces: [],
+          devices: [nic.("0000:41:00.0", 21), nic.("0000:42:00.0", 22)]
+        }
+      })
+
+      {:ok, spec} =
+        Svmm.Agents.VmSpec.normalize(%{
+          name: "nic-vm",
+          memory_bytes: 1_073_741_824,
+          vcpus: 1,
+          device_requests: [%{vendor_id: "8086", product_id: "1572", count: 1}]
+        })
+
+      # The first create is still in flight when the second is placed: it gets the other NIC.
+      assert {:ok, %{agent_id: ^agent}} = SvmmScheduler.create_vm({:spec, spec}, host_uuid: host)
+
+      assert_receive {:sent, ^agent,
+                      %{action: :create_vm, params: %{spec: %{host_devices: ["0000:41:00.0"]}}}}
+
+      assert {:ok, _} = SvmmScheduler.create_vm({:spec, spec}, host_uuid: host)
+
+      assert_receive {:sent, ^agent,
+                      %{action: :create_vm, params: %{spec: %{host_devices: ["0000:42:00.0"]}}}}
+
+      assert {:error, {:devices_unavailable, text}} =
+               SvmmScheduler.create_vm({:spec, spec}, host_uuid: host)
+
+      assert text =~ "0 free assignable"
+      refute_receive {:sent, _, _}
+    end
+
+    test "change_vm_settings refuses a tuning that takes another VM's pinned CPUs", ctx do
+      pinned =
+        ~s(<domain><name>hana</name><cputune><vcpupin vcpu="0" cpuset="2"/></cputune></domain>)
+
+      other = "sched-hana-#{System.unique_integer([:positive])}"
+
+      Ingress.handle(%Event{
+        kind: :vm,
+        agent_id: ctx.agent,
+        received_at: DateTime.utc_now(),
+        payload: %{
+          change: :added,
+          uuid: other,
+          name: "hana",
+          state: :shutoff,
+          vcpus: 1,
+          memory_bytes: 1,
+          xml: pinned
+        }
+      })
+
+      on_exit(fn -> Svmm.Topology.delete_vm(ctx.agent, other) end)
+
+      tuning = fn cpus ->
+        %{Svmm.Agents.VmTuning.empty() | vcpu_pins: [%{vcpu: 0, host_cpus: cpus}]}
+      end
+
+      assert {:error, {:resources_taken, "Host CPU 2 is pinned to VM hana."}} =
+               SvmmScheduler.submit(:change_vm_settings, %{
+                 vm_uuid: ctx.uuid,
+                 tuning: tuning.("2")
+               })
+
+      refute_receive {:sent, _, _}
+
+      # Its own CPUs are not in its way: hana may keep 2.
+      assert {:ok, _} =
+               SvmmScheduler.submit(:change_vm_settings, %{vm_uuid: other, tuning: tuning.("2")})
+
+      assert {:ok, _} =
+               SvmmScheduler.submit(:change_vm_settings, %{
+                 vm_uuid: ctx.uuid,
+                 tuning: tuning.("3")
+               })
+    end
+
     test "chooses the owning agent and dispatches the command", ctx do
       assert {:ok, %{id: id, agent_id: agent}} =
                SvmmScheduler.submit(:reboot_vm, %{vm_uuid: ctx.uuid})

@@ -436,6 +436,12 @@ defmodule SvmmWeb.VmLive.New do
   defp schedule_error({:hugepages_unavailable, text}),
     do: "This VM is backed by huge pages, and the host does not have them reserved. #{text}"
 
+  defp schedule_error({:devices_unavailable, text}),
+    do: "The PCI devices this VM asks for are not free on the host. #{text}"
+
+  defp schedule_error({:resources_taken, text}),
+    do: "Another VM of the host holds what this VM needs exclusively. #{text}"
+
   defp schedule_error(:system_connection_required),
     do:
       "This VM pins CPUs or reserves memory, which needs a system libvirt connection, and no host offers one."

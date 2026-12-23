@@ -20,12 +20,19 @@ defmodule Svmm.Agents.VmSpec do
         vnc: true,
         serial: true,
         tuning: nil | %{...},
-        uuid: ""
+        uuid: "",
+        host_devices: ["0000:41:00.0"],
+        device_requests: [%{vendor_id: "10de", product_id: "2684", count: 1}]
       }
 
   `uuid` is empty (libvirt assigns one) or the VM's identity in lowercase: the agent writes it on
   the domain and refuses to define a VM when a domain on the host already has it. Empty `pool` and `network` mean the host's `default`. `tuning` is `nil` or a map, see
   `Svmm.Agents.VmTuning`.
+
+  `host_devices` (PCI addresses, lowercase) and `device_requests` (a vendor id, a product id or
+  `""` for any, and a count, at most 8 of each) ask for PCI passthrough; see `Svmm.Passthrough`. The
+  scheduler turns both into the addresses of the host it chooses, with each IOMMU group whole,
+  before the spec goes to the agent.
   """
 
   @min_memory 64 * 1024 * 1024
@@ -33,6 +40,9 @@ defmodule Svmm.Agents.VmSpec do
   @default_disk_size 10 * 1024 * 1024 * 1024
 
   @name ~r/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+  @pci ~r/^[0-9a-f]{4,8}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$/
+  @pci_id ~r/^[0-9a-f]{4}$/
+  @max_devices 8
   @os ~r/^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/
 
   @type t :: %{
@@ -47,7 +57,9 @@ defmodule Svmm.Agents.VmSpec do
           vnc: boolean(),
           serial: boolean(),
           tuning: Svmm.Agents.VmTuning.t() | nil,
-          uuid: String.t()
+          uuid: String.t(),
+          host_devices: [String.t()],
+          device_requests: [Svmm.Passthrough.request()]
         }
 
   @doc "The smallest memory the agent accepts, in bytes."
@@ -89,7 +101,9 @@ defmodule Svmm.Agents.VmSpec do
       vnc: bool(params[:vnc], true),
       serial: bool(params[:serial], true),
       tuning: nil,
-      uuid: uuid(params[:uuid])
+      uuid: uuid(params[:uuid]),
+      host_devices: host_devices(params[:host_devices]),
+      device_requests: device_requests(params[:device_requests])
     }
 
     spec = default_disk_size(spec)
@@ -146,6 +160,23 @@ defmodule Svmm.Agents.VmSpec do
       Map.get(spec, :uuid, "") in ["", nil] or uuid?(spec.uuid),
       "not a UUID like 123e4567-e89b-12d3-a456-426614174000"
     )
+    |> check(
+      :host_devices,
+      Enum.all?(Map.get(spec, :host_devices, []), &(is_binary(&1) and &1 =~ @pci)) and
+        Map.get(spec, :host_devices, []) == Enum.uniq(Map.get(spec, :host_devices, [])),
+      "PCI addresses such as 0000:41:00.0, each once"
+    )
+    |> check(
+      :device_requests,
+      Enum.all?(Map.get(spec, :device_requests, []), &request?/1) and
+        length(Map.get(spec, :device_requests, [])) <= @max_devices,
+      "each a vendor_id (4 hex digits), an optional product_id and a count from 1 to #{@max_devices}"
+    )
+    |> check(
+      :host_devices,
+      length(Map.get(spec, :host_devices, [])) <= @max_devices,
+      "at most #{@max_devices}"
+    )
     |> check(:os_variant, spec.os_variant == "" or spec.os_variant =~ @os, "not a valid OS id")
     |> check(:network, spec.network == "" or spec.network =~ @name, "not a valid network name")
     |> disk_errors(spec.disk)
@@ -184,7 +215,8 @@ defmodule Svmm.Agents.VmSpec do
         not Enum.member?(Path.split(path), "..") and not String.contains?(path, <<0>>)
 
   @fields ~w(name memory_bytes vcpus os_variant firmware disk_kind disk_size_bytes pool
-             disk_path source_kind source_path network vnc serial tuning uuid)a
+             disk_path source_kind source_path network vnc serial tuning uuid host_devices
+             device_requests)a
 
   # Keeps the known fields, given as atoms or strings; anything else is ignored.
   defp atomize(params) do
@@ -192,6 +224,45 @@ defmodule Svmm.Agents.VmSpec do
       {field, Map.get(params, field, Map.get(params, Atom.to_string(field)))}
     end
   end
+
+  # PCI addresses, as a list or one comma separated string (a form); lowercase, as hosts report them.
+  defp host_devices(list) when is_list(list),
+    do: list |> Enum.map(&device_text/1) |> Enum.reject(&(&1 == ""))
+
+  defp host_devices(text) when is_binary(text), do: host_devices(String.split(text, ","))
+  defp host_devices(_), do: []
+
+  defp device_text(%{} = d), do: device_text(Map.get(d, :address, Map.get(d, "address")))
+  defp device_text(v) when is_binary(v), do: v |> String.trim() |> String.downcase()
+  defp device_text(_), do: :invalid
+
+  defp device_requests(list) when is_list(list) do
+    for r <- list do
+      if is_map(r) do
+        get = &Map.get(r, &1, Map.get(r, Atom.to_string(&1)))
+
+        %{
+          vendor_id: hex_id(get.(:vendor_id)),
+          product_id: hex_id(get.(:product_id)),
+          count: integer(get.(:count) || 1)
+        }
+      else
+        :invalid
+      end
+    end
+  end
+
+  defp device_requests(_), do: []
+
+  defp hex_id(v) when is_binary(v),
+    do: v |> String.trim() |> String.downcase() |> String.replace_prefix("0x", "")
+
+  defp hex_id(_), do: ""
+
+  defp request?(%{vendor_id: v, product_id: p, count: n}),
+    do: v =~ @pci_id and (p == "" or p =~ @pci_id) and n in 1..@max_devices
+
+  defp request?(_), do: false
 
   # The UUID in lowercase, as libvirt writes it. The nil UUID is not an identity.
   defp uuid(v) when is_binary(v), do: v |> String.trim() |> String.downcase()

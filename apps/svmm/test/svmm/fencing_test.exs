@@ -35,10 +35,13 @@ defmodule Svmm.FencingTest do
 
   describe "secret" do
     test "round-trips, and is different every time" do
-      a = Secret.encrypt("pw")
-      assert {:ok, "pw"} = Secret.decrypt(a)
-      assert a != Secret.encrypt("pw")
-      refute a =~ "pw"
+      # Long enough that the random IV, tag and cipher text never contain it by chance
+      # ("pw" did, about once in a hundred runs).
+      plain = "correct-horse-battery-staple"
+      a = Secret.encrypt(plain)
+      assert {:ok, ^plain} = Secret.decrypt(a)
+      assert a != Secret.encrypt(plain)
+      refute a =~ plain
     end
 
     test "garbage and tampering are refused" do

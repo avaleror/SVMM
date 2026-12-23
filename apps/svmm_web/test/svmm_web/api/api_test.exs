@@ -397,6 +397,9 @@ defmodule SvmmWeb.APITest do
 
       assert vm["inactive_xml"] =~ "<vcpu>4"
 
+      assert %{"mode" => "cluster", "reasons" => [], "held" => %{"devices" => []}} =
+               vm["placement"]
+
       # The list stays light: no settings or snapshots, but the flags are there.
       listed = json_response(call(conn, :get, "/api/v1/vms", secret), 200)["vms"]
       mine = Enum.find(listed, &(&1["uuid"] == uuid))
@@ -1026,6 +1029,39 @@ defmodule SvmmWeb.APITest do
 
       assert call(conn, :delete, path, secret, %{"remove_storage" => true}).status == 202
       assert_receive {:sent, _, %{action: :delete_vm, params: %{remove_paths: [^own]}}}
+    end
+
+    test "a VM asking for PCI devices the host lacks is refused with the reason", %{
+      conn: conn,
+      users: u,
+      vm_a: vm_a
+    } do
+      body = %{
+        "vm" => %{
+          "name" => "gpu-1",
+          "memory_mib" => 1024,
+          "vcpus" => 1,
+          "disk_kind" => "new_qcow2",
+          "host_devices" => ["0000:41:00.0"]
+        },
+        "host_uuid" => vm_a.host
+      }
+
+      error =
+        json_response(call(conn, :post, "/api/v1/vms", token(u, "admin"), body), 409)["error"]
+
+      assert error["code"] == "invalid_state"
+      assert error["message"] =~ "The PCI devices this VM asks for are not free on the host."
+
+      bad = put_in(body, ["vm", "host_devices"], ["41:00.0"])
+
+      fields =
+        json_response(call(conn, :post, "/api/v1/vms", token(u, "admin"), bad), 422)["error"][
+          "fields"
+        ]
+
+      assert Map.has_key?(fields, "host_devices")
+      refute_receive {:sent, _, %{action: :create_vm}}
     end
 
     test "creating a VM validates the options", %{conn: conn, users: u, vm_a: vm_a, vm_b: vm_b} do

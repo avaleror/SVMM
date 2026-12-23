@@ -172,6 +172,19 @@ defmodule Svmm.Grpc.CommandEncoderTest do
     assert wire.vnc and wire.serial
   end
 
+  test "create_vm carries the host devices the scheduler chose" do
+    {:ok, spec} =
+      Svmm.Agents.VmSpec.normalize(%{name: "gpu", memory_bytes: 1_073_741_824, vcpus: 2})
+
+    assert {:ok, ev} = encode(:create_vm, %{spec: spec, start: false})
+    assert {:ok, %{spec: %{host_devices: []}}} = Events.parse_create_vm(ev)
+
+    spec = %{spec | host_devices: ["0000:01:00.0", "0000:01:00.1"]}
+    assert {:ok, ev} = encode(:create_vm, %{spec: spec, start: false})
+    assert {:ok, %{spec: wire}} = Events.parse_create_vm(ev)
+    assert Enum.map(wire.host_devices, & &1.address) == ["0000:01:00.0", "0000:01:00.1"]
+  end
+
   test "create_vm carries the tuning" do
     {:ok, spec} =
       Svmm.Agents.VmSpec.normalize(%{

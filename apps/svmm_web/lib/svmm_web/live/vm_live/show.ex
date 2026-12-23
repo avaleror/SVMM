@@ -555,6 +555,18 @@ defmodule SvmmWeb.VmLive.Show do
   defp attachable_buses(buses, true), do: Enum.reject(buses, &(&1 in ~w(ide sata fdc)))
   defp attachable_buses(buses, false), do: buses
 
+  # Pinned to this host (and why, with what it holds), or free to run on any host of its cluster.
+  defp placement_text(xml) do
+    case Svmm.PlacementMode.of(xml) do
+      %{mode: :cluster} ->
+        "cluster-managed"
+
+      %{reasons: reasons, held: held} ->
+        "pinned to this host: " <>
+          Enum.map_join(reasons, "; ", &Svmm.PlacementMode.describe(&1, held))
+    end
+  end
+
   defp origin_text(%{origin: :managed, origin_source: :created}), do: "managed (created by SVMM)"
   defp origin_text(%{origin: :managed, origin_source: :adopted}), do: "managed (adopted)"
   defp origin_text(%{origin: :managed}), do: "managed (marked as made by SVMM)"
@@ -1423,6 +1435,10 @@ defmodule SvmmWeb.VmLive.Show do
         <div id="vm-persistent" class="bg-base-100 px-4 py-3">
           <dt class="text-xs text-base-content/60">Definition</dt>
           <dd>{persistence_text(Map.get(@vm, :persistent))}</dd>
+        </div>
+        <div id="vm-placement" class="bg-base-100 px-4 py-3">
+          <dt class="text-xs text-base-content/60">Placement</dt>
+          <dd>{placement_text(@vm.xml)}</dd>
         </div>
         <div id="vm-origin" class="bg-base-100 px-4 py-3">
           <dt class="text-xs text-base-content/60">Origin</dt>

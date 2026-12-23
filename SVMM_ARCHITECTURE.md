@@ -1714,7 +1714,8 @@ stale inventory.
 **Done (step 1).** `Placement.evaluate/4` gives one verdict per host (`result: :ok | {:rejected, reason}`,
 and a `score` when it passes). The filters run in this order, the first that fails is the reason:
 `:default_cluster`, `:other_cluster`, `:host_offline`, `:system_connection_required`, `:architecture`,
-`:vhostmd_unavailable`, `:insufficient_memory`. The score is `{kvm?, free_bytes, uuid}`, the biggest wins.
+`:vhostmd_unavailable`, `:hugepages_unavailable`, `:devices_unavailable`, `:resources_taken`, `:insufficient_memory`
+(`detail` in the verdict says why, for the two that have a sentence; see §23.7). The score is `{kvm?, free_bytes, uuid}`, the biggest wins.
 Free memory counts every VM defined on the host and the `:reserved` option (`%{host_uuid => bytes}`).
 `choose_host/4` takes the best score; a named host still skips the memory check.
 `SvmmScheduler.Reservations` holds the memory of a create: `create_vm/2` places and records the hold in one
@@ -1857,8 +1858,8 @@ Needed from the host (agent reports, like `host_resources`):
   `virConnectListAllNodeDevices`) and the host's own network interfaces (`HostResources.interfaces`, from
   `/sys/class/net`: physical cards, bridges, bonds, VLANs, with link, speed, MTU, addresses, the bridge or bond
   a port belongs to, and the driver; the taps and veth ports of VMs are left out). Both are shown on the host page.
-  Still to do: marking a device as not assignable when the host uses it (it is the display GPU, or its IOMMU
-  group has other busy devices), which needs the whole group.
+  Each device is marked assignable or not, with the reason (the host uses it: the boot display, the controller of
+  a host disk, a NIC that is up; its IOMMU group has a device the host uses; the IOMMU is off).
 * Gates (`Svmm.Capabilities`): IOMMU enabled, VFIO available, huge pages configured.
 * Already reported in the registration: the **CPU generation** (`HostHardware.cpu_generation`, the host CPU model
   libvirt names, such as `Cascadelake-Server`: it decides which hosts a VM can live migrate between), the **OS
@@ -1867,16 +1868,40 @@ Needed from the host (agent reports, like `host_resources`):
   TuneD is not installed). The host page shows the CPU generation and the profile. Still to use: the scheduler
   refusing a migration to an older CPU generation, and a gate for SAP hosts that checks the profile.
 
-Placement and bookkeeping:
+Placement and bookkeeping (**done**, server 0.6.0 and agent 0.6.0, proto v0.11.0; tried with mocks and unit tests only):
 
-* Pinned CPUs and passed-through devices are **exclusive**. The scheduler tracks which CPUs and which
-  devices each VM holds, refuses a second claim, and does not count pinned CPUs as free for ordinary VMs.
-* The scheduler checks that the host has the CPUs, NUMA node, huge pages and devices before it sends
-  anything. A device claim is held while a command is in flight (reservations, §23.2).
+* **Claims** (`Svmm.HostClaims`). What a VM holds exclusively is read from its saved definition, so a VM made
+  from raw XML or outside SVMM counts too: the host CPUs of its `<vcpupin>` (exclusive), of its `<emulatorpin>`
+  and `<iothreadpin>` (housekeeping: they may share CPUs with each other, never with another VM's vCPUs), the
+  huge pages of its memory (`<memoryBacking>`, per page size) and its `<hostdev>` PCI addresses. Every VM
+  defined on the host counts, running or not, as memory does.
+* **Checks.** A create (spec or raw XML) is placed only where its claim fits next to the claims of the host's
+  VMs and of the creates in flight: no CPU pinned by another VM, the huge pages of all of them within what the
+  host reserves (`Svmm.HugePages.configured_kib/2`; unknown is not checked), no device given twice. Automatic
+  placement skips such a host (`:resources_taken`, with the sentence in `detail`); a named host is refused
+  (`{:resources_taken, text}`, REST 409), although its memory is still not checked. A new tuning
+  (`change_vm_settings`) is checked the same way, without the VM itself. `SvmmScheduler.Reservations`
+  keeps each create's claim with its memory until the VM is in the inventory.
+* Not counted: VMs whose vCPUs float (keeping them off pinned CPUs is the host's job: `isolcpus` or systemd
+  `CPUAffinity`), huge pages per NUMA node (only per host), a clone of a pinned VM (it copies the pins and
+  devices, so the two conflict until one is changed; not refused).
+* **Passthrough** (`Svmm.Passthrough`). A new VM asks by address (`host_devices`, a pinned workload) or by kind
+  (`device_requests`: vendor, optional product, count; a cluster-managed one). The scheduler resolves the request
+  on each candidate host against its report (assignable and free), completes each IOMMU group (PCI bridges
+  excepted; every device added must be assignable and free too), and sends the addresses (`VmSpec.host_devices`,
+  proto v0.11.0). The agent builds a managed VFIO `<hostdev>` for each and refuses, before it makes anything, a
+  device it does not report, one not assignable, an incomplete group and a session connection. An older agent
+  would ignore the field, so the server sends devices only to svmm-agent 0.6.0 or later (or a `dev` build):
+  `{:devices_unavailable, text}` otherwise. Not built: adding or removing devices of an existing VM, mediated
+  devices, the create form (REST only), a device's NUMA node in placement.
+* **Placement mode** (`Svmm.PlacementMode`, §23.4). A VM whose definition pins CPUs, binds memory to host NUMA
+  nodes or has `<hostdev>` is *pinned*; any other is *cluster-managed*. Huge pages, locked memory,
+  `host-passthrough` and vhostmd do not pin. The VM page shows it and REST has `placement` (mode, reasons, what
+  it holds). Until the workload store (§23.1) keeps a VM's device request, a VM created with
+  `device_requests` reads as pinned, since its definition has the addresses.
 * A VM holding a passthrough device is excluded from live migration and from drain by migration (§23.5);
-  draining a host restarts it elsewhere, if its workload allows and a matching free device exists.
-* The VM page shows what it pins and which devices it holds; the host page shows which CPUs and devices
-  are free or taken.
+  draining a host restarts it elsewhere, if its workload allows and a matching free device exists (not built).
+* Still to do: the host page showing which CPUs and devices are free or taken.
 
 Later: mediated devices (vGPU through `mdev`) as a way to share one GPU between VMs.
 
