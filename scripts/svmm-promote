@@ -59,6 +59,8 @@ conf_files() {
     [ -f "$b" ] && printf '%s\n' "$b"
     for d in "$b".d/*.conf; do [ -f "$d" ] && printf '%s\n' "$d"; done
   done
+  # The last test fails when nothing is there to list, which would end the script under `set -e`.
+  return 0
 }
 
 if [ -n "${SVMM_CONF:-}" ]; then

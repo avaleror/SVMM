@@ -6,7 +6,7 @@ copy its text. *(new)* means the spec itself says Cockpit does not have it.
 
 ## Up next (as of 2026-12-22)
 
-Ordered; the detail is in the sections below.
+Ordered; the detail is in the sections below. **Next to build: item 17** (host bridges), decided 2026-12-23, when the second Raspberry Pi with Leap or SLES is ready for the tests.
 
 1. **Upgrades between versions (high priority)** (section 11, architecture §24.1): a data version in EKV, numbered migrations run by the primary at boot before it serves, a node refusing data newer than its code, the upgrade order (back up, primary, replicas, agents), a restore as the only downgrade, and a CI test that boots each release's data. Needed now that `zypper update` installs new versions.
 2. **Agent version strategy** (section 11, architecture §24.2): `proto_version` in the registration (additive proto release), a table of the first proto version of each command and field, the scheduler and the UI refusing or hiding what an agent is too old for, the supported skew (server minor n with agents n and n-1) and the version pairs in the release notes.
@@ -24,6 +24,12 @@ Ordered; the detail is in the sections below.
 14. **Monitoring** (section 11, architecture §24.5): `/healthz`, Prometheus metrics, replica lag on the primary, and the memory, CPU and network traffic of each SVMM node and agent on the Server page (section 3, "Resource use of SVMM itself").
 15. **Security:** `svmm pki` and `svmm-agent enroll`, certificate renewal, replica security (cluster TLS and the single cluster port are built, 2026-12-23: try them on two machines; then the allowlist), SBOM in the release (sections 6, 7 and 9).
 16. **No atoms from outside data** (Security): data from agents, users and XML must stay strings; atoms only for fixed enums, because atoms are never freed. Today the atom growth from `:xmerl` is bounded (a size limit, a SAX pre-check and a global budget of 4096 new names), not removed. Replace `:xmerl` (the XPath parsing in `vm_devices`, `vm_settings` and `host_claims`) with a string-based parser, so no atoms are created; use `String.to_existing_atom` or a lookup table in `Svmm.Config`; keep a test that parses thousands of unseen names and checks the atom count.
+17. **Host bridges from SVMM** (the way to make a network that VMs of two hosts share; today SVMM can only create the libvirt `bridge` network on a bridge the host already has, so the operator builds `br0` by hand). A `create_host_bridge` command (proto, agent, server, REST, a *Create bridge* action on the host page and an offer on the Networks page when no bridge exists):
+    1. The agent checks the interface (physical, up, not a port of something else, and not the one that carries its own connection unless the server asks for it explicitly) and refuses what it cannot do safely.
+    2. It drives NetworkManager (`nmcli` or D-Bus; Leap 16 and SLES 16 first; `wicked` and `systemd-networkd` later, or refuse with the reason): create the bridge, move the interface's addresses, routes and DHCP to it, bring it up. It needs a privilege the agent does not have today (a polkit rule for this action only, or a small root helper).
+    3. **Rollback:** before it changes anything it arms a revert (restore the old connection after 60 s unless the server answers again through the new link); it cancels the revert only when the link works. A host that is cut off comes back by itself.
+    4. Explicit administrator confirmation (audit `host.bridge_create`), the interface that carries the agent shown in the form, and a way to remove the bridge again.
+    5. **Tests:** unit tests with a fake NetworkManager, then real hosts: two Raspberry Pi with Leap or SLES (the user adds the second Pi; test as many times as needed, the failure cases included: a wrong interface, a lost link and the rollback, a reboot with the bridge, DHCP and static addresses, VLAN), then the lab (svmma first). Two VMs on two hosts must reach each other through one bridge network and the reachability check must say so.
 
 ### Recently done
 
