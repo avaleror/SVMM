@@ -43,6 +43,7 @@ defmodule SvmmWeb.NetworkLive.Index do
      |> assign(:network_form, to_form(@network_defaults, as: :network))
      |> assign(:view_mode, :matrix)
      |> assign(:selected_vm_uuid, nil)
+     |> assign(reach_a: "", reach_b: "", reach_result: nil)
      |> load()}
   end
 
@@ -106,10 +107,39 @@ defmodule SvmmWeb.NetworkLive.Index do
     end
   end
 
+  # Two ends picked in the reachability form: say whether they should reach each other.
+  def handle_event("reach", %{"reach" => %{"a" => a, "b" => b}}, socket) do
+    {:noreply, socket |> assign(reach_a: a, reach_b: b) |> assign_reach()}
+  end
+
   def handle_event("select_vm", %{"uuid" => uuid}, socket) do
     selected = if socket.assigns.selected_vm_uuid == uuid, do: nil, else: uuid
     {:noreply, assign(socket, :selected_vm_uuid, selected)}
   end
+
+  defp assign_reach(%{assigns: %{reach_a: a, reach_b: b}} = socket) do
+    with {:ok, from} <- endpoint(a), {:ok, to} <- endpoint(b) do
+      data = Map.take(socket.assigns, [:fabrics, :hosts, :vms])
+      assign(socket, :reach_result, NetworkVisibility.check(from, to, data))
+    else
+      _ -> assign(socket, :reach_result, nil)
+    end
+  end
+
+  defp endpoint("vm:" <> uuid), do: {:ok, {:vm, uuid}}
+  defp endpoint("host:" <> uuid), do: {:ok, {:host, uuid}}
+  defp endpoint("internet:"), do: {:ok, {:internet, ""}}
+  defp endpoint(_), do: :error
+
+  defp reach_options(hosts, vms) do
+    [{"", ""}, {"The internet", "internet:"}] ++
+      Enum.map(hosts, &{"Host #{&1.hostname}", "host:#{&1.uuid}"}) ++
+      Enum.map(Enum.sort_by(vms, &String.downcase(&1.name)), &{"VM #{&1.name}", "vm:#{&1.uuid}"})
+  end
+
+  defp verdict_text(:yes), do: "It should work"
+  defp verdict_text(:maybe), do: "It may work"
+  defp verdict_text(:no), do: "It should not work"
 
   defp load(socket) do
     principal = socket.assigns.principal
@@ -253,6 +283,63 @@ defmodule SvmmWeb.NetworkLive.Index do
         </div>
       </div>
 
+      <form
+        :if={@view_mode != :networks and @fabrics != []}
+        id="reach-form"
+        phx-change="reach"
+        class="mt-6 rounded-xl border border-base-300 bg-base-100 px-4 py-3 text-sm"
+      >
+        <p class="mb-2 font-medium">Can they reach each other?</p>
+        <div class="flex flex-wrap items-end gap-3">
+          <label class="flex flex-col gap-1">
+            <span class="text-xs text-base-content/60">From</span>
+            <select
+              id="reach-a"
+              name="reach[a]"
+              class="rounded-md border border-base-300 bg-base-100 px-2 py-1"
+            >
+              <option
+                :for={{label, value} <- reach_options(@hosts, @vms)}
+                value={value}
+                selected={value == @reach_a}
+              >
+                {label}
+              </option>
+            </select>
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="text-xs text-base-content/60">To</span>
+            <select
+              id="reach-b"
+              name="reach[b]"
+              class="rounded-md border border-base-300 bg-base-100 px-2 py-1"
+            >
+              <option
+                :for={{label, value} <- reach_options(@hosts, @vms)}
+                value={value}
+                selected={value == @reach_b}
+              >
+                {label}
+              </option>
+            </select>
+          </label>
+        </div>
+        <div
+          :if={@reach_result}
+          id="reach-result"
+          data-verdict={@reach_result.verdict}
+          class={[
+            "mt-3 rounded-lg border px-4 py-2",
+            @reach_result.verdict == :yes && "border-success/40 bg-success/10",
+            @reach_result.verdict == :maybe && "border-warning/40 bg-warning/10",
+            @reach_result.verdict == :no && "border-error/40 bg-error/10"
+          ]}
+        >
+          <p class="font-medium">{verdict_text(@reach_result.verdict)}</p>
+          <p :for={reason <- @reach_result.reasons} class="mt-1 text-xs">{reason}</p>
+        </div>
+      </form>
+
       <div :if={@fabrics == [] and @view_mode != :networks} id="networks-empty" class="mt-8">
         <.empty_state message="No virtual networks reported by compute hosts." />
       </div>
@@ -260,12 +347,18 @@ defmodule SvmmWeb.NetworkLive.Index do
       <div :if={@fabrics != [] and @view_mode == :matrix} id="network-matrix" class="mt-6 space-y-8">
         <div
           :for={fabric <- @fabrics}
-          id={"fabric-#{fabric.name}"}
+          id={"fabric-#{fabric.id}"}
           class="rounded-xl border border-base-300 bg-base-100 overflow-hidden shadow-xs"
         >
           <div class="border-b border-base-300 bg-base-200/60 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-3">
               <span class="font-semibold text-base">{fabric.name}</span>
+              <span
+                :if={fabric.private?}
+                class="rounded bg-warning/10 px-2 py-0.5 text-xs text-warning"
+              >
+                on {hd(fabric.hosts).hostname}
+              </span>
               <span class="rounded bg-base-300/60 px-2 py-0.5 font-mono text-xs text-base-content/70">
                 {fabric.bridge || "unbridged"}
               </span>
@@ -289,7 +382,7 @@ defmodule SvmmWeb.NetworkLive.Index do
             <span class="text-base-content/50 uppercase font-semibold">Hosts:</span>
             <span
               :for={h <- fabric.hosts}
-              id={"host-badge-#{fabric.name}-#{h.host_uuid}"}
+              id={"host-badge-#{fabric.id}-#{h.host_uuid}"}
               class={[
                 "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium",
                 h.active? && "bg-success/10 text-success border border-success/30",
@@ -304,12 +397,34 @@ defmodule SvmmWeb.NetworkLive.Index do
             </span>
           </div>
           <div
-            :if={fabric.local_copies?}
-            id={"local-copies-#{fabric.name}"}
+            id={"outbound-#{fabric.id}"}
+            class="flex flex-wrap items-center gap-2 border-b border-base-300 px-4 py-2 text-xs"
+          >
+            <span class="uppercase font-semibold text-base-content/50">Internet:</span>
+            <span
+              :for={h <- fabric.hosts}
+              id={"outbound-#{fabric.id}-#{h.host_uuid}"}
+              data-verdict={h.outbound.verdict}
+              class={[
+                "inline-flex items-center gap-1 rounded-md border px-2 py-0.5",
+                h.outbound.verdict == :yes && "border-success/30 bg-success/10 text-success",
+                h.outbound.verdict == :maybe && "border-warning/30 bg-warning/10 text-warning",
+                h.outbound.verdict == :no && "border-error/30 bg-error/10 text-error",
+                h.outbound.verdict == :unknown && "border-base-300 text-base-content/60"
+              ]}
+            >
+              <span :if={length(fabric.hosts) > 1} class="font-medium">{h.hostname}:</span>
+              {h.outbound.text}
+            </span>
+          </div>
+          <div
+            :if={fabric.private?}
+            id={"local-copies-#{fabric.id}"}
             class="border-b border-base-300 bg-warning/10 px-4 py-2 text-xs text-warning"
           >
-            Every host has its own copy of this {fabric.forward_mode || "isolated"} network: the VMs of
-            different hosts are not connected through it, even where the address is the same.
+            This {fabric.forward_mode || "isolated"} network exists only on {hd(fabric.hosts).hostname}: its VMs
+            are not connected through it to the VMs of other hosts, even where another host has a
+            network of the same name and address.
           </div>
 
           <!-- Attached VMs & IP visibility -->
@@ -395,27 +510,47 @@ defmodule SvmmWeb.NetworkLive.Index do
         id="reachability-graph"
         class="mt-6 space-y-6"
       >
-        <div :for={fabric <- @fabrics} class="rounded-xl border border-base-300 bg-base-100 p-4">
+        <div
+          :for={fabric <- @fabrics}
+          id={"graph-fabric-#{fabric.id}"}
+          class="rounded-xl border border-base-300 bg-base-100 p-4"
+        >
           <h3 class="font-semibold text-sm mb-2 flex items-center gap-2">
             <.icon name="hero-share" class="size-4 text-primary" />
-            <span>Fabric: {fabric.name} ({fabric.bridge})</span>
+            <span>Fabric: {fabric.name} ({fabric.bridge})<span :if={fabric.private?}> on {hd(
+              fabric.hosts
+            ).hostname}</span></span>
             <span :if={fabric.subnet} class="text-xs font-mono text-base-content/60">[{fabric.subnet}]</span>
           </h3>
 
           <p
             :if={fabric.spans_hosts?}
-            id={"spans-#{fabric.name}"}
+            id={"spans-#{fabric.id}"}
             class="mb-2 text-xs text-success"
           >
             Attached to a host bridge: the hosts and VMs below are on the same physical network.
           </p>
           <p
-            :if={fabric.local_copies?}
-            id={"graph-local-#{fabric.name}"}
+            :for={h <- fabric.hosts}
+            id={"graph-outbound-#{fabric.id}-#{h.host_uuid}"}
+            data-verdict={h.outbound.verdict}
+            class={[
+              "mb-2 text-xs",
+              h.outbound.verdict == :yes && "text-success",
+              h.outbound.verdict == :maybe && "text-warning",
+              h.outbound.verdict == :no && "text-error",
+              h.outbound.verdict == :unknown && "text-base-content/60"
+            ]}
+          >
+            Internet<span :if={length(fabric.hosts) > 1}> from {h.hostname}</span>: {h.outbound.text}
+          </p>
+          <p
+            :if={fabric.private?}
+            id={"graph-local-#{fabric.id}"}
             class="mb-2 text-xs text-warning"
           >
-            Not connected: each host has its own {fabric.forward_mode || "isolated"} copy of this network.
-            The hosts reach each other only through their own addresses (left), not through it.
+            Private to {hd(fabric.hosts).hostname}: a {fabric.forward_mode || "isolated"} network is not connected to
+            the same name on other hosts. The hosts reach each other only through their own addresses.
           </p>
 
           <div class="overflow-x-auto">
@@ -427,7 +562,7 @@ defmodule SvmmWeb.NetworkLive.Index do
               <!-- Left: the hosts, with the IPs they are reached on -->
               <g
                 :for={{host, idx} <- Enum.with_index(fabric.hosts)}
-                id={"graph-host-#{fabric.name}-#{host.host_uuid}"}
+                id={"graph-host-#{fabric.id}-#{host.host_uuid}"}
               >
                 <line
                   x1="230"

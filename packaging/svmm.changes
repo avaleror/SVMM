@@ -1,4 +1,20 @@
 -------------------------------------------------------------------
+Wed Dec 23 21:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
+
+- 0.9.0: networks (use proto v0.13.0; agents 0.8 and 0.9 are supported):
+  * a NAT, routed or isolated network is shown once per host, not once
+    per name: the VMs of two hosts are not connected through the "default"
+    network of each; bridge and direct networks stay one network across
+    hosts
+  * Networks page: "Can they reach each other?" takes two ends (a host, a
+    VM, or the internet) and says whether it should work, may work or
+    should not, with the reason
+  * each network says whether the internet is reachable through the host's
+    next hop (an isolated network has no way out); needs agent 0.9.0, older
+    agents show "unknown"
+  * the VM page of 0.8.1 is included
+
+-------------------------------------------------------------------
 Wed Dec 23 19:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
 
 - 0.8.1: the VM page is easier to follow: a header with the state and

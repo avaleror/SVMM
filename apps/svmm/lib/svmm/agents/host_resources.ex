@@ -24,6 +24,7 @@ defmodule Svmm.Agents.HostResources do
           devices: [map()],
           interfaces: [map()],
           topology: map() | nil,
+          default_route: map() | nil,
           reported_at: DateTime.t()
         }
 
@@ -39,6 +40,7 @@ defmodule Svmm.Agents.HostResources do
       devices: report |> Map.get(:devices, []) |> Enum.take(@max_devices),
       interfaces: report |> Map.get(:interfaces, []) |> Enum.take(@max_interfaces),
       topology: Map.get(report, :topology),
+      default_route: Map.get(report, :default_route),
       reported_at: now
     }
 

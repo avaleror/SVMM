@@ -110,4 +110,21 @@ defmodule Svmm.Grpc.UsagePayloadTest do
            } =
              pool
   end
+
+  test "the default route of the host is carried over, and absent from an older agent" do
+    res = %Svmm.Agent.V1.HostResources{
+      default_route: %Svmm.Agent.V1.HostResources.DefaultRoute{
+        present: true,
+        gateway: "10.0.0.1",
+        interface: "br0",
+        gateway_resolved: true
+      }
+    }
+
+    assert %{default_route: %{present: true, gateway: "10.0.0.1", gateway_resolved: true}} =
+             Payload.from_proto(:host_resources, res)
+
+    assert %{default_route: nil} =
+             Payload.from_proto(:host_resources, %Svmm.Agent.V1.HostResources{})
+  end
 end

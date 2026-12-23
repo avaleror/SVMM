@@ -68,7 +68,13 @@ defmodule SvmmWeb.NetworkTabLiveTest do
         pools: [],
         interfaces: [
           %{name: "enp1s0", kind: "physical", link_up: true, addresses: [ip, "fe80::1/64"]}
-        ]
+        ],
+        default_route: %{
+          present: true,
+          gateway: "10.144.72.1",
+          interface: "enp1s0",
+          gateway_resolved: true
+        }
       }
     })
   end
@@ -228,20 +234,98 @@ defmodule SvmmWeb.NetworkTabLiveTest do
     end
   end
 
+  describe "the reachability check between two ends" do
+    test "says that VMs on the NAT network of two hosts should not reach each other",
+         %{conn: conn} do
+      two_hosts(%{active: true})
+      add_vm("agent-a", "vm-a1", "on-a-1", "52:54:00:00:0a:01")
+      add_vm("agent-b", "vm-b1", "on-b-1", "52:54:00:00:0b:01")
+      {:ok, view, _} = live(conn, ~p"/networks")
+
+      view
+      |> form("#reach-form", reach: %{a: "vm:vm-a1", b: "vm:vm-b1"})
+      |> render_change()
+
+      assert has_element?(view, "#reach-result[data-verdict=no]", "should not work")
+      assert has_element?(view, "#reach-result", "own default network")
+    end
+
+    test "says that two hosts in one subnet should reach each other", %{conn: conn} do
+      two_hosts(%{active: true})
+      {:ok, view, _} = live(conn, ~p"/networks")
+
+      view
+      |> form("#reach-form", reach: %{a: "host:host-a", b: "host:host-b"})
+      |> render_change()
+
+      assert has_element?(view, "#reach-result[data-verdict=yes]", "should work")
+    end
+
+    test "shows nothing until both ends are chosen", %{conn: conn} do
+      two_hosts(%{active: true})
+      {:ok, view, _} = live(conn, ~p"/networks")
+
+      view
+      |> form("#reach-form", reach: %{a: "host:host-a", b: ""})
+      |> render_change()
+
+      refute has_element?(view, "#reach-result")
+    end
+  end
+
+  describe "the way out" do
+    test "each network says whether the internet is reachable, by its mode", %{conn: conn} do
+      host("agent-a", "host-a", "svmma", "10.144.74.75/22", [
+        net("default", %{forward_mode: "nat", active: true}),
+        net("lonely", %{forward_mode: "", active: true, bridge: "virbr9"})
+      ])
+
+      {:ok, view, _} = live(conn, ~p"/networks")
+
+      assert has_element?(view, "#outbound-default-host-a[data-verdict=yes]", "NAT")
+      assert has_element?(view, "#outbound-default-host-a[data-verdict=yes]", "10.144.72.1")
+      assert has_element?(view, "#outbound-lonely-host-a[data-verdict=no]", "Isolated")
+
+      view |> element("#view-toggle-graph") |> render_click()
+      assert has_element?(view, "#graph-outbound-lonely-host-a[data-verdict=no]", "no way out")
+    end
+
+    test "the check can ask about the internet", %{conn: conn} do
+      host("agent-a", "host-a", "svmma", "10.144.74.75/22", [
+        net("default", %{forward_mode: "nat", active: true})
+      ])
+
+      {:ok, view, _} = live(conn, ~p"/networks")
+
+      view
+      |> form("#reach-form", reach: %{a: "host:host-a", b: "internet:"})
+      |> render_change()
+
+      assert has_element?(view, "#reach-result[data-verdict=yes]", "next hop")
+      assert has_element?(view, "#reach-result", "beyond it is not tested")
+    end
+  end
+
   describe "the reachability graph" do
-    test "shows the address of each host and says a NAT network is not shared", %{conn: conn} do
+    test "a NAT network of two hosts is two fabrics, one on each host", %{conn: conn} do
       two_hosts()
       {:ok, view, _} = live(conn, ~p"/networks")
 
-      assert has_element?(view, "#local-copies-default")
+      assert has_element?(view, "#fabric-default-host-a", "on")
+      assert has_element?(view, "#fabric-default-host-b")
+      refute has_element?(view, "#fabric-default")
+      assert has_element?(view, "#local-copies-default-host-a")
+      assert has_element?(view, "#local-copies-default-host-b")
 
       view |> element("#view-toggle-graph") |> render_click()
 
-      assert has_element?(view, "#graph-host-default-host-a", "10.144.74.75/22")
-      assert has_element?(view, "#graph-host-default-host-a", "192.168.122.1/24")
-      assert has_element?(view, "#graph-host-default-host-b", "10.144.74.72/22")
-      assert has_element?(view, "#graph-local-default", "Not connected")
-      refute has_element?(view, "#spans-default")
+      assert has_element?(view, "#graph-fabric-default-host-a")
+      assert has_element?(view, "#graph-fabric-default-host-b")
+      assert has_element?(view, "#graph-host-default-host-a-host-a", "10.144.74.75/22")
+      assert has_element?(view, "#graph-host-default-host-a-host-a", "192.168.122.1/24")
+      assert has_element?(view, "#graph-host-default-host-b-host-b", "10.144.74.72/22")
+      assert has_element?(view, "#graph-local-default-host-a", "Private to")
+      refute has_element?(view, "#graph-host-default-host-a-host-b")
     end
 
     test "a bridge network is shown as spanning the hosts", %{conn: conn} do

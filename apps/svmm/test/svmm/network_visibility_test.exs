@@ -35,13 +35,14 @@ defmodule Svmm.NetworkVisibilityTest do
     })
   end
 
-  defp host_resources(agent, networks) do
+  defp host_resources(agent, networks, interfaces \\ []) do
     Ingress.handle(%Event{
       kind: :host_resources,
       agent_id: agent,
       received_at: DateTime.utc_now(),
       payload: %{
         networks: networks,
+        interfaces: interfaces,
         pools: []
       }
     })
@@ -113,9 +114,14 @@ defmodule Svmm.NetworkVisibilityTest do
       host_resources("agent-aaa", [net("bridge")])
       host_resources("agent-bbb", [net("nat")])
 
-      assert [fabric] = Enum.filter(NetworkVisibility.summary(nil), &(&1.name == "default"))
-      refute fabric.spans_hosts?
-      assert fabric.local_copies?
+      # The bridge host is its own fabric; the NAT host's network is private to it.
+      assert [bridged, private] =
+               Enum.filter(NetworkVisibility.summary(nil), &(&1.name == "default"))
+
+      assert bridged.spans_hosts?
+      refute private.spans_hosts?
+      assert private.private?
+      assert private.id == "default-host-bbb"
     end
 
     test "a network spans the hosts only when every host says it does" do
@@ -129,7 +135,7 @@ defmodule Svmm.NetworkVisibilityTest do
 
       assert [fabric] = Enum.filter(NetworkVisibility.summary(nil), &(&1.name == "default"))
       assert fabric.spans_hosts?
-      refute fabric.local_copies?
+      refute fabric.private?
     end
 
     test "the same name in two clusters is two networks" do
@@ -158,7 +164,7 @@ defmodule Svmm.NetworkVisibilityTest do
                ["in-two"]
              ]
 
-      assert Enum.all?(fabrics, &(&1.hosts |> length() == 1 and not &1.local_copies?))
+      assert Enum.all?(fabrics, &(&1.hosts |> length() == 1 and &1.private?))
     end
   end
 
@@ -213,20 +219,146 @@ defmodule Svmm.NetworkVisibilityTest do
       fabrics = NetworkVisibility.summary(principal, now)
       assert fabrics != []
 
-      default_fabric = Enum.find(fabrics, &(&1.name == "default"))
-      assert default_fabric != nil
-      assert default_fabric.bridge == "virbr0"
-      assert default_fabric.subnet == "192.168.122.1/24"
-      assert length(default_fabric.vms) == 2
+      # A NAT network is private to its host: "default" on two hosts is two fabrics, one VM each,
+      # although both VMs have an address in 192.168.122.0/24.
+      defaults = Enum.filter(fabrics, &(&1.name == "default"))
+      assert length(defaults) == 2
+      assert Enum.all?(defaults, &(&1.bridge == "virbr0" and &1.subnet == "192.168.122.1/24"))
+      assert Enum.all?(defaults, &(length(&1.vms) == 1 and &1.private?))
 
-      vm_names = Enum.map(default_fabric.vms, & &1.name)
+      vm_names = Enum.flat_map(defaults, fn f -> Enum.map(f.vms, & &1.name) end)
       assert "db-01" in vm_names
       assert "app-01" in vm_names
 
-      # Both VMs are on 192.168.122.0/24 with active host bridges -> reachable
-      ips = Enum.flat_map(default_fabric.vms, & &1.ips)
+      ips = Enum.flat_map(defaults, fn f -> Enum.flat_map(f.vms, & &1.ips) end)
       assert "192.168.122.100" in ips
       assert "192.168.122.101" in ips
+    end
+  end
+
+  describe "check/3" do
+    defp nic(addr),
+      do: %{name: "eno1", kind: "physical", link_up: true, addresses: [addr], mac: "aa:bb:cc"}
+
+    defp data(now \\ DateTime.utc_now()) do
+      %{
+        fabrics: NetworkVisibility.summary(nil, now),
+        hosts: NetworkVisibility.hosts(nil, now),
+        vms: Inventory.list_vms(now)
+      }
+    end
+
+    defp two_hosts_with_vms(mode) do
+      for {agent, host, ip, vm, mac} <- [
+            {"agent-x1", "host-x1", "10.0.0.5/24", "vm-x1", "52:54:00:00:00:01"},
+            {"agent-x2", "host-x2", "10.0.0.6/24", "vm-x2", "52:54:00:00:00:02"}
+          ] do
+        register(agent, host, hostname: host)
+        host_resources(agent, [nat_net(mode)], [nic(ip)])
+
+        add_vm(agent, vm, vm, [%{type: "network", source: "default", mac: mac}])
+      end
+    end
+
+    defp nat_net(mode) do
+      %{
+        name: "default",
+        active: true,
+        autostart: true,
+        persistent: true,
+        bridge: "br0",
+        forward_mode: mode,
+        address: "10.0.0.1/24"
+      }
+    end
+
+    test "two VMs on the NAT network of different hosts are not connected" do
+      two_hosts_with_vms("nat")
+      result = NetworkVisibility.check({:vm, "vm-x1"}, {:vm, "vm-x2"}, data())
+      assert result.verdict == :no
+      assert Enum.join(result.reasons) =~ "own default network"
+    end
+
+    test "two VMs on a bridge of different hosts are connected" do
+      two_hosts_with_vms("bridge")
+      result = NetworkVisibility.check({:vm, "vm-x1"}, {:vm, "vm-x2"}, data())
+      assert result.verdict == :yes
+    end
+
+    test "hosts in the same subnet reach each other, others need a router" do
+      two_hosts_with_vms("nat")
+
+      assert %{verdict: :yes} =
+               NetworkVisibility.check({:host, "host-x1"}, {:host, "host-x2"}, data())
+
+      register("agent-x3", "host-x3", hostname: "host-x3")
+      host_resources("agent-x3", [], [nic("172.16.0.5/24")])
+
+      assert %{verdict: :maybe} =
+               NetworkVisibility.check({:host, "host-x1"}, {:host, "host-x3"}, data())
+    end
+
+    test "a host reaches the VMs of its own NAT network, not those of another host" do
+      two_hosts_with_vms("nat")
+
+      assert %{verdict: :yes} =
+               NetworkVisibility.check({:host, "host-x1"}, {:vm, "vm-x1"}, data())
+
+      assert %{verdict: :no} = NetworkVisibility.check({:host, "host-x1"}, {:vm, "vm-x2"}, data())
+    end
+
+    test "the way out depends on the network mode and the host's next hop" do
+      up = %{present: true, gateway: "10.0.0.254", interface: "br0", gateway_resolved: true}
+      silent = %{up | gateway_resolved: false}
+
+      assert %{verdict: :no} = NetworkVisibility.outbound("", up)
+      assert %{verdict: :no} = NetworkVisibility.outbound(nil, up)
+      assert %{verdict: :yes, text: t} = NetworkVisibility.outbound("nat", up)
+      assert t =~ "NAT"
+      assert %{verdict: :yes} = NetworkVisibility.outbound("route", up)
+      assert %{verdict: :yes, text: t} = NetworkVisibility.outbound("bridge", up)
+      assert t =~ "physical network"
+      assert %{verdict: :maybe} = NetworkVisibility.outbound("nat", silent)
+      assert %{verdict: :no} = NetworkVisibility.outbound("nat", %{present: false})
+      assert %{verdict: :unknown} = NetworkVisibility.outbound("nat", nil)
+    end
+
+    test "the internet from a VM: an isolated network has no way out, a NAT one has" do
+      for {agent, host, mode} <- [
+            {"agent-i1", "host-i1", "nat"},
+            {"agent-i2", "host-i2", ""}
+          ] do
+        register(agent, host, hostname: host)
+
+        Ingress.handle(%Event{
+          kind: :host_resources,
+          agent_id: agent,
+          received_at: DateTime.utc_now(),
+          payload: %{
+            networks: [%{nat_net(mode) | forward_mode: mode}],
+            pools: [],
+            default_route: %{
+              present: true,
+              gateway: "10.0.0.254",
+              interface: "br0",
+              gateway_resolved: true
+            }
+          }
+        })
+
+        add_vm(agent, "vm-" <> host, "vm-" <> host, [
+          %{type: "network", source: "default", mac: "52:54:00:00:0#{String.last(host)}:01"}
+        ])
+      end
+
+      assert %{verdict: :yes} =
+               NetworkVisibility.check({:vm, "vm-host-i1"}, {:internet, ""}, data())
+
+      assert %{verdict: :no} =
+               NetworkVisibility.check({:internet, ""}, {:vm, "vm-host-i2"}, data())
+
+      assert %{verdict: :yes} =
+               NetworkVisibility.check({:host, "host-i2"}, {:internet, ""}, data())
     end
   end
 end

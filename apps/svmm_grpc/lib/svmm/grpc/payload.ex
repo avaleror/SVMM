@@ -88,7 +88,8 @@ defmodule Svmm.Grpc.Payload do
       pools: Enum.map(res.pools, &pool/1),
       devices: Enum.map(res.devices, &node_device/1),
       interfaces: Enum.map(res.interfaces, &host_interface/1),
-      topology: topology(res.topology)
+      topology: topology(res.topology),
+      default_route: default_route(res.default_route)
     }
   end
 
@@ -216,6 +217,18 @@ defmodule Svmm.Grpc.Payload do
       current: s.current,
       kind: s.kind,
       memory: s.memory
+    }
+  end
+
+  # nil: the agent does not report it (an older agent).
+  defp default_route(nil), do: nil
+
+  defp default_route(%HostResources.DefaultRoute{} = r) do
+    %{
+      present: r.present,
+      gateway: r.gateway,
+      interface: r.interface,
+      gateway_resolved: r.gateway_resolved
     }
   end
 
