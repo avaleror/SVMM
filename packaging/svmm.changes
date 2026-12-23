@@ -1,4 +1,36 @@
 -------------------------------------------------------------------
+Wed Dec 23 09:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
+
+- 0.6.0: the cluster link between the primary and the replicas uses
+  one port and can be encrypted:
+  * one TCP port, CLUSTER_PORT (default 9100, the same on every node),
+    and no epmd; the firewalld service svmm-cluster is now 9100/tcp
+    instead of 4369 and 9100-9155. svmm stop, rpc and remote open no
+    port. Upgrade every node to 0.6.0, then run firewall-cmd --reload:
+    a 0.5.x node and a 0.6.0 node cannot reach each other
+  * mutual TLS with CLUSTER_TLS=auto (the default: on when
+    /etc/svmm/pki/node.crt exists), on or off; the nodes show a
+    certificate of a cluster CA separate from the agents' CA
+  * svmm-pki node <addr> (alias replica): the cluster CA and the
+    certificate of one node (its address, 127.0.0.1, localhost, the
+    FLOATING_IP and --additional-node-addr); --local installs it here
+  * the start is refused, with the file and the fix, when a
+    certificate is missing or unreadable, or CLUSTER_PORT is invalid
+    or in use; the startup log has a "Cluster link" line, and a
+    replica that cannot join says why in its log (port, firewall, CA
+    on either side, address not covered, TLS on one side only, cookie)
+- placement of SAP-style VMs:
+  * exclusive host CPUs, huge pages and PCI devices are accounted per
+    host from the VMs' XML and the creates in flight; a VM that would
+    take what another holds is refused (409, with what conflicts)
+  * the VM page and the API show whether a VM is pinned to its host
+    or managed by the cluster, and why
+  * PCI passthrough: host_devices (addresses) or device_requests
+    (vendor and product) in a create; the whole IOMMU group is given,
+    through VFIO; only for svmm-agent 0.6.0 and later
+- needs svmm-proto v0.11.0
+
+-------------------------------------------------------------------
 Tue Dec 22 19:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
 
 - 0.5.6: svmm-pki has commands and sets the permissions itself:
