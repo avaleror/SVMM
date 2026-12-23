@@ -1,4 +1,32 @@
 -------------------------------------------------------------------
+Wed Dec 23 11:45:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
+
+- 0.7.0: networks and storage across the hosts of a cluster:
+  * Networks page: a "Virtual networks" view lists the networks of
+    every host and starts, stops, deletes and sets autostart on them,
+    and creates a network on the host chosen in the form; the table
+    has an Autostart column (On/Off) and the buttons say what they do
+    ("Enable autostart" / "Disable autostart"), also on the host page
+  * the reachability graph shows each host's IP addresses and its
+    address and bridge for the network, and says when a NAT, routed or
+    isolated network is a private copy on each host and so does not
+    connect them; only bridge and direct networks span hosts
+  * cluster page: "Download an ISO or an image" (administrators); a
+    shared pool (NFS) is listed once and the server picks a connected
+    host that has it, a local pool is listed under its host
+  * vhostmd is a requirement of every host of a cluster: a host whose
+    vhostmd is known not to be ready cannot join (also an empty
+    cluster) and a member whose vhostmd breaks is an error on the
+    cluster page; a host whose agent does not report it is not judged
+  * the console was closed after about 4 MiB of VNC data ("Request body
+    too large"): the gRPC listener counted max_body_size over the whole
+    life of a stream; the Connect stream had the same limit. It is now
+    1 TiB per stream
+  * tried with unit and LiveView tests and on a Raspberry Pi (mix
+    precommit); the console cut-off was found on the lab, the fix is
+    not yet tried there
+
+-------------------------------------------------------------------
 Wed Dec 23 10:30:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
 
 - 0.6.1: installation and configuration:
