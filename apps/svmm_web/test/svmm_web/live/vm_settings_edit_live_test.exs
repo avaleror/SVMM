@@ -135,7 +135,7 @@ defmodule SvmmWeb.VmSettingsEditLiveTest do
   end
 
   test "the form starts from the saved definition", %{conn: conn} = ctx do
-    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.on}")
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.on}?tab=options")
     view |> element("#edit-settings") |> render_click()
 
     assert has_element?(view, "#settings-form")
@@ -147,7 +147,7 @@ defmodule SvmmWeb.VmSettingsEditLiveTest do
   end
 
   test "a VM ordered by device shows that order and changes it", %{conn: conn} = ctx do
-    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.devs}")
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.devs}?tab=options")
     view |> element("#edit-settings") |> render_click()
 
     # The order by kind of device is not offered, the order by device starts from the saved one.
@@ -172,7 +172,7 @@ defmodule SvmmWeb.VmSettingsEditLiveTest do
   end
 
   test "only what changed is sent", %{conn: conn} = ctx do
-    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.on}")
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.on}?tab=options")
     view |> element("#edit-settings") |> render_click()
 
     view
@@ -194,7 +194,7 @@ defmodule SvmmWeb.VmSettingsEditLiveTest do
   end
 
   test "nothing changed sends nothing", %{conn: conn} = ctx do
-    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.on}")
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.on}?tab=options")
     view |> element("#edit-settings") |> render_click()
     view |> form("#settings-form") |> render_submit()
 
@@ -203,13 +203,13 @@ defmodule SvmmWeb.VmSettingsEditLiveTest do
   end
 
   test "a new name needs a shut-off VM and a free name", %{conn: conn} = ctx do
-    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.on}")
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.on}?tab=options")
     view |> element("#edit-settings") |> render_click()
     view |> form("#settings-form", settings: %{name: "renamed"}) |> render_submit()
     assert render(view) =~ "Stop the VM first"
     refute_received {:sent, _, _}
 
-    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.off}")
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.off}?tab=options")
     view |> element("#edit-settings") |> render_click()
     view |> form("#settings-form", settings: %{name: "vm-on"}) |> render_submit()
     assert render(view) =~ "already exists"
@@ -220,7 +220,7 @@ defmodule SvmmWeb.VmSettingsEditLiveTest do
   end
 
   test "the result is told once in a flash", %{conn: conn} = ctx do
-    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.off}")
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.off}?tab=options")
     view |> element("#edit-settings") |> render_click()
     view |> form("#settings-form", settings: %{vcpus: "4"}) |> render_submit()
     assert_receive {:sent, agent, %{action: :change_vm_settings} = cmd}
@@ -230,14 +230,14 @@ defmodule SvmmWeb.VmSettingsEditLiveTest do
   end
 
   test "cancel closes the form", %{conn: conn} = ctx do
-    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.on}")
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.on}?tab=options")
     view |> element("#edit-settings") |> render_click()
     view |> element("#cancel-settings") |> render_click()
     refute has_element?(view, "#settings-form")
   end
 
   test "the form shows the tuning the VM has", %{conn: conn} = ctx do
-    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.tuned}")
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.tuned}?tab=options")
     view |> element("#edit-settings") |> render_click()
 
     assert has_element?(view, "#settings-t-vcpu-pins[value='0=4; 1=5-6']")
@@ -251,7 +251,7 @@ defmodule SvmmWeb.VmSettingsEditLiveTest do
   end
 
   test "the tuning is sent whole, when it changed", %{conn: conn} = ctx do
-    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.tuned}")
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.tuned}?tab=options")
     view |> element("#edit-settings") |> render_click()
 
     view
@@ -275,7 +275,7 @@ defmodule SvmmWeb.VmSettingsEditLiveTest do
   end
 
   test "a tuning that cannot be right is refused with its reason", %{conn: conn} = ctx do
-    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.tuned}")
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.tuned}?tab=options")
     view |> element("#edit-settings") |> render_click()
 
     view |> form("#settings-form", settings: %{t_cores: "3"}) |> render_submit()
@@ -299,7 +299,7 @@ defmodule SvmmWeb.VmSettingsEditLiveTest do
 
   test "locked memory together with huge pages is refused, with the reason",
        %{conn: conn} = ctx do
-    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.tuned}")
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.tuned}?tab=options")
     view |> element("#edit-settings") |> render_click()
 
     # The VM has both; a save that keeps both says why it cannot.
@@ -312,7 +312,7 @@ defmodule SvmmWeb.VmSettingsEditLiveTest do
   end
 
   test "the NUMA cells are read from and written to the form", %{conn: conn} = ctx do
-    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.tuned}")
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.tuned}?tab=options")
     view |> element("#edit-settings") |> render_click()
 
     view

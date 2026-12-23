@@ -60,7 +60,7 @@ defmodule SvmmWeb.VmSettingsLiveTest do
 
   test "the settings are read from the XML", %{conn: conn} = ctx do
     vm(ctx)
-    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.uuid}")
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.uuid}?tab=options")
 
     assert has_element?(view, "#setting-memory_max", "4 GiB")
     assert has_element?(view, "#setting-vcpus", "2 of 4")
@@ -74,7 +74,7 @@ defmodule SvmmWeb.VmSettingsLiveTest do
   test "a saved definition that differs says what waits for a restart", %{conn: conn} = ctx do
     saved = String.replace(@live, "<vcpu current='2'>4</vcpu>", "<vcpu>8</vcpu>")
     vm(ctx, %{inactive_xml: saved})
-    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.uuid}")
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.uuid}?tab=options")
 
     assert has_element?(view, "#pending-changes", "Changes pending until the VM restarts")
     assert has_element?(view, "#pending-vcpus", "2 of 4 now, 8 after the restart")
@@ -95,7 +95,7 @@ defmodule SvmmWeb.VmSettingsLiveTest do
 
   test "the snapshots are listed, with the current one marked", %{conn: conn} = ctx do
     vm(ctx, %{snapshot_count: 2})
-    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.uuid}")
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.uuid}?tab=snapshots")
     assert has_element?(view, "#snapshots-empty")
 
     send_event(ctx.agent, :vm_snapshots, %{
@@ -132,5 +132,71 @@ defmodule SvmmWeb.VmSettingsLiveTest do
     assert has_element?(view, "#snapshot-patched", "current")
     assert has_element?(view, "#snapshot-patched", "external")
     refute has_element?(view, "#snapshots-empty")
+  end
+
+  describe "navigation" do
+    test "the page opens on the summary; each section is its own page", %{conn: conn} = ctx do
+      vm(ctx)
+      {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.uuid}")
+
+      assert has_element?(view, "#vm-tab-summary[aria-current=page]")
+      assert has_element?(view, "#vm-summary")
+      assert has_element?(view, "#overview-disks")
+      assert has_element?(view, "#overview-nics")
+      refute has_element?(view, "#vm-settings")
+      refute has_element?(view, "#vm-xml")
+
+      view |> element("#vm-tab-options") |> render_click()
+      assert has_element?(view, "#vm-tab-options[aria-current=page]")
+      assert has_element?(view, "#vm-settings")
+      refute has_element?(view, "#vm-summary")
+
+      view |> element("#vm-tab-advanced") |> render_click()
+      assert has_element?(view, "#vm-xml")
+      assert has_element?(view, "#vm-actions")
+    end
+
+    test "an unknown tab shows the summary", %{conn: conn} = ctx do
+      vm(ctx)
+      {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.uuid}?tab=nope")
+      assert has_element?(view, "#vm-tab-summary[aria-current=page]")
+    end
+
+    test "the actions stay in every section", %{conn: conn} = ctx do
+      vm(ctx)
+
+      for tab <- ~w(summary hardware options snapshots advanced) do
+        {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.uuid}?tab=#{tab}")
+        assert has_element?(view, "#vm-action-stop"), tab
+        assert has_element?(view, "#vm-action-clone"), tab
+        assert has_element?(view, "#vm-action-delete"), tab
+      end
+    end
+
+    test "the summary says what needs attention, and nothing when all is well",
+         %{conn: conn} = ctx do
+      vm(ctx)
+      {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.uuid}")
+      assert has_element?(view, "#attention-none")
+
+      vm(ctx, %{
+        change: :modified,
+        xml: @live,
+        inactive_xml: String.replace(@live, "4096", "8192")
+      })
+
+      {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.uuid}")
+      assert has_element?(view, "#attention-pending", "restart")
+    end
+
+    test "the boot order is on the summary and its link opens the edit form",
+         %{conn: conn} = ctx do
+      vm(ctx)
+      {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.uuid}")
+
+      view |> element("#change-boot-order") |> render_click()
+      assert has_element?(view, "#settings-form")
+      assert has_element?(view, "#settings-boot1")
+    end
   end
 end

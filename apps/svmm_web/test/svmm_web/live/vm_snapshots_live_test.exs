@@ -114,7 +114,7 @@ defmodule SvmmWeb.VmSnapshotsLiveTest do
     })
   end
 
-  defp open(conn, ctx), do: live(conn, ~p"/vms/#{ctx.agent}/#{ctx.uuid}")
+  defp open(conn, ctx), do: live(conn, ~p"/vms/#{ctx.agent}/#{ctx.uuid}?tab=snapshots")
 
   test "the snapshot form takes a snapshot of a running VM", %{conn: conn} = ctx do
     vm(ctx)
@@ -248,7 +248,7 @@ defmodule SvmmWeb.VmSnapshotsLiveTest do
 
   test "the autostart toggle flips the flag", %{conn: conn} = ctx do
     vm(ctx)
-    {:ok, view, _} = open(conn, ctx)
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.uuid}")
 
     view |> element("#toggle-autostart") |> render_click()
     assert_receive {:sent, _, %{action: :set_autostart, params: %{autostart: true}}}
@@ -256,13 +256,13 @@ defmodule SvmmWeb.VmSnapshotsLiveTest do
 
   test "a transient VM has no autostart toggle", %{conn: conn} = ctx do
     vm(ctx, %{persistent: false})
-    {:ok, view, _} = open(conn, ctx)
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.uuid}")
     refute has_element?(view, "#toggle-autostart")
   end
 
   test "undefine sits in Advanced and asks for the name", %{conn: conn} = ctx do
     vm(ctx, %{state: :shutoff})
-    {:ok, view, _} = open(conn, ctx)
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.uuid}?tab=advanced")
 
     assert has_element?(view, "details#vm-advanced #undefine-form")
     assert has_element?(view, "#undefine-vm[data-confirm]")
@@ -282,7 +282,7 @@ defmodule SvmmWeb.VmSnapshotsLiveTest do
 
   test "undefine is disabled while the VM runs", %{conn: conn} = ctx do
     vm(ctx)
-    {:ok, view, _} = open(conn, ctx)
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.uuid}?tab=advanced")
     assert has_element?(view, "#undefine-vm[disabled]")
   end
 

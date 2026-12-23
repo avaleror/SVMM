@@ -349,8 +349,10 @@ defmodule SvmmWeb.InventoryLiveTest do
         xml: ~s[<domain type="kvm"><name>x</name><script>alert(1)</script></domain>]
       })
 
-      {:ok, view, _} = live(conn, ~p"/vms/a1/v1")
-      assert has_element?(view, "#vm-summary", "alpha")
+      {:ok, summary, _} = live(conn, ~p"/vms/a1/v1")
+      assert has_element?(summary, "#vm-summary", "alpha")
+
+      {:ok, view, _} = live(conn, ~p"/vms/a1/v1?tab=advanced")
       assert has_element?(view, "#vm-xml .text-success", "kvm")
       assert has_element?(view, "#copy-xml")
       assert has_element?(view, "#xml-updated")
@@ -499,7 +501,7 @@ defmodule SvmmWeb.InventoryLiveTest do
       long_ago = DateTime.add(DateTime.utc_now(), -3600)
       register("a1", "h1", now: long_ago)
       vm("a1", "v1", %{}, long_ago)
-      {:ok, view, html} = live(conn, ~p"/vms/a1/v1")
+      {:ok, view, html} = live(conn, ~p"/vms/a1/v1?tab=advanced")
       assert html =~ "unknown (host offline)"
       assert has_element?(view, "#vm-xml", "domain")
     end
@@ -521,7 +523,7 @@ defmodule SvmmWeb.InventoryLiveTest do
     test "VM without XML says so", %{conn: conn} do
       register("a1", "h1")
       vm("a1", "v1", %{xml: ""})
-      {:ok, _view, html} = live(conn, ~p"/vms/a1/v1")
+      {:ok, _view, html} = live(conn, ~p"/vms/a1/v1?tab=advanced")
       assert html =~ "did not report any XML"
     end
   end

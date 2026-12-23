@@ -96,7 +96,7 @@ defmodule SvmmWeb.VmMediaLiveTest do
   end
 
   defp open(conn, ctx) do
-    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.uuid}")
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.uuid}?tab=hardware")
     view
   end
 

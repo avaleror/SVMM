@@ -47,7 +47,7 @@ defmodule SvmmWeb.VmLive.Show do
 
         {:ok,
          socket
-         |> assign(agent_id: agent_id, uuid: uuid, page_title: "VM")
+         |> assign(agent_id: agent_id, uuid: uuid, page_title: "VM", tab: "summary")
          |> assign(:operate?, Svmm.Auth.Policy.allowed?(socket.assigns.principal, :operate))
          |> assign(:manage?, Svmm.Auth.Policy.allowed?(socket.assigns.principal, :manage))
          |> assign(confirm_clone?: false, clone_form: nil, clone_command: nil, clone_uuid: nil)
@@ -95,6 +95,24 @@ defmodule SvmmWeb.VmLive.Show do
          |> stream(:commands, [])
          |> load()
          |> load_commands()}
+    end
+  end
+
+  @tabs ~w(summary hardware options snapshots advanced)
+
+  # The page has one section at a time (`?tab=`); the header and its actions stay. `?edit=settings`
+  # opens the settings form (the link of the boot order on the summary).
+  @impl true
+  def handle_params(params, _uri, socket) do
+    tab = if params["tab"] in @tabs, do: params["tab"], else: "summary"
+    socket = assign(socket, :tab, tab)
+
+    if tab == "options" and params["edit"] == "settings" and socket.assigns.manage? and
+         socket.assigns.vm.alive? and not socket.assigns.removed? and
+         not socket.assigns.editing_settings? do
+      {:noreply, open_settings(socket)}
+    else
+      {:noreply, socket}
     end
   end
 
@@ -1175,6 +1193,37 @@ defmodule SvmmWeb.VmLive.Show do
     |> assign(:external_block, Svmm.VmActions.snapshot_blocker(vm, :external))
   end
 
+  defp overview_disks(%{disks: disks}), do: Enum.filter(disks, &(&1.device in ["disk", "lun"]))
+  defp overview_disks(_), do: []
+
+  defp overview_nics(%{interfaces: interfaces}), do: interfaces
+  defp overview_nics(_), do: []
+
+  # What the VM boots from, in order, as the settings say it.
+  defp boot_summary(%{settings_rows: rows}) do
+    case List.keyfind(rows, :boot_order, 0) do
+      {_, _, value} when is_binary(value) and value != "" -> value
+      _ -> "the default order of the machine"
+    end
+  end
+
+  # What an operator should look at first; shown at the top of the summary.
+  defp attention(a) do
+    [
+      {not a.vm.alive?, :host_offline, "The host is offline: the power state is unknown.", nil,
+       nil},
+      {a.removed?, :removed, "This VM no longer exists on its host.", nil, nil},
+      {a.pending_changes != [], :pending,
+       "#{length(a.pending_changes)} setting(s) change at the next restart.", "options",
+       "See the changes"},
+      {a.vnc_exposed != nil and a.vm.connection_type == :system, :vnc,
+       "The graphical console is refused: its VNC listens on the network.", "advanced",
+       "See the XML"}
+    ]
+    |> Enum.filter(&elem(&1, 0))
+    |> Enum.map(fn {_, key, text, tab, link} -> %{key: key, text: text, tab: tab, link: link} end)
+  end
+
   # What the agent said about a flag; nil is "the agent did not say".
   defp tri_state(true), do: "starts with the host"
   defp tri_state(false), do: "off"
@@ -1216,7 +1265,18 @@ defmodule SvmmWeb.VmLive.Show do
 
   @impl true
   def render(assigns) do
-    assigns = assign(assigns, :actions, @actions)
+    assigns =
+      assigns
+      |> assign(:actions, @actions)
+      |> assign(:nav, [
+        {"summary", "Summary"},
+        {"hardware", "Hardware"},
+        {"options", "Options"},
+        {"snapshots", "Snapshots"},
+        {"advanced", "Advanced"}
+      ])
+      |> assign(:attention, attention(assigns))
+      |> assign(:boot_summary, boot_summary(assigns))
 
     ~H"""
     <Layouts.app flash={@flash} current_user={@current_user} active={:vms}>
@@ -1258,17 +1318,6 @@ defmodule SvmmWeb.VmLive.Show do
             >
               Console
             </button>
-            <a
-              :if={console_available?(@vm, :vnc)}
-              id="vm-action-console-window"
-              href={~p"/vms/#{@agent_id}/#{@uuid}/console"}
-              target="_blank"
-              rel="noopener"
-              phx-click="close_console"
-              class="rounded-md border border-primary/40 px-3 py-1 text-sm text-primary transition-colors hover:bg-primary/10"
-            >
-              Console in a new window
-            </a>
             <button
               :if={console_available?(@vm, :serial)}
               type="button"
@@ -1280,26 +1329,48 @@ defmodule SvmmWeb.VmLive.Show do
             >
               Serial
             </button>
-            <button
-              :if={@vm.alive? and @manage?}
-              type="button"
-              id="vm-action-clone"
-              phx-click="ask_clone"
-              disabled={@removed? or @confirm_clone?}
-              class="rounded-md border border-primary/40 px-3 py-1 text-sm text-primary transition-colors hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-50"
+            <details
+              :if={@vm.alive? and (@manage? or @operate? or console_available?(@vm, :vnc))}
+              id="vm-more"
+              class="relative"
             >
-              Clone
-            </button>
-            <button
-              :if={@vm.alive? and @operate?}
-              type="button"
-              id="vm-action-delete"
-              phx-click="ask_delete"
-              disabled={@removed? or @confirm_delete?}
-              class="rounded-md border border-error/40 px-3 py-1 text-sm text-error transition-colors hover:bg-error/10 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              Delete
-            </button>
+              <summary class="cursor-pointer list-none rounded-md border border-base-300 px-3 py-1 text-sm hover:bg-base-200">
+                More &#9662;
+              </summary>
+              <div class="absolute right-0 z-20 mt-1 flex w-56 flex-col gap-1 rounded-md border border-base-300 bg-base-100 p-2 shadow-lg">
+                <a
+                  :if={console_available?(@vm, :vnc)}
+                  id="vm-action-console-window"
+                  href={~p"/vms/#{@agent_id}/#{@uuid}/console"}
+                  target="_blank"
+                  rel="noopener"
+                  phx-click="close_console"
+                  class="rounded-md border border-primary/40 px-3 py-1 text-sm text-primary transition-colors hover:bg-primary/10"
+                >
+                  Console in a new window
+                </a>
+                <button
+                  :if={@manage?}
+                  type="button"
+                  id="vm-action-clone"
+                  phx-click="ask_clone"
+                  disabled={@removed? or @confirm_clone?}
+                  class="rounded-md border border-primary/40 px-3 py-1 text-sm text-primary transition-colors hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Clone
+                </button>
+                <button
+                  :if={@operate?}
+                  type="button"
+                  id="vm-action-delete"
+                  phx-click="ask_delete"
+                  disabled={@removed? or @confirm_delete?}
+                  class="rounded-md border border-error/40 px-3 py-1 text-sm text-error transition-colors hover:bg-error/10 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Delete
+                </button>
+              </div>
+            </details>
           </div>
           <.state_badge state={@vm.effective_state} />
         </:actions>
@@ -1431,938 +1502,1061 @@ defmodule SvmmWeb.VmLive.Show do
         This VM no longer exists on its host. The last known data is shown.
       </p>
 
-      <dl
-        class="grid gap-px overflow-hidden rounded-xl border border-base-300 bg-base-300 text-sm sm:grid-cols-2 lg:grid-cols-4"
-        id="vm-summary"
-      >
-        <div class="bg-base-100 px-4 py-3">
-          <dt class="text-xs text-base-content/60">Host</dt>
-          <dd>
-            <.link :if={@vm.host_uuid} navigate={~p"/hosts/#{@vm.host_uuid}"} class="hover:underline">
-              {@vm.host_name}
-            </.link>
-            <span :if={!@vm.host_uuid}>unknown</span>
-          </dd>
-        </div>
-        <div class="bg-base-100 px-4 py-3">
-          <dt class="text-xs text-base-content/60">Cluster</dt>
-          <dd>{@vm.cluster_name}</dd>
-        </div>
-        <div id="vm-autostart" class="bg-base-100 px-4 py-3">
-          <dt class="text-xs text-base-content/60">Autostart</dt>
-          <dd>
-            {tri_state(Map.get(@vm, :autostart))}
-            <button
-              :if={
-                @operate? and @vm.alive? and not @removed? and Map.get(@vm, :persistent) != false and
-                  not @pending?
-              }
-              type="button"
-              id="toggle-autostart"
-              phx-click="autostart"
-              phx-value-autostart={to_string(Map.get(@vm, :autostart) != true)}
-              class="ml-2 rounded-md border border-base-300 px-2 py-0.5 text-xs hover:bg-base-200"
-            >
-              {if Map.get(@vm, :autostart) == true, do: "Turn off", else: "Turn on"}
-            </button>
-          </dd>
-        </div>
-        <div id="vm-persistent" class="bg-base-100 px-4 py-3">
-          <dt class="text-xs text-base-content/60">Definition</dt>
-          <dd>{persistence_text(Map.get(@vm, :persistent))}</dd>
-        </div>
-        <div id="vm-placement" class="bg-base-100 px-4 py-3">
-          <dt class="text-xs text-base-content/60">Placement</dt>
-          <dd>{placement_text(@vm.xml)}</dd>
-        </div>
-        <div id="vm-origin" class="bg-base-100 px-4 py-3">
-          <dt class="text-xs text-base-content/60">Origin</dt>
-          <dd>
-            {origin_text(@vm)}
-            <button
-              :if={@vm.origin == :external and @operate? and @vm.cluster_id != nil and not @removed?}
-              type="button"
-              id="adopt-vm"
-              phx-click="adopt"
-              class="ml-2 rounded-md border border-primary/40 px-2 py-0.5 text-xs text-primary hover:bg-primary/10"
-            >
-              Adopt
-            </button>
-            <button
-              :if={@vm.origin_source == :adopted and @operate? and not @removed?}
-              type="button"
-              id="unadopt-vm"
-              phx-click="unadopt"
-              data-confirm="Stop managing this VM? It becomes external again."
-              class="ml-2 rounded-md border border-base-300 px-2 py-0.5 text-xs hover:bg-base-200"
-            >
-              Stop managing
-            </button>
-            <span
-              :if={@vm.origin == :external and @vm.cluster_id == nil}
-              class="ml-2 text-xs text-base-content/60"
-            >
-              (the host is in no cluster: put it in one to adopt the VM)
-            </span>
-          </dd>
-        </div>
-        <div class="bg-base-100 px-4 py-3">
-          <dt class="text-xs text-base-content/60">Connection</dt>
-          <dd><.connection_badge type={@vm.connection_type} /></dd>
-        </div>
-        <div class="bg-base-100 px-4 py-3">
-          <dt class="text-xs text-base-content/60">vCPU / memory</dt>
-          <dd>{@vm.vcpus} / {Format.bytes(@vm.memory_bytes)}</dd>
-        </div>
-      </dl>
-
-      <section
-        :if={@vm.alive? and @vm.effective_state in [:running, :blocked]}
-        id="vm-usage"
-        class="mt-4 grid gap-4 sm:grid-cols-2"
-        aria-label="Usage"
-      >
-        <.usage_bar
-          id="usage-memory"
-          label="Memory"
-          percent={memory_percent(@vm.usage)}
-          detail={memory_detail(@vm.usage)}
-        />
-        <.usage_bar
-          id="usage-cpu"
-          label="CPU"
-          percent={@vm.usage && @vm.usage.cpu_percent}
-          detail={cpu_detail(@vm.usage, @vm.vcpus)}
-        />
-      </section>
-
-      <p :if={!@vm.alive?} class="mt-3 text-sm text-base-content/60">
-        The host is offline. Power state is unknown; the XML below is the last one reported.
-      </p>
-
-      <section :if={@console_session} id="vm-console-panel" class="mt-6">
-        <div class="mb-2 flex items-center justify-between">
-          <h2
-            id="console-title"
-            class="text-sm font-semibold uppercase tracking-wide text-base-content/60"
+      <div class="mt-6 lg:grid lg:grid-cols-[11rem_minmax(0,1fr)] lg:gap-8">
+        <nav
+          id="vm-nav"
+          aria-label="VM sections"
+          class="mb-6 flex gap-1 overflow-x-auto lg:mb-0 lg:flex-col lg:overflow-visible"
+        >
+          <.link
+            :for={{key, label} <- @nav}
+            patch={~p"/vms/#{@agent_id}/#{@uuid}?tab=#{key}"}
+            id={"vm-tab-#{key}"}
+            aria-current={if @tab == key, do: "page"}
+            class={[
+              "whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition",
+              @tab == key && "bg-base-200 text-base-content",
+              @tab != key && "text-base-content/60 hover:bg-base-200 hover:text-base-content"
+            ]}
           >
-            {if @console_kind == :serial, do: "Serial console", else: "Console"}
-          </h2>
-          <div class="flex items-center gap-2">
-            <%!-- The window opens its own console, so this one is closed. --%>
-            <a
-              :if={@console_kind == :vnc}
-              id="pop-out-console"
-              href={~p"/vms/#{@agent_id}/#{@uuid}/console"}
-              target="_blank"
-              rel="noopener"
-              phx-click="close_console"
-              class="rounded-md border border-base-300 px-2 py-1 text-sm hover:bg-base-200"
-            >
-              Open in a new window
-            </a>
-            <button
-              type="button"
-              id="close-console"
-              phx-click="close_console"
-              class="rounded-md border border-base-300 px-2 py-1 text-sm hover:bg-base-200"
-            >
-              Close
-            </button>
-          </div>
-        </div>
-        <%!-- Two elements, each with a literal phx-hook: LiveView only qualifies the name of a colocated
+            {label}
+          </.link>
+        </nav>
+        <div class="min-w-0">
+          <section :if={@console_session} id="vm-console-panel" class="mt-6">
+            <div class="mb-2 flex items-center justify-between">
+              <h2
+                id="console-title"
+                class="text-sm font-semibold uppercase tracking-wide text-base-content/60"
+              >
+                {if @console_kind == :serial, do: "Serial console", else: "Console"}
+              </h2>
+              <div class="flex items-center gap-2">
+                <%!-- The window opens its own console, so this one is closed. --%>
+                <a
+                  :if={@console_kind == :vnc}
+                  id="pop-out-console"
+                  href={~p"/vms/#{@agent_id}/#{@uuid}/console"}
+                  target="_blank"
+                  rel="noopener"
+                  phx-click="close_console"
+                  class="rounded-md border border-base-300 px-2 py-1 text-sm hover:bg-base-200"
+                >
+                  Open in a new window
+                </a>
+                <button
+                  type="button"
+                  id="close-console"
+                  phx-click="close_console"
+                  class="rounded-md border border-base-300 px-2 py-1 text-sm hover:bg-base-200"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+            <%!-- Two elements, each with a literal phx-hook: LiveView only qualifies the name of a colocated
              hook (".Console") when the attribute is a literal, not an expression. --%>
-        <div
-          :if={@console_kind == :vnc}
-          id={"vm-console-#{@console_session}"}
-          phx-hook=".Console"
-          phx-update="ignore"
-          data-session={@console_session}
-          class="overflow-hidden rounded-xl border border-base-300 bg-black"
-        >
-          <SvmmWeb.VmLive.ConsoleToolbar.console_toolbar />
-          <div data-screen class="h-[32rem] w-full"></div>
-        </div>
-        <div
-          :if={@console_kind == :serial}
-          id={"vm-console-#{@console_session}"}
-          phx-hook=".Serial"
-          phx-update="ignore"
-          data-session={@console_session}
-          class="overflow-hidden rounded-xl border border-base-300 bg-black"
-        >
-          <div data-screen class="h-[32rem] w-full"></div>
-        </div>
-        <script :type={Phoenix.LiveView.ColocatedHook} name=".Console">
-          import {connect, disconnect} from "@/js/vnc_console.js"
+            <div
+              :if={@console_kind == :vnc}
+              id={"vm-console-#{@console_session}"}
+              phx-hook=".Console"
+              phx-update="ignore"
+              data-session={@console_session}
+              class="overflow-hidden rounded-xl border border-base-300 bg-black"
+            >
+              <SvmmWeb.VmLive.ConsoleToolbar.console_toolbar />
+              <div data-screen class="h-[32rem] w-full"></div>
+            </div>
+            <div
+              :if={@console_kind == :serial}
+              id={"vm-console-#{@console_session}"}
+              phx-hook=".Serial"
+              phx-update="ignore"
+              data-session={@console_session}
+              class="overflow-hidden rounded-xl border border-base-300 bg-black"
+            >
+              <div data-screen class="h-[32rem] w-full"></div>
+            </div>
+            <script :type={Phoenix.LiveView.ColocatedHook} name=".Console">
+              import {connect, disconnect} from "@/js/vnc_console.js"
 
-          export default {
-            mounted() {
-              this.rfb = connect(this.el, this)
-              this.rfb.focus()
-            },
-            destroyed() {
-              disconnect(this)
-            }
-          }
-        </script>
-        <script :type={Phoenix.LiveView.ColocatedHook} name=".Serial">
-          import {Terminal} from "@/vendor/xterm/xterm.mjs"
-          import {FitAddon} from "@/vendor/xterm/addon-fit.mjs"
-
-          export default {
-            mounted() {
-              const proto = window.location.protocol === "https:" ? "wss" : "ws"
-              const session = encodeURIComponent(this.el.dataset.session)
-              // Same CSRF token as LiveView: the socket only sees the login session with it.
-              const csrf = encodeURIComponent(
-                document.querySelector("meta[name='csrf-token']").getAttribute("content")
-              )
-              const url = `${proto}://${window.location.host}/console/websocket?session=${session}&_csrf_token=${csrf}`
-
-              this.term = new Terminal({cursorBlink: true, convertEol: false, fontSize: 14})
-              this.fit = new FitAddon()
-              this.term.loadAddon(this.fit)
-              this.term.open(this.el.querySelector("[data-screen]"))
-              this.fit.fit()
-              this.onResize = () => this.fit.fit()
-              window.addEventListener("resize", this.onResize)
-
-              const encoder = new TextEncoder()
-              this.ws = new WebSocket(url, ["binary"])
-              this.ws.binaryType = "arraybuffer"
-              this.ws.onmessage = event => this.term.write(new Uint8Array(event.data))
-              this.ws.onclose = () => this.pushEvent("console_ended", {})
-              this.term.onData(data => {
-                if (this.ws && this.ws.readyState === WebSocket.OPEN) this.ws.send(encoder.encode(data))
-              })
-              this.term.focus()
-            },
-            destroyed() {
-              window.removeEventListener("resize", this.onResize)
-              if (this.ws) {
-                this.ws.onclose = null
-                this.ws.close()
+              export default {
+                mounted() {
+                  this.rfb = connect(this.el, this)
+                  this.rfb.focus()
+                },
+                destroyed() {
+                  disconnect(this)
+                }
               }
-              if (this.term) this.term.dispose()
-            }
-          }
-        </script>
-      </section>
+            </script>
+            <script :type={Phoenix.LiveView.ColocatedHook} name=".Serial">
+              import {Terminal} from "@/vendor/xterm/xterm.mjs"
+              import {FitAddon} from "@/vendor/xterm/addon-fit.mjs"
 
-      <section class="mt-8" aria-labelledby="settings-title">
-        <h2
-          id="settings-title"
-          class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60"
-        >
-          Settings
-          <button
-            :if={@manage? and @vm.alive? and not @removed? and not @editing_settings?}
-            type="button"
-            id="edit-settings"
-            phx-click="ask_settings"
-            class="ml-2 rounded-md border border-base-300 px-2 py-0.5 text-xs font-normal normal-case tracking-normal hover:bg-base-200"
+              export default {
+                mounted() {
+                  const proto = window.location.protocol === "https:" ? "wss" : "ws"
+                  const session = encodeURIComponent(this.el.dataset.session)
+                  // Same CSRF token as LiveView: the socket only sees the login session with it.
+                  const csrf = encodeURIComponent(
+                    document.querySelector("meta[name='csrf-token']").getAttribute("content")
+                  )
+                  const url = `${proto}://${window.location.host}/console/websocket?session=${session}&_csrf_token=${csrf}`
+
+                  this.term = new Terminal({cursorBlink: true, convertEol: false, fontSize: 14})
+                  this.fit = new FitAddon()
+                  this.term.loadAddon(this.fit)
+                  this.term.open(this.el.querySelector("[data-screen]"))
+                  this.fit.fit()
+                  this.onResize = () => this.fit.fit()
+                  window.addEventListener("resize", this.onResize)
+
+                  const encoder = new TextEncoder()
+                  this.ws = new WebSocket(url, ["binary"])
+                  this.ws.binaryType = "arraybuffer"
+                  this.ws.onmessage = event => this.term.write(new Uint8Array(event.data))
+                  this.ws.onclose = () => this.pushEvent("console_ended", {})
+                  this.term.onData(data => {
+                    if (this.ws && this.ws.readyState === WebSocket.OPEN) this.ws.send(encoder.encode(data))
+                  })
+                  this.term.focus()
+                },
+                destroyed() {
+                  window.removeEventListener("resize", this.onResize)
+                  if (this.ws) {
+                    this.ws.onclose = null
+                    this.ws.close()
+                  }
+                  if (this.term) this.term.dispose()
+                }
+              }
+            </script>
+          </section>
+
+          <section
+            :if={@tab == "summary"}
+            id="vm-attention"
+            aria-label="Needs attention"
+            class="mb-4"
           >
-            Edit
-          </button>
-        </h2>
-        <.form
-          :if={@editing_settings?}
-          for={@settings_form}
-          id="settings-form"
-          phx-submit="save_settings"
-          class="mb-4 rounded-lg border border-base-300 bg-base-200/50 px-4 py-3 text-sm"
-        >
-          <input type="hidden" name="settings[current_name]" value={@vm.name} />
-          <div class="grid gap-3 sm:grid-cols-2">
-            <.input field={@settings_form[:name]} id="settings-name" label="Name" />
-            <.input
-              field={@settings_form[:memory_mib]}
-              id="settings-memory"
-              type="number"
-              label="Memory (MiB)"
-            />
-            <.input field={@settings_form[:vcpus]} id="settings-vcpus" type="number" label="vCPUs" />
-            <.input
-              field={@settings_form[:firmware]}
-              id="settings-firmware"
-              type="select"
-              label="Firmware"
-              options={[{"BIOS", "bios"}, {"UEFI", "uefi"}]}
-            />
-            <.input
-              field={@settings_form[:secure_boot]}
-              id="settings-secure-boot"
-              type="select"
-              label="Secure boot (UEFI)"
-              options={[{"Off", "false"}, {"On", "true"}]}
-            />
-          </div>
-          <fieldset :if={@settings_form[:boot_by_device].value != "true"} class="mt-3">
-            <legend class="font-medium">Boot order</legend>
-            <div class="grid gap-3 sm:grid-cols-3">
-              <.input
-                :for={i <- 1..3}
-                field={@settings_form[String.to_atom("boot#{i}")]}
-                id={"settings-boot#{i}"}
-                type="select"
-                label={"#{i}."}
-                options={[
-                  {"(none)", ""},
-                  {"Disk", "hd"},
-                  {"CD-ROM", "cdrom"},
-                  {"Network", "network"},
-                  {"Floppy", "fd"}
-                ]}
-              />
-            </div>
-          </fieldset>
-          <fieldset :if={length(@boot_choices) > 1} class="mt-3">
-            <legend class="font-medium">Boot order by device</legend>
-            <p class="text-sm text-base-content/60">
-              Boots from these disks and network interfaces in this order. It replaces the order
-              above; leave it empty to keep the order as it is. The devices you do not list are
-              tried after the listed ones, so the VM still starts when a listed device is gone.
-              <span :if={@settings_form[:boot_by_device].value == "true"}>
-                This VM's order is set on its devices.
-              </span>
+            <p :if={@attention == []} id="attention-none" class="text-sm text-base-content/60">
+              Nothing needs attention.
             </p>
-            <div class="grid gap-3 sm:grid-cols-3">
-              <.input
-                :for={i <- 1..@device_slots}
-                field={@settings_form[String.to_atom("bootdev#{i}")]}
-                id={"settings-bootdev#{i}"}
-                type="select"
-                label={"#{i}."}
-                options={@boot_choices}
-              />
-            </div>
-          </fieldset>
-          <details
-            id="settings-tuning"
-            phx-mounted={JS.ignore_attributes(["open"])}
-            class="mt-3 rounded-lg border border-base-300 p-3"
+            <ul :if={@attention != []} class="space-y-2">
+              <li
+                :for={item <- @attention}
+                id={"attention-#{item.key}"}
+                class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 px-4 py-2 text-sm"
+              >
+                <span>{item.text}</span>
+                <.link
+                  :if={item.tab}
+                  patch={~p"/vms/#{@agent_id}/#{@uuid}?tab=#{item.tab}"}
+                  class="text-xs underline"
+                >
+                  {item.link}
+                </.link>
+              </li>
+            </ul>
+          </section>
+          <dl
+            :if={@tab == "summary"}
+            class="grid gap-px overflow-hidden rounded-xl border border-base-300 bg-base-300 text-sm sm:grid-cols-2 lg:grid-cols-4"
+            id="vm-summary"
           >
-            <summary class="cursor-pointer font-medium">
-              Tuning: pinning, topology, NUMA, huge pages, vhostmd
-            </summary>
-            <p class="mt-2 text-xs text-base-content/70">
-              What you save here replaces all of the VM's tuning. Pinning, huge pages and locked
-              memory need a system libvirt connection; the agent checks the CPUs, nodes and huge page
-              size against the host. Huge pages and locked memory are taken from the host when the VM
-              starts.
-            </p>
-            <div class="grid gap-x-4 sm:grid-cols-3">
-              <.input
-                field={@settings_form[:t_sockets]}
-                id="settings-t-sockets"
-                type="number"
-                min="0"
-                label="Sockets"
-              />
-              <.input
-                field={@settings_form[:t_cores]}
-                id="settings-t-cores"
-                type="number"
-                min="0"
-                label="Cores per socket"
-              />
-              <.input
-                field={@settings_form[:t_threads]}
-                id="settings-t-threads"
-                type="number"
-                min="0"
-                label="Threads per core"
-              />
+            <div class="bg-base-100 px-4 py-3">
+              <dt class="text-xs text-base-content/60">Host</dt>
+              <dd>
+                <.link
+                  :if={@vm.host_uuid}
+                  navigate={~p"/hosts/#{@vm.host_uuid}"}
+                  class="hover:underline"
+                >
+                  {@vm.host_name}
+                </.link>
+                <span :if={!@vm.host_uuid}>unknown</span>
+              </dd>
             </div>
-            <div class="grid gap-x-4 sm:grid-cols-2">
-              <.input
-                field={@settings_form[:t_vcpu_pins]}
-                id="settings-t-vcpu-pins"
-                label="vCPU pins (vCPU=host CPUs; ...)"
-                placeholder="0=4; 1=5; 2=6-7"
-              />
-              <.input
-                field={@settings_form[:t_emulator_cpus]}
-                id="settings-t-emulator-cpus"
-                label="Emulator threads on host CPUs"
-                placeholder="0-1"
-              />
-              <.input
-                field={@settings_form[:t_iothreads]}
-                id="settings-t-iothreads"
-                type="number"
-                min="0"
-                label="I/O threads"
-              />
-              <.input
-                field={@settings_form[:t_iothread_pins]}
-                id="settings-t-iothread-pins"
-                label="I/O thread pins (thread=host CPUs; ...)"
-                placeholder="1=2; 2=3"
-              />
-              <.input
-                field={@settings_form[:t_numa]}
-                id="settings-t-numa"
-                label="NUMA cells (cell=vCPUs/MiB[/host node]; ...)"
-                placeholder="0=0-3/16384/0; 1=4-7/16384/1"
-              />
-              <.input
-                field={@settings_form[:t_hugepage_kib]}
-                id="settings-t-hugepages"
-                type="select"
-                label="Huge pages"
-                options={[{"None", "0"}, {"2 MiB", "2048"}, {"1 GiB", "1048576"}]}
-              />
+            <div class="bg-base-100 px-4 py-3">
+              <dt class="text-xs text-base-content/60">Cluster</dt>
+              <dd>{@vm.cluster_name}</dd>
             </div>
-            <.input
-              field={@settings_form[:t_locked_memory]}
-              id="settings-t-locked"
-              type="checkbox"
-              label="Lock memory in RAM"
+            <div id="vm-autostart" class="bg-base-100 px-4 py-3">
+              <dt class="text-xs text-base-content/60">Autostart</dt>
+              <dd>
+                {tri_state(Map.get(@vm, :autostart))}
+                <button
+                  :if={
+                    @operate? and @vm.alive? and not @removed? and Map.get(@vm, :persistent) != false and
+                      not @pending?
+                  }
+                  type="button"
+                  id="toggle-autostart"
+                  phx-click="autostart"
+                  phx-value-autostart={to_string(Map.get(@vm, :autostart) != true)}
+                  class="ml-2 rounded-md border border-base-300 px-2 py-0.5 text-xs hover:bg-base-200"
+                >
+                  {if Map.get(@vm, :autostart) == true, do: "Turn off", else: "Turn on"}
+                </button>
+              </dd>
+            </div>
+            <div id="vm-persistent" class="bg-base-100 px-4 py-3">
+              <dt class="text-xs text-base-content/60">Definition</dt>
+              <dd>{persistence_text(Map.get(@vm, :persistent))}</dd>
+            </div>
+            <div id="vm-placement" class="bg-base-100 px-4 py-3">
+              <dt class="text-xs text-base-content/60">Placement</dt>
+              <dd>{placement_text(@vm.xml)}</dd>
+            </div>
+            <div id="vm-origin" class="bg-base-100 px-4 py-3">
+              <dt class="text-xs text-base-content/60">Origin</dt>
+              <dd>
+                {origin_text(@vm)}
+                <button
+                  :if={
+                    @vm.origin == :external and @operate? and @vm.cluster_id != nil and not @removed?
+                  }
+                  type="button"
+                  id="adopt-vm"
+                  phx-click="adopt"
+                  class="ml-2 rounded-md border border-primary/40 px-2 py-0.5 text-xs text-primary hover:bg-primary/10"
+                >
+                  Adopt
+                </button>
+                <button
+                  :if={@vm.origin_source == :adopted and @operate? and not @removed?}
+                  type="button"
+                  id="unadopt-vm"
+                  phx-click="unadopt"
+                  data-confirm="Stop managing this VM? It becomes external again."
+                  class="ml-2 rounded-md border border-base-300 px-2 py-0.5 text-xs hover:bg-base-200"
+                >
+                  Stop managing
+                </button>
+                <span
+                  :if={@vm.origin == :external and @vm.cluster_id == nil}
+                  class="ml-2 text-xs text-base-content/60"
+                >
+                  (the host is in no cluster: put it in one to adopt the VM)
+                </span>
+              </dd>
+            </div>
+            <div class="bg-base-100 px-4 py-3">
+              <dt class="text-xs text-base-content/60">Connection</dt>
+              <dd><.connection_badge type={@vm.connection_type} /></dd>
+            </div>
+            <div class="bg-base-100 px-4 py-3">
+              <dt class="text-xs text-base-content/60">vCPU / memory</dt>
+              <dd>{@vm.vcpus} / {Format.bytes(@vm.memory_bytes)}</dd>
+            </div>
+          </dl>
+
+          <section
+            :if={@tab == "summary" and @vm.alive? and @vm.effective_state in [:running, :blocked]}
+            id="vm-usage"
+            class="mt-4 grid gap-4 sm:grid-cols-2"
+            aria-label="Usage"
+          >
+            <.usage_bar
+              id="usage-memory"
+              label="Memory"
+              percent={memory_percent(@vm.usage)}
+              detail={memory_detail(@vm.usage)}
             />
-            <.input
-              field={@settings_form[:t_no_balloon]}
-              id="settings-t-no-balloon"
-              type="checkbox"
-              label="No memory balloon"
+            <.usage_bar
+              id="usage-cpu"
+              label="CPU"
+              percent={@vm.usage && @vm.usage.cpu_percent}
+              detail={cpu_detail(@vm.usage, @vm.vcpus)}
             />
-            <.input
-              field={@settings_form[:t_cache]}
-              id="settings-t-cache"
-              type="checkbox"
-              label="Show the guest the host cache topology"
-            />
-            <.input
-              field={@settings_form[:t_vhostmd]}
-              id="settings-t-vhostmd"
-              type="checkbox"
-              label="vhostmd channel (host metrics for SAP)"
-            />
-          </details>
-          <p class="mt-2 text-xs text-base-content/70">
-            Saved in the VM's definition. A running VM keeps what it runs until it is restarted; a new
-            name or firmware needs the VM shut off.
+          </section>
+
+          <p :if={@tab == "summary" and !@vm.alive?} class="mt-3 text-sm text-base-content/60">
+            The host is offline. Power state is unknown; the XML on the Advanced page is the last one reported.
           </p>
-          <div class="mt-3 flex gap-2">
-            <button
-              type="submit"
-              id="save-settings"
-              class="rounded-md border border-primary bg-primary px-3 py-1 text-sm text-primary-content"
-            >
-              Save
-            </button>
-            <button
-              type="button"
-              id="cancel-settings"
-              phx-click="cancel_settings"
-              class="rounded-md border border-base-300 px-3 py-1 text-sm hover:bg-base-200"
-            >
-              Cancel
-            </button>
-          </div>
-        </.form>
-        <div
-          :if={@pending_changes != []}
-          id="pending-changes"
-          class="mb-3 rounded-lg border border-warning/40 bg-warning/10 px-4 py-2 text-sm"
-        >
-          <p class="font-medium">Changes pending until the VM restarts</p>
-          <ul class="mt-1 list-disc pl-5 text-xs">
-            <li :for={d <- @pending_changes} id={"pending-#{d.key}"}>
-              {d.label}: {blank_text(d.live)} now, {blank_text(d.saved)} after the restart
-            </li>
-          </ul>
-        </div>
-        <p :if={@settings_rows == []} id="settings-empty" class="text-sm text-base-content/60">
-          The definition of this VM could not be read.
-        </p>
-        <div
-          :if={@settings_rows != []}
-          class="overflow-x-auto rounded-xl border border-base-300"
-        >
-          <table class="w-full text-sm" id="vm-settings">
-            <tbody class="divide-y divide-base-300">
-              <tr :for={{key, label, value} <- @settings_rows} id={"setting-#{key}"}>
-                <th class="w-1/3 px-4 py-2 text-left font-normal text-base-content/60">{label}</th>
-                <td class="px-4 py-2">{blank_text(value)}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
 
-      <section class="mt-8" aria-labelledby="snapshots-title">
-        <h2
-          id="snapshots-title"
-          class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60"
-        >
-          Snapshots (<span id="snapshots-count">{length(@snapshots)}</span>)
-        </h2>
-        <p
-          :if={@snapshot_block}
-          id="snapshots-blocked"
-          class="mb-3 rounded-lg border border-warning/40 bg-warning/10 px-4 py-2 text-sm"
-        >
-          {@snapshot_block}
-        </p>
-        <.form
-          :if={@operate? and @vm.alive? and not @removed?}
-          for={@snapshot_form}
-          id="snapshot-form"
-          phx-submit="snapshot_create"
-          class="mb-4 grid gap-3 rounded-xl border border-base-300 p-4 sm:grid-cols-2"
-        >
-          <.input field={@snapshot_form[:name]} type="text" label="Name (optional)" />
-          <.input field={@snapshot_form[:description]} type="text" label="Description" />
-          <.input
-            field={@snapshot_form[:kind]}
-            type="select"
-            label="Kind"
-            options={
-              [{"Internal (inside the qcow2 disks)", "internal"}] ++
-                if(@external_block, do: [], else: [{"External (overlay files)", "external"}])
-            }
-          />
-          <div class="flex flex-wrap items-end gap-4">
-            <.input
-              :if={Svmm.VmActions.running?(@vm)}
-              field={@snapshot_form[:memory]}
-              type="checkbox"
-              label="Include memory"
-            />
-            <.input field={@snapshot_form[:quiesce]} type="checkbox" label="Quiesce the guest" />
-          </div>
-          <p
-            :if={@external_block && !@snapshot_block}
-            id="external-snapshots-blocked"
-            class="text-xs text-base-content/60 sm:col-span-2"
-          >
-            External snapshots are not offered: {@external_block}
-          </p>
-          <div class="sm:col-span-2">
-            <button
-              type="submit"
-              id="take-snapshot"
-              disabled={@snapshot_block != nil or @pending?}
-              title={@snapshot_block}
-              class="rounded-md border border-primary bg-primary px-3 py-1 text-sm text-primary-content disabled:opacity-50"
+          <section :if={@tab == "summary"} id="vm-overview" class="mt-6 grid gap-4 lg:grid-cols-2">
+            <div id="overview-disks">
+              <h2 class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60">
+                Disks
+              </h2>
+              <p
+                :if={@devices == :error or overview_disks(@devices) == []}
+                class="text-sm text-base-content/60"
+              >
+                No disks.
+              </p>
+              <ul
+                :if={@devices != :error}
+                class="divide-y divide-base-300 rounded-xl border border-base-300 text-sm"
+              >
+                <li :for={d <- overview_disks(@devices)} class="px-4 py-2">
+                  <span class="font-mono text-xs">{d.target}</span>
+                  <span class="ml-2 font-mono text-xs text-base-content/70">{blank_text(d.source)}</span>
+                </li>
+              </ul>
+            </div>
+            <div id="overview-nics">
+              <h2 class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60">
+                Network
+              </h2>
+              <p
+                :if={@devices == :error or overview_nics(@devices) == []}
+                class="text-sm text-base-content/60"
+              >
+                No network interfaces.
+              </p>
+              <ul
+                :if={@devices != :error}
+                class="divide-y divide-base-300 rounded-xl border border-base-300 text-sm"
+              >
+                <li :for={n <- overview_nics(@devices)} class="px-4 py-2">
+                  <span class="font-mono text-xs">{n.mac}</span>
+                  <span class="ml-2 text-base-content/70">{n.source} ({n.model})</span>
+                </li>
+              </ul>
+            </div>
+            <div id="overview-boot" class="lg:col-span-2 text-sm">
+              <span class="text-base-content/60">Boots from</span>
+              {@boot_summary}
+              <.link
+                :if={@manage? and @vm.alive? and not @removed?}
+                patch={~p"/vms/#{@agent_id}/#{@uuid}?tab=options&edit=settings"}
+                id="change-boot-order"
+                class="ml-2 text-xs underline"
+              >
+                Change the boot order
+              </.link>
+            </div>
+          </section>
+
+          <section :if={@tab == "options"} class="mt-8" aria-labelledby="settings-title">
+            <h2
+              id="settings-title"
+              class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60"
             >
-              Take snapshot
-            </button>
-          </div>
-        </.form>
-        <.empty_state :if={@snapshots == []} id="snapshots-empty" message="No snapshots." />
-        <div :if={@snapshots != []} class="overflow-x-auto rounded-xl border border-base-300">
-          <table class="w-full text-sm" id="vm-snapshots">
-            <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/60">
-              <tr>
-                <th class="px-4 py-2">Name</th>
-                <th class="px-4 py-2">Parent</th>
-                <th class="px-4 py-2">State</th>
-                <th class="px-4 py-2">Kind</th>
-                <th class="px-4 py-2">Created</th>
-                <th :if={@operate?} class="px-4 py-2">Actions</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-base-300">
-              <tr :for={s <- @snapshots} id={"snapshot-#{sid(s.name)}"}>
-                <td class="px-4 py-2 font-medium">
-                  {s.name}
-                  <span
-                    :if={s.current}
-                    class="ml-1 rounded-full bg-success/15 px-2 py-0.5 text-xs text-success"
-                  >
-                    current
-                  </span>
-                  <span :if={s.description != ""} class="block text-xs text-base-content/60">
-                    {s.description}
-                  </span>
-                </td>
-                <td class="px-4 py-2">{blank_text(s.parent)}</td>
-                <td class="px-4 py-2">{blank_text(s.state)}{if s.memory, do: " (with memory)"}</td>
-                <td class="px-4 py-2">{blank_text(s.kind)}</td>
-                <td class="px-4 py-2">
-                  {if s.created_at, do: Format.ago(s.created_at, @now), else: "-"}
-                </td>
-                <td :if={@operate?} class="px-4 py-2">
-                  <span
-                    :if={s.kind == "external"}
-                    id={"snapshot-#{sid(s.name)}-external"}
-                    class="block text-xs text-base-content/60"
-                  >
-                    external: revert and delete need the VM shut off
-                  </span>
-                  <div
-                    :if={@vm.alive? and not @removed?}
-                    class="flex flex-wrap items-center gap-2"
-                  >
-                    <.form
-                      for={to_form(%{"name" => s.name, "start" => "false"}, as: :revert)}
-                      id={"revert-#{sid(s.name)}"}
-                      phx-submit="snapshot_revert"
-                      class="flex items-center gap-2"
-                    >
-                      <input type="hidden" name="revert[name]" value={s.name} />
-                      <input type="hidden" name="revert[start]" value="false" />
-                      <label class="flex items-center gap-1 text-xs">
-                        <input
-                          type="checkbox"
-                          name="revert[start]"
-                          value="true"
-                          id={"revert-#{sid(s.name)}-start"}
-                        /> start
-                      </label>
-                      <button
-                        type="submit"
-                        id={"revert-#{sid(s.name)}-button"}
-                        disabled={@snapshot_block != nil or @pending?}
-                        title={@snapshot_block}
-                        data-confirm={"Revert to #{s.name}? The VM's current state and any unsaved data are lost."}
-                        class="rounded-md border border-warning/50 px-2 py-0.5 text-xs hover:bg-warning/10 disabled:opacity-50"
-                      >
-                        Revert
-                      </button>
-                    </.form>
-                    <.form
-                      for={to_form(%{"name" => s.name, "with_children" => "false"}, as: :remove)}
-                      id={"delete-snapshot-#{sid(s.name)}"}
-                      phx-submit="snapshot_delete"
-                      class="flex items-center gap-2"
-                    >
-                      <input type="hidden" name="remove[name]" value={s.name} />
-                      <input type="hidden" name="remove[with_children]" value="false" />
-                      <label
-                        :if={Enum.any?(@snapshots, &(&1.parent == s.name))}
-                        class="flex items-center gap-1 text-xs"
-                      >
-                        <input
-                          type="checkbox"
-                          name="remove[with_children]"
-                          value="true"
-                          id={"delete-snapshot-#{sid(s.name)}-children"}
-                        /> with children
-                      </label>
-                      <button
-                        type="submit"
-                        id={"delete-snapshot-#{sid(s.name)}-button"}
-                        disabled={@snapshot_block != nil or @pending?}
-                        title={@snapshot_block}
-                        data-confirm={"Delete the snapshot #{s.name}? It cannot be recovered."}
-                        class="rounded-md border border-error/50 px-2 py-0.5 text-xs text-error hover:bg-error/10 disabled:opacity-50"
-                      >
-                        Delete
-                      </button>
-                    </.form>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section class="mt-8" aria-labelledby="devices-title">
-        <h2
-          id="devices-title"
-          class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60"
-        >
-          Disks
-        </h2>
-        <p :if={@devices == :error} id="devices-error" class="text-sm text-base-content/60">
-          The VM's XML could not be read, so its devices are not listed.
-        </p>
-        <.disks_table :if={@devices != :error} id="vm-disks" disks={@devices.disks} />
-
-        <div :if={@devices != :error and cdroms(@devices) != []} id="vm-cdroms" class="mt-4">
-          <h3 class="mb-2 text-xs font-semibold uppercase tracking-wide text-base-content/60">
-            CD-ROM
-          </h3>
-          <div
-            :for={drive <- cdroms(@devices)}
-            id={"cdrom-#{media_id(drive.target)}"}
-            class="mb-2 rounded-lg border border-base-300 px-4 py-2 text-sm"
-          >
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <span>
-                <span class="font-mono text-xs">{drive.target}</span>
-                <span :if={drive.source != ""} class="ml-2 font-mono text-xs">{drive.source}</span>
-                <span :if={drive.source == ""} class="ml-2 text-base-content/60">empty</span>
-              </span>
+              Settings
               <button
-                :if={drive.source != "" and @vm.alive? and @operate?}
+                :if={@manage? and @vm.alive? and not @removed? and not @editing_settings?}
                 type="button"
-                id={"cdrom-#{media_id(drive.target)}-eject"}
-                phx-click="change_media"
-                phx-value-target={drive.target}
-                phx-value-path=""
-                class="rounded-md border border-base-300 px-2 py-0.5 text-xs hover:bg-base-200"
+                id="edit-settings"
+                phx-click="ask_settings"
+                class="ml-2 rounded-md border border-primary/40 px-2 py-0.5 text-xs font-normal normal-case tracking-normal text-primary hover:bg-primary/10"
               >
-                Eject
+                Edit settings and boot order
               </button>
-            </div>
+            </h2>
             <.form
-              :if={@vm.alive? and @operate?}
-              for={to_form(%{"target" => drive.target, "path" => ""}, as: :media)}
-              id={"cdrom-#{media_id(drive.target)}-form"}
-              phx-submit="change_media"
-              class="mt-2 flex flex-wrap items-center gap-2"
+              :if={@editing_settings?}
+              for={@settings_form}
+              id="settings-form"
+              phx-submit="save_settings"
+              class="mb-4 rounded-lg border border-base-300 bg-base-200/50 px-4 py-3 text-sm"
             >
-              <input type="hidden" name="media[target]" value={drive.target} />
-              <input
-                type="text"
-                name="media[path]"
-                id={"cdrom-#{media_id(drive.target)}-path"}
-                list="cdrom-images"
-                placeholder="/var/lib/libvirt/images/install.iso"
-                autocomplete="off"
-                class="min-w-64 flex-1 rounded-md border border-base-300 bg-base-100 px-2 py-1 font-mono text-xs"
-              />
-              <button
-                type="submit"
-                id={"cdrom-#{media_id(drive.target)}-insert"}
-                class="rounded-md border border-primary/40 px-2 py-1 text-xs text-primary hover:bg-primary/10"
+              <input type="hidden" name="settings[current_name]" value={@vm.name} />
+              <div class="grid gap-3 sm:grid-cols-2">
+                <.input field={@settings_form[:name]} id="settings-name" label="Name" />
+                <.input
+                  field={@settings_form[:memory_mib]}
+                  id="settings-memory"
+                  type="number"
+                  label="Memory (MiB)"
+                />
+                <.input
+                  field={@settings_form[:vcpus]}
+                  id="settings-vcpus"
+                  type="number"
+                  label="vCPUs"
+                />
+                <.input
+                  field={@settings_form[:firmware]}
+                  id="settings-firmware"
+                  type="select"
+                  label="Firmware"
+                  options={[{"BIOS", "bios"}, {"UEFI", "uefi"}]}
+                />
+                <.input
+                  field={@settings_form[:secure_boot]}
+                  id="settings-secure-boot"
+                  type="select"
+                  label="Secure boot (UEFI)"
+                  options={[{"Off", "false"}, {"On", "true"}]}
+                />
+              </div>
+              <fieldset :if={@settings_form[:boot_by_device].value != "true"} class="mt-3">
+                <legend class="font-medium">Boot order</legend>
+                <div class="grid gap-3 sm:grid-cols-3">
+                  <.input
+                    :for={i <- 1..3}
+                    field={@settings_form[String.to_atom("boot#{i}")]}
+                    id={"settings-boot#{i}"}
+                    type="select"
+                    label={"#{i}."}
+                    options={[
+                      {"(none)", ""},
+                      {"Disk", "hd"},
+                      {"CD-ROM", "cdrom"},
+                      {"Network", "network"},
+                      {"Floppy", "fd"}
+                    ]}
+                  />
+                </div>
+              </fieldset>
+              <fieldset :if={length(@boot_choices) > 1} class="mt-3">
+                <legend class="font-medium">Boot order by device</legend>
+                <p class="text-sm text-base-content/60">
+                  Boots from these disks and network interfaces in this order. It replaces the order
+                  above; leave it empty to keep the order as it is. The devices you do not list are
+                  tried after the listed ones, so the VM still starts when a listed device is gone.
+                  <span :if={@settings_form[:boot_by_device].value == "true"}>
+                    This VM's order is set on its devices.
+                  </span>
+                </p>
+                <div class="grid gap-3 sm:grid-cols-3">
+                  <.input
+                    :for={i <- 1..@device_slots}
+                    field={@settings_form[String.to_atom("bootdev#{i}")]}
+                    id={"settings-bootdev#{i}"}
+                    type="select"
+                    label={"#{i}."}
+                    options={@boot_choices}
+                  />
+                </div>
+              </fieldset>
+              <details
+                id="settings-tuning"
+                phx-mounted={JS.ignore_attributes(["open"])}
+                class="mt-3 rounded-lg border border-base-300 p-3"
               >
-                Insert
-              </button>
+                <summary class="cursor-pointer font-medium">
+                  Tuning: pinning, topology, NUMA, huge pages, vhostmd
+                </summary>
+                <p class="mt-2 text-xs text-base-content/70">
+                  What you save here replaces all of the VM's tuning. Pinning, huge pages and locked
+                  memory need a system libvirt connection; the agent checks the CPUs, nodes and huge page
+                  size against the host. Huge pages and locked memory are taken from the host when the VM
+                  starts.
+                </p>
+                <div class="grid gap-x-4 sm:grid-cols-3">
+                  <.input
+                    field={@settings_form[:t_sockets]}
+                    id="settings-t-sockets"
+                    type="number"
+                    min="0"
+                    label="Sockets"
+                  />
+                  <.input
+                    field={@settings_form[:t_cores]}
+                    id="settings-t-cores"
+                    type="number"
+                    min="0"
+                    label="Cores per socket"
+                  />
+                  <.input
+                    field={@settings_form[:t_threads]}
+                    id="settings-t-threads"
+                    type="number"
+                    min="0"
+                    label="Threads per core"
+                  />
+                </div>
+                <div class="grid gap-x-4 sm:grid-cols-2">
+                  <.input
+                    field={@settings_form[:t_vcpu_pins]}
+                    id="settings-t-vcpu-pins"
+                    label="vCPU pins (vCPU=host CPUs; ...)"
+                    placeholder="0=4; 1=5; 2=6-7"
+                  />
+                  <.input
+                    field={@settings_form[:t_emulator_cpus]}
+                    id="settings-t-emulator-cpus"
+                    label="Emulator threads on host CPUs"
+                    placeholder="0-1"
+                  />
+                  <.input
+                    field={@settings_form[:t_iothreads]}
+                    id="settings-t-iothreads"
+                    type="number"
+                    min="0"
+                    label="I/O threads"
+                  />
+                  <.input
+                    field={@settings_form[:t_iothread_pins]}
+                    id="settings-t-iothread-pins"
+                    label="I/O thread pins (thread=host CPUs; ...)"
+                    placeholder="1=2; 2=3"
+                  />
+                  <.input
+                    field={@settings_form[:t_numa]}
+                    id="settings-t-numa"
+                    label="NUMA cells (cell=vCPUs/MiB[/host node]; ...)"
+                    placeholder="0=0-3/16384/0; 1=4-7/16384/1"
+                  />
+                  <.input
+                    field={@settings_form[:t_hugepage_kib]}
+                    id="settings-t-hugepages"
+                    type="select"
+                    label="Huge pages"
+                    options={[{"None", "0"}, {"2 MiB", "2048"}, {"1 GiB", "1048576"}]}
+                  />
+                </div>
+                <.input
+                  field={@settings_form[:t_locked_memory]}
+                  id="settings-t-locked"
+                  type="checkbox"
+                  label="Lock memory in RAM"
+                />
+                <.input
+                  field={@settings_form[:t_no_balloon]}
+                  id="settings-t-no-balloon"
+                  type="checkbox"
+                  label="No memory balloon"
+                />
+                <.input
+                  field={@settings_form[:t_cache]}
+                  id="settings-t-cache"
+                  type="checkbox"
+                  label="Show the guest the host cache topology"
+                />
+                <.input
+                  field={@settings_form[:t_vhostmd]}
+                  id="settings-t-vhostmd"
+                  type="checkbox"
+                  label="vhostmd channel (host metrics for SAP)"
+                />
+              </details>
+              <p class="mt-2 text-xs text-base-content/70">
+                Saved in the VM's definition. A running VM keeps what it runs until it is restarted; a new
+                name or firmware needs the VM shut off.
+              </p>
+              <div class="mt-3 flex gap-2">
+                <button
+                  type="submit"
+                  id="save-settings"
+                  class="rounded-md border border-primary bg-primary px-3 py-1 text-sm text-primary-content"
+                >
+                  Save
+                </button>
+                <button
+                  type="button"
+                  id="cancel-settings"
+                  phx-click="cancel_settings"
+                  class="rounded-md border border-base-300 px-3 py-1 text-sm hover:bg-base-200"
+                >
+                  Cancel
+                </button>
+              </div>
             </.form>
-          </div>
-          <datalist id="cdrom-images">
-            <option :for={path <- @iso_images} value={path} />
-          </datalist>
-          <p class="text-xs text-base-content/60">
-            Applies to the running VM and to its saved definition. Images listed come from the
-            storage pools you opened on the host page.
-          </p>
-        </div>
-
-        <.disk_rows
-          :if={@devices != :error and @operate? and @vm.alive? and @device_opts.disk?}
-          id="vm-disk-rows"
-          disks={@devices.disks}
-          running={running?(@vm)}
-        />
-        <.disk_add
-          :if={@devices != :error and @operate? and @vm.alive? and @device_opts.disk?}
-          id="vm-disk-add"
-          buses={attachable_buses(@device_opts.buses, running?(@vm))}
-          formats={@device_opts.formats}
-          pools={@device_opts.pools}
-        />
-
-        <h2
-          :if={@devices != :error}
-          class="mb-2 mt-6 text-sm font-semibold uppercase tracking-wide text-base-content/60"
-        >
-          Shared directories
-        </h2>
-        <.filesystems_table
-          :if={@devices != :error}
-          id="vm-shares"
-          filesystems={@devices.filesystems}
-          manage={@operate? and @vm.alive? and @device_opts.share?}
-          running={running?(@vm)}
-        />
-        <p
-          :if={@devices != :error and not @device_opts.share?}
-          id="vm-shares-reason"
-          class="mt-2 text-xs text-base-content/60"
-        >
-          {@device_opts.share_reason}
-        </p>
-
-        <h2
-          :if={@devices != :error}
-          class="mb-2 mt-6 text-sm font-semibold uppercase tracking-wide text-base-content/60"
-        >
-          Network interfaces
-        </h2>
-        <.interfaces_table
-          :if={@devices != :error}
-          id="vm-interfaces"
-          interfaces={@devices.interfaces}
-          addresses={@addresses}
-          manage={@vm.alive? and not @removed? and @operate?}
-          add_form={@nic_form}
-          sources={@nic_sources}
-        />
-      </section>
-
-      <section class="mt-8" aria-labelledby="commands-title">
-        <h2
-          id="commands-title"
-          class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60"
-        >
-          Recent actions
-        </h2>
-        <ul
-          id="vm-commands"
-          phx-update="stream"
-          class="divide-y divide-base-300 rounded-xl border border-base-300 text-sm"
-        >
-          <li id="vm-commands-empty" class="hidden px-4 py-3 text-base-content/60 only:block">
-            No actions sent to this VM yet.
-          </li>
-          <li
-            :for={{id, cmd} <- @streams.commands}
-            id={id}
-            data-status={cmd.status}
-            class="flex flex-wrap items-center justify-between gap-2 px-4 py-2"
-          >
-            <div>
-              <span class="font-medium">{action_label(cmd)}</span>
-              <span :if={failure_text(cmd)} class="ml-2 text-base-content/70">
-                {failure_text(cmd)}
-              </span>
-              <.command_progress
-                :if={cmd.status == :pending}
-                id={"#{id}-progress"}
-                progress={cmd.progress}
-              />
+            <div
+              :if={@pending_changes != []}
+              id="pending-changes"
+              class="mb-3 rounded-lg border border-warning/40 bg-warning/10 px-4 py-2 text-sm"
+            >
+              <p class="font-medium">Changes pending until the VM restarts</p>
+              <ul class="mt-1 list-disc pl-5 text-xs">
+                <li :for={d <- @pending_changes} id={"pending-#{d.key}"}>
+                  {d.label}: {blank_text(d.live)} now, {blank_text(d.saved)} after the restart
+                </li>
+              </ul>
             </div>
-            <div class="flex items-center gap-3 text-xs text-base-content/60">
-              <span>{Format.ago(cmd.sent_at, @now)}</span>
-              <span class={[
-                "inline-flex rounded-full px-2 py-0.5 font-medium",
-                status_class(cmd.status)
-              ]}>
-                {status_label(cmd.status)}
-              </span>
+            <p :if={@settings_rows == []} id="settings-empty" class="text-sm text-base-content/60">
+              The definition of this VM could not be read.
+            </p>
+            <div
+              :if={@settings_rows != []}
+              class="overflow-x-auto rounded-xl border border-base-300"
+            >
+              <table class="w-full text-sm" id="vm-settings">
+                <tbody class="divide-y divide-base-300">
+                  <tr :for={{key, label, value} <- @settings_rows} id={"setting-#{key}"}>
+                    <th class="w-1/3 px-4 py-2 text-left font-normal text-base-content/60">
+                      {label}
+                    </th>
+                    <td class="px-4 py-2">{blank_text(value)}</td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
-          </li>
-        </ul>
-      </section>
+          </section>
 
-      <section class="mt-8" aria-labelledby="xml-title">
-        <div class="mb-2 flex items-center justify-between">
-          <h2
-            id="xml-title"
-            class="text-sm font-semibold uppercase tracking-wide text-base-content/60"
-          >
-            Raw XML
-          </h2>
-          <div class="flex items-center gap-3 text-xs text-base-content/60">
-            <span id="xml-updated">updated {Format.ago(@vm.updated_at, @now)}</span>
-            <button
-              :if={@vm.alive? and @operate? and !@editing?}
-              type="button"
-              id="edit-xml"
-              phx-click="edit_xml"
-              class="rounded-md border border-primary/40 px-2 py-1 text-sm text-primary hover:bg-primary/10"
+          <section :if={@tab == "snapshots"} class="mt-8" aria-labelledby="snapshots-title">
+            <h2
+              id="snapshots-title"
+              class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60"
             >
-              Edit
-            </button>
-            <button
-              type="button"
-              id="copy-xml"
-              phx-click={JS.dispatch("phx:copy", to: "#vm-xml")}
-              class="rounded-md border border-base-300 px-2 py-1 text-sm hover:bg-base-200"
+              Snapshots (<span id="snapshots-count">{length(@snapshots)}</span>)
+            </h2>
+            <p
+              :if={@snapshot_block}
+              id="snapshots-blocked"
+              class="mb-3 rounded-lg border border-warning/40 bg-warning/10 px-4 py-2 text-sm"
             >
-              Copy
-            </button>
-          </div>
-        </div>
-        <.form :if={@editing?} for={@edit_form} id="xml-edit-form" phx-submit="save_xml">
-          <p
-            :if={@edit_error}
-            id="xml-edit-error"
-            class="mb-2 rounded-lg border border-error/40 bg-error/10 px-4 py-2 text-sm"
-          >
-            {@edit_error}
-          </p>
-          <.input
-            field={@edit_form[:xml]}
-            type="textarea"
-            rows="24"
-            class="w-full textarea font-mono text-xs"
-            spellcheck="false"
-            disabled={@edit_command != nil}
-          />
-          <p class="text-xs text-base-content/60">
-            This is the VM's saved definition. Libvirt applies a change the next time the VM starts.
-            Name and UUID must stay as they are.
-          </p>
-          <div class="mt-2 flex gap-2">
-            <button
-              type="submit"
-              id="save-xml"
-              disabled={@edit_command != nil}
-              class="rounded-md border border-primary bg-primary px-3 py-1 text-sm text-primary-content disabled:opacity-50"
+              {@snapshot_block}
+            </p>
+            <.form
+              :if={@operate? and @vm.alive? and not @removed?}
+              for={@snapshot_form}
+              id="snapshot-form"
+              phx-submit="snapshot_create"
+              class="mb-4 grid gap-3 rounded-xl border border-base-300 p-4 sm:grid-cols-2"
             >
-              {if @edit_command, do: "Saving...", else: "Save"}
-            </button>
-            <button
-              type="button"
-              id="cancel-edit"
-              phx-click="cancel_edit"
-              class="rounded-md border border-base-300 px-3 py-1 text-sm hover:bg-base-200"
-            >
-              Cancel
-            </button>
-          </div>
-        </.form>
-        <pre
-          :if={!@editing?}
-          id="vm-xml"
-          class="max-h-[40rem] overflow-auto rounded-xl border border-base-300 bg-base-200/40 p-4 font-mono text-xs leading-relaxed"
-        ><code>{XmlHighlight.to_safe_html(@vm.xml)}</code></pre>
-        <p :if={@vm.xml in [nil, ""]} class="mt-2 text-sm text-base-content/60">
-          The agent did not report any XML for this VM.
-        </p>
-      </section>
-
-      <details
-        :if={@operate? and @vm.alive? and not @removed?}
-        id="vm-advanced"
-        phx-mounted={JS.ignore_attributes(["open"])}
-        class="mt-8 rounded-xl border border-error/30 p-4"
-      >
-        <summary class="cursor-pointer text-sm font-semibold">Advanced</summary>
-        <div class="mt-3 text-sm">
-          <h3 class="font-medium">Remove definition (undefine)</h3>
-          <p class="mt-1 text-base-content/70">
-            Removes the VM from libvirt only: its disks and files stay on the host, and SVMM
-            forgets the VM. It cannot be started again until it is defined anew. To delete the
-            VM and its disks use Delete. The VM must be shut off.
-          </p>
-          <.form
-            for={@undefine_form}
-            id="undefine-form"
-            phx-submit="undefine"
-            class="mt-3 grid gap-3 sm:grid-cols-2"
-          >
-            <.input
-              field={@undefine_form[:confirm]}
-              type="text"
-              label={"Type #{@vm.name} to confirm"}
-              autocomplete="off"
-            />
-            <div class="flex flex-wrap items-end gap-4">
-              <.input field={@undefine_form[:remove_nvram]} type="checkbox" label="Remove NVRAM" />
+              <.input field={@snapshot_form[:name]} type="text" label="Name (optional)" />
+              <.input field={@snapshot_form[:description]} type="text" label="Description" />
               <.input
-                field={@undefine_form[:remove_snapshot_metadata]}
-                type="checkbox"
-                label="Remove snapshot metadata"
+                field={@snapshot_form[:kind]}
+                type="select"
+                label="Kind"
+                options={
+                  [{"Internal (inside the qcow2 disks)", "internal"}] ++
+                    if(@external_block, do: [], else: [{"External (overlay files)", "external"}])
+                }
               />
-            </div>
-            <div class="sm:col-span-2">
-              <button
-                type="submit"
-                id="undefine-vm"
-                disabled={@pending? or @vm.effective_state != :shutoff}
-                data-confirm={"Remove the definition of #{@vm.name}? The VM disappears from libvirt; its disks stay."}
-                class="rounded-md border border-error/50 px-3 py-1 text-sm text-error hover:bg-error/10 disabled:opacity-50"
+              <div class="flex flex-wrap items-end gap-4">
+                <.input
+                  :if={Svmm.VmActions.running?(@vm)}
+                  field={@snapshot_form[:memory]}
+                  type="checkbox"
+                  label="Include memory"
+                />
+                <.input field={@snapshot_form[:quiesce]} type="checkbox" label="Quiesce the guest" />
+              </div>
+              <p
+                :if={@external_block && !@snapshot_block}
+                id="external-snapshots-blocked"
+                class="text-xs text-base-content/60 sm:col-span-2"
               >
-                Remove definition
-              </button>
-              <span :if={@vm.effective_state != :shutoff} class="ml-2 text-xs text-base-content/60">
-                Shut the VM off first.
-              </span>
+                External snapshots are not offered: {@external_block}
+              </p>
+              <div class="sm:col-span-2">
+                <button
+                  type="submit"
+                  id="take-snapshot"
+                  disabled={@snapshot_block != nil or @pending?}
+                  title={@snapshot_block}
+                  class="rounded-md border border-primary bg-primary px-3 py-1 text-sm text-primary-content disabled:opacity-50"
+                >
+                  Take snapshot
+                </button>
+              </div>
+            </.form>
+            <.empty_state :if={@snapshots == []} id="snapshots-empty" message="No snapshots." />
+            <div :if={@snapshots != []} class="overflow-x-auto rounded-xl border border-base-300">
+              <table class="w-full text-sm" id="vm-snapshots">
+                <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/60">
+                  <tr>
+                    <th class="px-4 py-2">Name</th>
+                    <th class="px-4 py-2">Parent</th>
+                    <th class="px-4 py-2">State</th>
+                    <th class="px-4 py-2">Kind</th>
+                    <th class="px-4 py-2">Created</th>
+                    <th :if={@operate?} class="px-4 py-2">Actions</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-base-300">
+                  <tr :for={s <- @snapshots} id={"snapshot-#{sid(s.name)}"}>
+                    <td class="px-4 py-2 font-medium">
+                      {s.name}
+                      <span
+                        :if={s.current}
+                        class="ml-1 rounded-full bg-success/15 px-2 py-0.5 text-xs text-success"
+                      >
+                        current
+                      </span>
+                      <span :if={s.description != ""} class="block text-xs text-base-content/60">
+                        {s.description}
+                      </span>
+                    </td>
+                    <td class="px-4 py-2">{blank_text(s.parent)}</td>
+                    <td class="px-4 py-2">
+                      {blank_text(s.state)}{if s.memory, do: " (with memory)"}
+                    </td>
+                    <td class="px-4 py-2">{blank_text(s.kind)}</td>
+                    <td class="px-4 py-2">
+                      {if s.created_at, do: Format.ago(s.created_at, @now), else: "-"}
+                    </td>
+                    <td :if={@operate?} class="px-4 py-2">
+                      <span
+                        :if={s.kind == "external"}
+                        id={"snapshot-#{sid(s.name)}-external"}
+                        class="block text-xs text-base-content/60"
+                      >
+                        external: revert and delete need the VM shut off
+                      </span>
+                      <div
+                        :if={@vm.alive? and not @removed?}
+                        class="flex flex-wrap items-center gap-2"
+                      >
+                        <.form
+                          for={to_form(%{"name" => s.name, "start" => "false"}, as: :revert)}
+                          id={"revert-#{sid(s.name)}"}
+                          phx-submit="snapshot_revert"
+                          class="flex items-center gap-2"
+                        >
+                          <input type="hidden" name="revert[name]" value={s.name} />
+                          <input type="hidden" name="revert[start]" value="false" />
+                          <label class="flex items-center gap-1 text-xs">
+                            <input
+                              type="checkbox"
+                              name="revert[start]"
+                              value="true"
+                              id={"revert-#{sid(s.name)}-start"}
+                            /> start
+                          </label>
+                          <button
+                            type="submit"
+                            id={"revert-#{sid(s.name)}-button"}
+                            disabled={@snapshot_block != nil or @pending?}
+                            title={@snapshot_block}
+                            data-confirm={"Revert to #{s.name}? The VM's current state and any unsaved data are lost."}
+                            class="rounded-md border border-warning/50 px-2 py-0.5 text-xs hover:bg-warning/10 disabled:opacity-50"
+                          >
+                            Revert
+                          </button>
+                        </.form>
+                        <.form
+                          for={to_form(%{"name" => s.name, "with_children" => "false"}, as: :remove)}
+                          id={"delete-snapshot-#{sid(s.name)}"}
+                          phx-submit="snapshot_delete"
+                          class="flex items-center gap-2"
+                        >
+                          <input type="hidden" name="remove[name]" value={s.name} />
+                          <input type="hidden" name="remove[with_children]" value="false" />
+                          <label
+                            :if={Enum.any?(@snapshots, &(&1.parent == s.name))}
+                            class="flex items-center gap-1 text-xs"
+                          >
+                            <input
+                              type="checkbox"
+                              name="remove[with_children]"
+                              value="true"
+                              id={"delete-snapshot-#{sid(s.name)}-children"}
+                            /> with children
+                          </label>
+                          <button
+                            type="submit"
+                            id={"delete-snapshot-#{sid(s.name)}-button"}
+                            disabled={@snapshot_block != nil or @pending?}
+                            title={@snapshot_block}
+                            data-confirm={"Delete the snapshot #{s.name}? It cannot be recovered."}
+                            class="rounded-md border border-error/50 px-2 py-0.5 text-xs text-error hover:bg-error/10 disabled:opacity-50"
+                          >
+                            Delete
+                          </button>
+                        </.form>
+                      </div>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
-          </.form>
+          </section>
+
+          <section :if={@tab == "hardware"} class="mt-8" aria-labelledby="devices-title">
+            <h2
+              id="devices-title"
+              class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60"
+            >
+              Disks
+            </h2>
+            <p :if={@devices == :error} id="devices-error" class="text-sm text-base-content/60">
+              The VM's XML could not be read, so its devices are not listed.
+            </p>
+            <.disks_table :if={@devices != :error} id="vm-disks" disks={@devices.disks} />
+
+            <div :if={@devices != :error and cdroms(@devices) != []} id="vm-cdroms" class="mt-4">
+              <h3 class="mb-2 text-xs font-semibold uppercase tracking-wide text-base-content/60">
+                CD-ROM
+              </h3>
+              <div
+                :for={drive <- cdroms(@devices)}
+                id={"cdrom-#{media_id(drive.target)}"}
+                class="mb-2 rounded-lg border border-base-300 px-4 py-2 text-sm"
+              >
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    <span class="font-mono text-xs">{drive.target}</span>
+                    <span :if={drive.source != ""} class="ml-2 font-mono text-xs">{drive.source}</span>
+                    <span :if={drive.source == ""} class="ml-2 text-base-content/60">empty</span>
+                  </span>
+                  <button
+                    :if={drive.source != "" and @vm.alive? and @operate?}
+                    type="button"
+                    id={"cdrom-#{media_id(drive.target)}-eject"}
+                    phx-click="change_media"
+                    phx-value-target={drive.target}
+                    phx-value-path=""
+                    class="rounded-md border border-base-300 px-2 py-0.5 text-xs hover:bg-base-200"
+                  >
+                    Eject
+                  </button>
+                </div>
+                <.form
+                  :if={@vm.alive? and @operate?}
+                  for={to_form(%{"target" => drive.target, "path" => ""}, as: :media)}
+                  id={"cdrom-#{media_id(drive.target)}-form"}
+                  phx-submit="change_media"
+                  class="mt-2 flex flex-wrap items-center gap-2"
+                >
+                  <input type="hidden" name="media[target]" value={drive.target} />
+                  <input
+                    type="text"
+                    name="media[path]"
+                    id={"cdrom-#{media_id(drive.target)}-path"}
+                    list="cdrom-images"
+                    placeholder="/var/lib/libvirt/images/install.iso"
+                    autocomplete="off"
+                    class="min-w-64 flex-1 rounded-md border border-base-300 bg-base-100 px-2 py-1 font-mono text-xs"
+                  />
+                  <button
+                    type="submit"
+                    id={"cdrom-#{media_id(drive.target)}-insert"}
+                    class="rounded-md border border-primary/40 px-2 py-1 text-xs text-primary hover:bg-primary/10"
+                  >
+                    Insert
+                  </button>
+                </.form>
+              </div>
+              <datalist id="cdrom-images">
+                <option :for={path <- @iso_images} value={path} />
+              </datalist>
+              <p class="text-xs text-base-content/60">
+                Applies to the running VM and to its saved definition. Images listed come from the
+                storage pools you opened on the host page.
+              </p>
+            </div>
+
+            <.disk_rows
+              :if={@devices != :error and @operate? and @vm.alive? and @device_opts.disk?}
+              id="vm-disk-rows"
+              disks={@devices.disks}
+              running={running?(@vm)}
+            />
+            <.disk_add
+              :if={@devices != :error and @operate? and @vm.alive? and @device_opts.disk?}
+              id="vm-disk-add"
+              buses={attachable_buses(@device_opts.buses, running?(@vm))}
+              formats={@device_opts.formats}
+              pools={@device_opts.pools}
+            />
+
+            <h2
+              :if={@devices != :error}
+              class="mb-2 mt-6 text-sm font-semibold uppercase tracking-wide text-base-content/60"
+            >
+              Shared directories
+            </h2>
+            <.filesystems_table
+              :if={@devices != :error}
+              id="vm-shares"
+              filesystems={@devices.filesystems}
+              manage={@operate? and @vm.alive? and @device_opts.share?}
+              running={running?(@vm)}
+            />
+            <p
+              :if={@devices != :error and not @device_opts.share?}
+              id="vm-shares-reason"
+              class="mt-2 text-xs text-base-content/60"
+            >
+              {@device_opts.share_reason}
+            </p>
+
+            <h2
+              :if={@devices != :error}
+              class="mb-2 mt-6 text-sm font-semibold uppercase tracking-wide text-base-content/60"
+            >
+              Network interfaces
+            </h2>
+            <.interfaces_table
+              :if={@devices != :error}
+              id="vm-interfaces"
+              interfaces={@devices.interfaces}
+              addresses={@addresses}
+              manage={@vm.alive? and not @removed? and @operate?}
+              add_form={@nic_form}
+              sources={@nic_sources}
+            />
+          </section>
+
+          <section :if={@tab == "summary"} class="mt-8" aria-labelledby="commands-title">
+            <h2
+              id="commands-title"
+              class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60"
+            >
+              Recent actions
+            </h2>
+            <ul
+              id="vm-commands"
+              phx-update="stream"
+              class="divide-y divide-base-300 rounded-xl border border-base-300 text-sm"
+            >
+              <li id="vm-commands-empty" class="hidden px-4 py-3 text-base-content/60 only:block">
+                No actions sent to this VM yet.
+              </li>
+              <li
+                :for={{id, cmd} <- @streams.commands}
+                id={id}
+                data-status={cmd.status}
+                class="flex flex-wrap items-center justify-between gap-2 px-4 py-2"
+              >
+                <div>
+                  <span class="font-medium">{action_label(cmd)}</span>
+                  <span :if={failure_text(cmd)} class="ml-2 text-base-content/70">
+                    {failure_text(cmd)}
+                  </span>
+                  <.command_progress
+                    :if={cmd.status == :pending}
+                    id={"#{id}-progress"}
+                    progress={cmd.progress}
+                  />
+                </div>
+                <div class="flex items-center gap-3 text-xs text-base-content/60">
+                  <span>{Format.ago(cmd.sent_at, @now)}</span>
+                  <span class={[
+                    "inline-flex rounded-full px-2 py-0.5 font-medium",
+                    status_class(cmd.status)
+                  ]}>
+                    {status_label(cmd.status)}
+                  </span>
+                </div>
+              </li>
+            </ul>
+          </section>
+
+          <section :if={@tab == "advanced"} class="mt-8" aria-labelledby="xml-title">
+            <div class="mb-2 flex items-center justify-between">
+              <h2
+                id="xml-title"
+                class="text-sm font-semibold uppercase tracking-wide text-base-content/60"
+              >
+                Raw XML
+              </h2>
+              <div class="flex items-center gap-3 text-xs text-base-content/60">
+                <span id="xml-updated">updated {Format.ago(@vm.updated_at, @now)}</span>
+                <button
+                  :if={@vm.alive? and @operate? and !@editing?}
+                  type="button"
+                  id="edit-xml"
+                  phx-click="edit_xml"
+                  class="rounded-md border border-primary/40 px-2 py-1 text-sm text-primary hover:bg-primary/10"
+                >
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  id="copy-xml"
+                  phx-click={JS.dispatch("phx:copy", to: "#vm-xml")}
+                  class="rounded-md border border-base-300 px-2 py-1 text-sm hover:bg-base-200"
+                >
+                  Copy
+                </button>
+              </div>
+            </div>
+            <.form :if={@editing?} for={@edit_form} id="xml-edit-form" phx-submit="save_xml">
+              <p
+                :if={@edit_error}
+                id="xml-edit-error"
+                class="mb-2 rounded-lg border border-error/40 bg-error/10 px-4 py-2 text-sm"
+              >
+                {@edit_error}
+              </p>
+              <.input
+                field={@edit_form[:xml]}
+                type="textarea"
+                rows="24"
+                class="w-full textarea font-mono text-xs"
+                spellcheck="false"
+                disabled={@edit_command != nil}
+              />
+              <p class="text-xs text-base-content/60">
+                This is the VM's saved definition. Libvirt applies a change the next time the VM starts.
+                Name and UUID must stay as they are.
+              </p>
+              <div class="mt-2 flex gap-2">
+                <button
+                  type="submit"
+                  id="save-xml"
+                  disabled={@edit_command != nil}
+                  class="rounded-md border border-primary bg-primary px-3 py-1 text-sm text-primary-content disabled:opacity-50"
+                >
+                  {if @edit_command, do: "Saving...", else: "Save"}
+                </button>
+                <button
+                  type="button"
+                  id="cancel-edit"
+                  phx-click="cancel_edit"
+                  class="rounded-md border border-base-300 px-3 py-1 text-sm hover:bg-base-200"
+                >
+                  Cancel
+                </button>
+              </div>
+            </.form>
+            <pre
+              :if={!@editing?}
+              id="vm-xml"
+              class="max-h-[40rem] overflow-auto rounded-xl border border-base-300 bg-base-200/40 p-4 font-mono text-xs leading-relaxed"
+            ><code>{XmlHighlight.to_safe_html(@vm.xml)}</code></pre>
+            <p :if={@vm.xml in [nil, ""]} class="mt-2 text-sm text-base-content/60">
+              The agent did not report any XML for this VM.
+            </p>
+          </section>
+
+          <details
+            :if={@tab == "advanced" and @operate? and @vm.alive? and not @removed?}
+            id="vm-advanced"
+            phx-mounted={JS.ignore_attributes(["open"])}
+            class="mt-8 rounded-xl border border-error/30 p-4"
+          >
+            <summary class="cursor-pointer text-sm font-semibold">Advanced</summary>
+            <div class="mt-3 text-sm">
+              <h3 class="font-medium">Remove definition (undefine)</h3>
+              <p class="mt-1 text-base-content/70">
+                Removes the VM from libvirt only: its disks and files stay on the host, and SVMM
+                forgets the VM. It cannot be started again until it is defined anew. To delete the
+                VM and its disks use Delete. The VM must be shut off.
+              </p>
+              <.form
+                for={@undefine_form}
+                id="undefine-form"
+                phx-submit="undefine"
+                class="mt-3 grid gap-3 sm:grid-cols-2"
+              >
+                <.input
+                  field={@undefine_form[:confirm]}
+                  type="text"
+                  label={"Type #{@vm.name} to confirm"}
+                  autocomplete="off"
+                />
+                <div class="flex flex-wrap items-end gap-4">
+                  <.input field={@undefine_form[:remove_nvram]} type="checkbox" label="Remove NVRAM" />
+                  <.input
+                    field={@undefine_form[:remove_snapshot_metadata]}
+                    type="checkbox"
+                    label="Remove snapshot metadata"
+                  />
+                </div>
+                <div class="sm:col-span-2">
+                  <button
+                    type="submit"
+                    id="undefine-vm"
+                    disabled={@pending? or @vm.effective_state != :shutoff}
+                    data-confirm={"Remove the definition of #{@vm.name}? The VM disappears from libvirt; its disks stay."}
+                    class="rounded-md border border-error/50 px-3 py-1 text-sm text-error hover:bg-error/10 disabled:opacity-50"
+                  >
+                    Remove definition
+                  </button>
+                  <span
+                    :if={@vm.effective_state != :shutoff}
+                    class="ml-2 text-xs text-base-content/60"
+                  >
+                    Shut the VM off first.
+                  </span>
+                </div>
+              </.form>
+            </div>
+          </details>
         </div>
-      </details>
+      </div>
     </Layouts.app>
     """
   end

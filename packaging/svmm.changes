@@ -1,4 +1,14 @@
 -------------------------------------------------------------------
+Wed Dec 23 19:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
+
+- 0.8.1: the VM page is easier to follow: a header with the state and
+  the actions that stays in every section, a menu on the left (Summary,
+  Hardware, Options, Snapshots, Advanced), what needs attention first on
+  the summary, the disks, network interfaces and boot order at a glance,
+  and the boot order edit reachable from the summary. Agents 0.8.0 are
+  unchanged and supported.
+
+-------------------------------------------------------------------
 Wed Dec 23 17:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
 
 - 0.8.0: hardening and usability release (use proto v0.12.0; agents

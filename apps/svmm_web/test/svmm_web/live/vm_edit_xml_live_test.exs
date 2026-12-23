@@ -75,7 +75,7 @@ defmodule SvmmWeb.VmEditXmlLiveTest do
   end
 
   defp open_editor(conn, ctx) do
-    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.uuid}")
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.uuid}?tab=advanced")
     view |> element("#edit-xml") |> render_click()
     view
   end

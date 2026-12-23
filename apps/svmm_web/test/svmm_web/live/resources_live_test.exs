@@ -143,7 +143,7 @@ defmodule SvmmWeb.ResourcesLiveTest do
       }
     })
 
-    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.uuid}")
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.uuid}?tab=hardware")
     assert has_element?(view, "#vm-disks-vda", "/img/a.qcow2")
     assert has_element?(view, "#vm-disks-vda", "qcow2")
     assert has_element?(view, "#vm-disks-sda", "read-only")
@@ -192,7 +192,7 @@ defmodule SvmmWeb.ResourcesLiveTest do
       }
     })
 
-    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.uuid}")
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.uuid}?tab=hardware")
     assert has_element?(view, "#vm-interfaces-0-ips", "192.168.122.45/24")
     assert has_element?(view, "#vm-interfaces-0-ips", "DHCP lease")
     assert has_element?(view, "#vm-interfaces-0-ips", "192.168.122.46")
@@ -217,7 +217,7 @@ defmodule SvmmWeb.ResourcesLiveTest do
       }
     })
 
-    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.uuid}")
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.uuid}?tab=hardware")
     assert has_element?(view, "#devices-error")
   end
 end
