@@ -29,6 +29,24 @@ defmodule Svmm.ClusterLinkTest do
       assert Enum.any?(problems.(%{"CLUSTER_PORT" => "x"}), &(&1 =~ "CLUSTER_PORT must be"))
       refute Enum.any?(problems.(%{"CLUSTER_PORT" => "9200"}), &(&1 =~ "CLUSTER_"))
     end
+
+    test "Svmm.Config.problems refuses a port in the primary's address, not an IPv6 address" do
+      base = %{"ERLANG_COOKIE" => String.duplicate("c", 40)}
+      problems = &Svmm.Config.problems(Map.put(base, "SERVER_IP", &1))
+
+      assert Enum.any?(problems.("10.0.0.1:9100"), &(&1 =~ "write SERVER_IP=10.0.0.1"))
+      refute Enum.any?(problems.("fd00::1"), &(&1 =~ "without a port"))
+      refute Enum.any?(problems.("10.0.0.1"), &(&1 =~ "without a port"))
+    end
+
+    test "Svmm.Config.problems refuses the cookie placeholder of the shipped defaults" do
+      config = %{"SERVER_IP" => "10.0.0.1", "ERLANG_COOKIE" => "REPLACE_WITH_A_SECRET"}
+
+      assert Enum.any?(
+               Svmm.Config.problems(config),
+               &(&1 =~ "ERLANG_COOKIE still has the placeholder")
+             )
+    end
   end
 
   describe "summary/2" do

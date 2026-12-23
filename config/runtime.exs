@@ -72,11 +72,22 @@ if config_env() == :prod do
   # to check this value into version control, so we use an environment
   # variable instead.
   secret_key_base =
-    setting.("SECRET_KEY_BASE", nil) ||
-      raise """
-      SECRET_KEY_BASE is missing (set it in the environment or in svmm.conf).
-      You can generate one by calling: mix phx.gen.secret
-      """
+    case setting.("SECRET_KEY_BASE", nil) do
+      "REPLACE_WITH" <> _ ->
+        raise """
+        SECRET_KEY_BASE still has the placeholder of /usr/etc/svmm/svmm.conf.
+        Set it in /etc/svmm/svmm.conf: SECRET_KEY_BASE=<the output of openssl rand -hex 64>
+        """
+
+      nil ->
+        raise """
+        SECRET_KEY_BASE is missing (set it in the environment or in svmm.conf).
+        You can generate one by calling: mix phx.gen.secret
+        """
+
+      key ->
+        key
+    end
 
   # Make it possiblle to configure the cluster and the host in an HA environment, using DNS records.
   host =

@@ -23,8 +23,11 @@ Usage:
 Run them with sudo, on the SVMM primary: the keys are written to --dir and the CA key never leaves it.
 
 init <server-addr>   (also: primary)
-  The certificate of the agent channel, server to agent. The name the agents use in SVMM_SERVER_ADDR (for example svmm.example.com). The certificate
-  also covers localhost and 127.0.0.1, and every --additional-server-addr (see below). Make it once, before the first start of the service.
+  The certificate of the agent channel, server to agent. <server-addr> is what the agents use in
+  SVMM_SERVER_ADDR: a DNS name (svmm.example.com) or, without DNS, an IP address (10.0.0.11); an IP
+  is written as an IP entry, which clients that connect by IP require. The certificate also covers
+  localhost and 127.0.0.1, and every --additional-server-addr (names or IPs, see below). Make it
+  once, before the first start of the service.
 
 web <web-addr>   (also: gui, api)
   By default the web UI uses server.crt too, so one certificate serves both. Use this when browsers
@@ -318,7 +321,8 @@ ext=$(mktemp)
 trap 'rm -f "$ext" "$target.csr" ca.srl' EXIT
 
 if [ "$cmd" != host ]; then
-  san="DNS:$name,DNS:localhost,IP:127.0.0.1"
+  # An IP address must be an IP entry: clients that dial an IP check only those (OpenSSL, Go).
+  if is_ip "$name"; then san="IP:$name,DNS:localhost,IP:127.0.0.1"; else san="DNS:$name,DNS:localhost,IP:127.0.0.1"; fi
   for list in ${extra[@]+"${extra[@]}"}; do
     IFS=, read -r -a items <<<"$list"
     for a in "${items[@]}"; do

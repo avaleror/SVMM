@@ -28,6 +28,9 @@ ExecStart=/usr/lib/svmm/bin/svmm start
 ExecStop=/usr/lib/svmm/bin/svmm stop
 Restart=on-failure
 RestartSec=5
+# 78 (EX_CONFIG): the release scripts found a configuration error and said which; restarting
+# cannot fix it. Fix the setting, then: systemctl restart svmm
+RestartPreventExitStatus=78
 LimitNOFILE=65536
 
 [Install]

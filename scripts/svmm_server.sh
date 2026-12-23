@@ -24,6 +24,9 @@ setting() {
       for f in "$b" "$b".d/*.conf; do
         if [ -f "$f" ]; then
           v=$(sed -n "s/^[[:space:]]*$key[[:space:]]*=[[:space:]]*//p" "$f" | tail -1 | tr -d "\"'")
+          # The placeholders of the shipped defaults (REPLACE_WITH_A_SECRET) count as unset here:
+          # from source the development defaults apply (svmm_dev cookie, dev secret key).
+          case $v in REPLACE_WITH*) v="" ;; esac
           [ -n "$v" ] && val=$v
         fi
       done

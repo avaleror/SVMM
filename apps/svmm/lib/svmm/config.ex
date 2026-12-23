@@ -175,6 +175,7 @@ defmodule Svmm.Config do
 
     [
       is_nil(addr) and "SERVER_IP (or DNS_CLUSTER_QUERY) is required: the address of the primary",
+      address_port_problem(addr),
       not valid_long_name?(name) and
         "NODE_NAME must be <name>@<ip or fully qualified host>, not #{name}",
       primary_name_problem(role, addr, name),
@@ -182,6 +183,8 @@ defmodule Svmm.Config do
       cluster_port_problem(config["CLUSTER_PORT"]),
       Svmm.ClusterLink.setting(config) == :invalid and
         "CLUSTER_TLS must be auto, on or off, not #{config["CLUSTER_TLS"]}",
+      String.starts_with?(cookie, "REPLACE_WITH") and
+        "ERLANG_COOKIE still has the placeholder of /usr/etc/svmm/svmm.conf: set it in /etc/svmm/svmm.conf (openssl rand -hex 32)",
       byte_size(cookie) < @min_cookie and
         "ERLANG_COOKIE is required, at least #{@min_cookie} characters (openssl rand -base64 32)",
       is_nil(config["EKV_DATA_DIR"]) and
@@ -218,6 +221,21 @@ defmodule Svmm.Config do
       ip |> :inet.ntoa() |> to_string()
     else
       _ -> nil
+    end
+  end
+
+  # "10.0.0.1:9100" would make the node name primary@10.0.0.1:9100. The ports are settings of
+  # their own: CLUSTER_PORT (primary and replicas, 9100) and GRPC_PORT (agents, 1139).
+  defp address_port_problem(nil), do: false
+
+  defp address_port_problem(addr) do
+    with [host, port] <- String.split(addr, ":"),
+         {_, ""} <- Integer.parse(port) do
+      "SERVER_IP (or DNS_CLUSTER_QUERY) must be an address without a port, not #{addr}: write " <>
+        "SERVER_IP=#{host}. The primary and the replicas use CLUSTER_PORT (default 9100), the " <>
+        "agents GRPC_PORT (default 1139)"
+    else
+      _ -> false
     end
   end
 

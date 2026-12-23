@@ -59,7 +59,7 @@ defmodule Svmm.Startup do
 
   defp primary_line(config, :replica) do
     [
-      "  Replicating from: #{Svmm.Config.primary_address(config) || "(DNS_CLUSTER_QUERY not set)"}"
+      "  Replicating from: #{primary_with_port(config)}"
     ]
   end
 
@@ -67,6 +67,13 @@ defmodule Svmm.Startup do
     case Svmm.Config.primary_address(config) do
       nil -> []
       addr -> ["  Primary address:  #{addr}"] ++ floating_line(config)
+    end
+  end
+
+  defp primary_with_port(config) do
+    case Svmm.Config.primary_address(config) do
+      nil -> "(SERVER_IP or DNS_CLUSTER_QUERY not set)"
+      addr -> "#{addr}, port #{Svmm.ClusterLink.port()} (CLUSTER_PORT)"
     end
   end
 

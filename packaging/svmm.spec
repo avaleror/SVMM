@@ -47,9 +47,10 @@ REST API, the scheduler and the topology store, and the gRPC channel the SVMM ag
 (package svmm-agent) connect to. It is one Elixir release that includes its Erlang
 runtime. A primary and its replicas run the same package; failover is manual.
 
-After installing: set SERVER_IP in /etc/svmm/svmm.conf (it overrides the defaults of
-/usr/etc/svmm/svmm.conf, which is not edited), make the certificates with
-"svmm-pki init <name>", then start the service with: systemctl enable --now svmm
+After installing: copy /usr/etc/svmm/svmm.conf to /etc/svmm/svmm.conf (root:svmm 0640) and
+edit the copy: SERVER_IP and the two secrets, ERLANG_COOKIE and SECRET_KEY_BASE, which ship as
+placeholders. Then make the certificates with "svmm-pki init <name>" and start the service
+with: systemctl enable --now svmm
 
 %prep
 %autosetup -p1
@@ -108,31 +109,8 @@ install -D -m 0644 packaging/svmm-cluster.firewalld.xml %{buildroot}%{_firewalld
 
 %post
 %service_add_post svmm.service
-conf=%{_sysconfdir}/svmm/svmm.conf
-# The defaults are in /usr/etc/svmm/svmm.conf and are never edited. /etc/svmm/svmm.conf holds the
-# administrator's settings and the secrets: made on the first install, with only what is local,
-# and never replaced afterwards (an upgrade from 0.5.3 or earlier keeps its complete file).
-if [ "$1" -eq 1 ]; then
-  umask 077
-  if [ ! -f "$conf" ]; then
-    cat > "$conf" <<'CONF'
-# Settings of this SVMM server. They override the defaults of /usr/etc/svmm/svmm.conf (read that
-# file for every setting and its explanation; it is replaced on update and can be read-only, so it
-# is not edited). Put here only what you change, for example SERVER_IP (required). Values are read
-# literally: no quotes. This file holds secrets: keep it private, and use the same ERLANG_COOKIE on
-# every node of the cluster.
-CONF
-  fi
-  if ! grep -q '^SECRET_KEY_BASE=' "$conf"; then
-    key=$(head -c 64 /dev/urandom | base64 | tr -d '\n=' | tr '+/' '-_')
-    [ -n "$key" ] && printf 'SECRET_KEY_BASE=%%s\n' "$key" >> "$conf"
-  fi
-  if ! grep -q '^ERLANG_COOKIE=' "$conf"; then
-    cookie=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
-    [ -n "$cookie" ] && printf 'ERLANG_COOKIE=%%s\n' "$cookie" >> "$conf"
-  fi
-  chown root:svmm "$conf"; chmod 0640 "$conf"
-fi
+# /etc/svmm/svmm.conf is not created: the administrator copies /usr/etc/svmm/svmm.conf there and
+# edits it (SERVER_IP and the two secrets, which ship as placeholders that svmm refuses).
 # Web UI and agent channel are opened in the default zone of a running firewalld. The cluster
 # service (svmm-cluster, for a replica) is only defined: the operator opens it, for the other
 # node only. Nothing else about the firewall is changed.
