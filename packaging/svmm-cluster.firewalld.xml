@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <service>
   <short>SVMM primary and replicas</short>
-  <description>Distributed Erlang between the SVMM primary and its replicas: the port mapper and the fixed range the nodes use. Open it only to the other SVMM nodes (a rich rule or a source address), and only when you run a replica. It is not opened by the package.</description>
-  <port protocol="tcp" port="4369"/>
-  <port protocol="tcp" port="9100-9155"/>
+  <description>The cluster link between the SVMM primary and its replicas (Erlang distribution on one port, CLUSTER_PORT, default 9100; no port mapper). Open it only to the other SVMM nodes (a zone with their addresses as sources, or a rich rule), and only when you run a replica. It is not opened by the package. With another CLUSTER_PORT, open that port instead.</description>
+  <port protocol="tcp" port="9100"/>
 </service>

@@ -25,6 +25,7 @@ defmodule Svmm.Startup do
       [
         "  Server role:      #{role}",
         "  Node:             #{node_line(config)}",
+        "  Cluster link:     #{Svmm.ClusterLink.summary(config)}",
         "  Data folder:      #{Svmm.Config.ekv_data_dir(config)}  " <>
           "(EKV shards=#{Svmm.Config.ekv_shards(config)}, cluster_size=#{Svmm.Config.cluster_size(config)})"
       ] ++
@@ -93,15 +94,21 @@ defmodule Svmm.Startup do
   defp server_to_server_lines do
     if Node.alive?() do
       host = Node.self() |> Atom.to_string() |> String.split("@") |> List.last()
-      dist = dist_port()
-      range = dist_range()
 
       [
-        "    server-to-server: Erlang distribution on #{host}, EPMD port #{@epmd_port}, " <>
-          "node port #{dist || range || "(unknown)"}"
+        "    server-to-server: Erlang distribution on #{host}, #{dist_ports()}"
       ]
     else
       ["    server-to-server: disabled (node is not distributed)"]
+    end
+  end
+
+  # The release runs without epmd, on the one port CLUSTER_PORT (-erl_epmd_port). Started some
+  # other way (mix, iex), the node registers with epmd on 4369 and takes any free port.
+  defp dist_ports do
+    case :init.get_argument(:erl_epmd_port) do
+      {:ok, _} -> "port #{Svmm.ClusterLink.port()} (CLUSTER_PORT; no epmd)"
+      :error -> "EPMD port #{@epmd_port}, node port #{dist_port() || "(unknown)"}"
     end
   end
 
@@ -112,15 +119,6 @@ defmodule Svmm.Startup do
            Node.self() |> Atom.to_string() |> String.split("@") |> hd() |> String.to_charlist(),
          {_, port} <- List.keyfind(names, name, 0) do
       port
-    else
-      _ -> nil
-    end
-  end
-
-  defp dist_range do
-    with {:ok, min} <- :application.get_env(:kernel, :inet_dist_listen_min),
-         {:ok, max} <- :application.get_env(:kernel, :inet_dist_listen_max) do
-      "#{min}-#{max}"
     else
       _ -> nil
     end

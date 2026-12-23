@@ -153,7 +153,9 @@ defmodule Svmm.Application do
     ekv_config = ekv_config(config, :observer, ekv_overrides)
 
     [
-      {EKV, ekv_config}
+      {EKV, ekv_config},
+      # Says in the log why the replica cannot join the primary, when it cannot.
+      {Svmm.ClusterLink, config}
     ]
   end
 

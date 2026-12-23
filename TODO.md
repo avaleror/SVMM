@@ -22,7 +22,7 @@ Ordered; the detail is in the sections below.
 12. **Relationship views and diagrams** (section 3, `docs/inventory-views.md` §13): show how clusters, hosts, VMs, pools, networks and the control plane relate, in the UI (a map per cluster, "uses" and "used by" on every object, the effect of losing a host, pool or network) and in the documentation (the diagrams of the architecture and the wiki redrawn and kept in step). Not built; the inventory has no graph view.
 13. **`svmmctl`** (`../svmmctl`): the first contributions are under review (PRs #2, the skeleton, and #3, `vm` and `command` commands); see section 8.
 14. **Monitoring** (section 11, architecture §24.5): `/healthz`, Prometheus metrics, replica lag on the primary.
-15. **Security:** `svmm pki` and `svmm-agent enroll`, certificate renewal, replica security, SBOM in the release (sections 7 and 9).
+15. **Security:** `svmm pki` and `svmm-agent enroll`, certificate renewal, replica security (cluster TLS and the single cluster port are built, 2026-12-23: try them on two machines; then the allowlist), SBOM in the release (sections 6, 7 and 9).
 
 ### Recently done
 
@@ -166,10 +166,10 @@ Documentation: the wiki pages *Storage*, *SAP workloads* and the CI and release 
 
 - [ ] Fencing key apart from `secret_key_base` (`FENCING_KEY`, not on the replicas; migration of stored passwords; "cannot decrypt" state instead of a crash), architecture §10.4 step 1
 - [ ] Allowlist of replica nodes on the primary (`REPLICA_NODES`), disconnect and audit others (§10.4 step 2)
-- [ ] TLS with client certificates for Erlang distribution, node certificates from the private CA, so the cookie alone cannot join a node (§10.4 step 3; this is the "TLS configuration for primary / replica communication" below)
+- [x] TLS with client certificates for Erlang distribution (§10.4 step 3, "The cluster link"; built 2026-12-23, not committed when this was written): a separate cluster CA and one certificate per node (`svmm-pki node <addr>`, `--local`, `--additional-node-addr`, the floating IP from the configuration), `CLUSTER_TLS=auto|on|off` in `rel/env.sh.eex` with clear refusals before the VM starts, the `Cluster link:` line at startup, and the replica's diagnosis of a failed join (`Svmm.ClusterLink`: port, CA either way, address not covered, TLS on one side only, cookie). Tested with `:peer` nodes and certificates from `svmm-pki`, and with the release on one machine (TLS primary, `svmm rpc` through it). **Not tried:** two machines (lab or Pi), a promotion with the floating IP over TLS, the package upgrade from 0.5.x. Still open: a certificate tied to the node name (with the allowlist), revocation
+- [x] One cluster port and no epmd (2026-12-23, with the TLS work): `CLUSTER_PORT` (default 9100, the same on every node; `-start_epmd false -erl_epmd_port`, client commands `-dist_listen false`), firewalld `svmm-cluster` is `9100/tcp`; replaces 4369 and 9100-9155. An upgrade from 0.5.x needs every node on 0.6.0 and `firewall-cmd --reload`
 - [ ] Approval of a new replica in the UI before it receives data (§10.4 step 4, needs the TLS step)
 - [x] Document what a replica can read and the cookie as root credential (wiki, Primary and replicas)
-- [ ] TLS configuration for primary / replica communication
 - [~] Primary / Replica state synchronization & catch-up protocol: EKV does it (delta sync and anti-entropy). Not done: telling whether a replica is fully synced (`svmm replica-status`, section 11, architecture §24.4)
 - [~] Floating IP configuration for server failover (`FLOATING_IP`; active/passive, moved by the operator as part of promotion, §10.1). Built 2026-12-18: the setting and its checks (`Svmm.Config.floating_ip/1`, `problems/1`), the start guard `Svmm.FloatingIp` (the address must be local; `arping -D` duplicate check when available), `scripts/svmm-promote` (release, take, replica, status; dry run and fake-command tests), wiki section; mocks and fakes only. Erlang accepts `primary@<address not on this machine>` as a node name (tried on macOS). To try on the lab with a second node and a real address: `take`, `release`, the arping check, agents reconnecting through the address, a replica following it
 - [ ] *(Only with the 3-node cluster, §10.2)* Automatic migration of the primary and the floating IP; not for active/passive

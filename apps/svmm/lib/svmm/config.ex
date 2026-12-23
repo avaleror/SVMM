@@ -53,6 +53,13 @@ defmodule Svmm.Config do
     {"GRPC_TLS_CERT", :grpc_tls_cert},
     {"GRPC_TLS_KEY", :grpc_tls_key},
     {"GRPC_TLS_CA", :grpc_tls_ca},
+    # TLS of the cluster link (primary and replicas): auto, on or off. Applied by the release
+    # scripts (rel/env.sh.eex) when the VM starts; see Svmm.ClusterLink.
+    {"CLUSTER_PORT", :cluster_port},
+    {"CLUSTER_TLS", :cluster_tls},
+    {"CLUSTER_TLS_CERT", :cluster_tls_cert},
+    {"CLUSTER_TLS_KEY", :cluster_tls_key},
+    {"CLUSTER_TLS_CA", :cluster_tls_ca},
     # Operator decision when a multi-member primary finds stale EKV data at
     # startup: "trust" or "wipe". Set for one start only. See Svmm.StaleStartup.
     {"EKV_STALE_STARTUP", :ekv_stale_startup}
@@ -172,6 +179,9 @@ defmodule Svmm.Config do
         "NODE_NAME must be <name>@<ip or fully qualified host>, not #{name}",
       primary_name_problem(role, addr, name),
       floating_ip_problem(config, role, addr),
+      cluster_port_problem(config["CLUSTER_PORT"]),
+      Svmm.ClusterLink.setting(config) == :invalid and
+        "CLUSTER_TLS must be auto, on or off, not #{config["CLUSTER_TLS"]}",
       byte_size(cookie) < @min_cookie and
         "ERLANG_COOKIE is required, at least #{@min_cookie} characters (openssl rand -base64 32)",
       is_nil(config["EKV_DATA_DIR"]) and
@@ -208,6 +218,15 @@ defmodule Svmm.Config do
       ip |> :inet.ntoa() |> to_string()
     else
       _ -> nil
+    end
+  end
+
+  defp cluster_port_problem(value) when value in [nil, ""], do: false
+
+  defp cluster_port_problem(value) do
+    case Integer.parse(to_string(value)) do
+      {port, ""} when port in 1024..65_535 -> false
+      _ -> "CLUSTER_PORT must be a TCP port between 1024 and 65535, not #{value}"
     end
   end
 
