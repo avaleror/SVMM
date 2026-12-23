@@ -29,6 +29,9 @@ defmodule SvmmWeb.ResourceComponents do
           <tr>
             <th class="px-4 py-2">Name</th>
             <th class="px-4 py-2">State</th>
+            <th class="px-4 py-2" title="Whether the network starts by itself when the host boots">
+              Autostart
+            </th>
             <th class="px-4 py-2">Mode</th>
             <th class="px-4 py-2">Bridge</th>
             <th class="px-4 py-2">Address</th>
@@ -41,7 +44,15 @@ defmodule SvmmWeb.ResourceComponents do
         <tbody class="divide-y divide-base-300">
           <tr :for={net <- @networks} id={"#{@id}-#{net.name}"}>
             <td class="px-4 py-2 font-medium">{net.name}</td>
-            <td class="px-4 py-2"><.active_badge active={net.active} autostart={net.autostart} /></td>
+            <td class="px-4 py-2"><.active_badge active={net.active} autostart={false} /></td>
+            <td class="px-4 py-2" id={"#{@id}-#{net.name}-autostart-state"}>
+              <span class={[
+                "text-xs font-medium",
+                if(net.autostart, do: "text-success", else: "text-base-content/50")
+              ]}>
+                {if net.autostart, do: "On", else: "Off"}
+              </span>
+            </td>
             <td class="px-4 py-2">{blank(net.forward_mode, "isolated")}</td>
             <td class="px-4 py-2 font-mono text-xs">{blank(net.bridge)}</td>
             <td class="px-4 py-2 font-mono text-xs">{blank(net.address)}</td>
@@ -79,7 +90,7 @@ defmodule SvmmWeb.ResourceComponents do
                   net={net.name}
                   op={if net.autostart, do: "autostart_off", else: "autostart_on"}
                 >
-                  {if net.autostart, do: "Autostart off", else: "Autostart on"}
+                  {if net.autostart, do: "Disable autostart", else: "Enable autostart"}
                 </.net_button>
                 <.net_button
                   :if={!net.active}
@@ -100,7 +111,7 @@ defmodule SvmmWeb.ResourceComponents do
             id={"#{@id}-#{net.name}-detail"}
             class="hidden bg-base-200/30"
           >
-            <td colspan="8" class="px-4 py-3">
+            <td colspan="9" class="px-4 py-3">
               <dl class="grid gap-x-6 gap-y-1 text-xs sm:grid-cols-2">
                 <div>
                   <dt class="inline text-base-content/60">UUID:</dt><dd class="inline font-mono">
@@ -243,8 +254,13 @@ defmodule SvmmWeb.ResourceComponents do
     do: "#{n} VM(s) use the network #{name} and will not start without it. Delete it?"
 
   attr :id, :string, required: true
-  attr :agent_id, :string, required: true
+  attr :agent_id, :string, default: nil
   attr :form, :any, required: true, doc: "a `to_form/2` of the network params, named `network`"
+
+  attr :agents, :list,
+    default: nil,
+    doc:
+      "`[{label, agent_id}]`: the form then lets one choose the host; otherwise it is for `agent_id`"
 
   @doc "The form that defines a virtual network; it sends a \"create_network\" event."
   def network_form(assigns) do
@@ -261,7 +277,14 @@ defmodule SvmmWeb.ResourceComponents do
         phx-submit="create_network"
         class="mt-3 grid gap-x-4 sm:grid-cols-2"
       >
-        <.input field={@form[:agent]} type="hidden" value={@agent_id} />
+        <.input :if={@agents == nil} field={@form[:agent]} type="hidden" value={@agent_id} />
+        <.input
+          :if={@agents != nil}
+          field={@form[:agent]}
+          type="select"
+          label="Host"
+          options={@agents}
+        />
         <.input field={@form[:name]} label="Name" autocomplete="off" required />
         <.input
           field={@form[:mode]}

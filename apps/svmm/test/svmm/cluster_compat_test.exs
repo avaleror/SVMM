@@ -159,6 +159,62 @@ defmodule Svmm.ClusterCompatTest do
     assert ClusterCompat.check([host("a"), no_domain]) == []
   end
 
+  @vhostmd_ok %{
+    installed: true,
+    active: true,
+    virtio_transport: true,
+    channel_path: "/run/libvirt/qemu/channel",
+    libvirt_channel_dir: "/run/libvirt/qemu/channel"
+  }
+
+  describe "vhostmd is a requirement of every host" do
+    test "a host that is known not to be ready is an error, even when all hosts alike" do
+      broken = %{@vhostmd_ok | active: false}
+      hosts = [host("a", %{vhostmd: broken}), host("b", %{vhostmd: broken})]
+
+      findings = ClusterCompat.check(hosts)
+
+      assert [
+               %{severity: :error, kind: :host_requirement, hosts: ["a"], message: msg},
+               %{hosts: ["b"]}
+             ] =
+               findings
+
+      assert msg =~ "service is not running"
+      assert msg =~ "SAP requires it"
+    end
+
+    test "a ready host, and a host that did not report vhostmd, are fine" do
+      assert ClusterCompat.check([
+               host("a", %{vhostmd: @vhostmd_ok}),
+               host("b", %{vhostmd: @vhostmd_ok})
+             ]) ==
+               []
+
+      assert ClusterCompat.check([host("a"), host("b")]) == []
+    end
+
+    test "a host without a working vhostmd cannot join, not even an empty cluster or one that is as broken" do
+      broken = %{@vhostmd_ok | installed: false}
+      c = host("c", %{vhostmd: broken})
+
+      assert {:error, [%{kind: :host_requirement, hosts: ["c"], message: msg}]} =
+               ClusterCompat.join(c, [])
+
+      assert msg =~ "not installed"
+
+      assert {:error, [%{kind: :host_requirement}]} =
+               ClusterCompat.join(c, [host("a", %{vhostmd: broken})])
+
+      assert :ok = ClusterCompat.join(host("c", %{vhostmd: @vhostmd_ok}), [host("a")])
+    end
+
+    test "a host that did not report vhostmd does not stop one that did from joining" do
+      assert :ok =
+               ClusterCompat.join(host("c", %{vhostmd: @vhostmd_ok}), [host("a", %{vhostmd: nil})])
+    end
+  end
+
   describe "join/2" do
     test "an alike host may join, an unlike one is refused with what differs" do
       members = [host("a"), host("b")]

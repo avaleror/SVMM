@@ -26,6 +26,12 @@ defmodule Svmm.Storage do
           writable?: boolean()
         }
 
+  @file_types ~w(dir fs netfs)
+
+  @doc "Whether files (ISOs, images) can be put in the pool: active and keeping files in a directory."
+  @spec file_pool?(map()) :: boolean()
+  def file_pool?(pool), do: Map.get(pool, :active) == true and Map.get(pool, :type) in @file_types
+
   @doc "Whether the pool's data is shared between hosts."
   @spec shared?(map()) :: boolean()
   def shared?(pool), do: Map.get(pool, :type) in @shared_types

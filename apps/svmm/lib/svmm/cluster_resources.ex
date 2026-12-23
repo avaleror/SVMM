@@ -40,6 +40,76 @@ defmodule Svmm.ClusterResources do
     }
   end
 
+  @typedoc """
+  Somewhere a file can be downloaded to: `id` names it (for a form), `agent_id` is the connection
+  that does the work, `hosts` the names of the hosts that see the pool.
+  """
+  @type target :: %{
+          id: String.t(),
+          pool: String.t(),
+          type: String.t(),
+          shared?: boolean(),
+          agent_id: String.t(),
+          host: String.t(),
+          hosts: [String.t()],
+          path: String.t(),
+          free_bytes: non_neg_integer()
+        }
+
+  @doc """
+  The pools of a cluster a file (an ISO, an image) can be downloaded into, one entry per place
+  the file ends up. A *shared* pool (NFS, the same type and source on several hosts) is one
+  entry: every host sees the file, so one connected host is chosen to do the download (the
+  first by name that has the pool active). A *local* pool is one entry per host, since the
+  file is only on that host. Only system connections that are up, with libvirt working, count.
+  """
+  @spec download_targets(String.t(), DateTime.t()) :: [target()]
+  def download_targets(cluster_id, now \\ DateTime.utc_now()) do
+    candidates =
+      for host <- Inventory.list_hosts(now),
+          host.cluster_id == cluster_id,
+          conn <- host.connections,
+          conn.connection_type == :system and conn.alive? and conn.libvirt_status == :ok,
+          conn.resources != nil,
+          pool <- conn.resources.pools,
+          Svmm.Storage.file_pool?(pool) do
+        {String.downcase(host.hostname || host.uuid), host.hostname || host.uuid, conn.agent_id,
+         pool}
+      end
+      |> Enum.sort_by(fn {sort, _name, agent, pool} -> {sort, agent, pool.name} end)
+
+    {shared, local} =
+      Enum.split_with(candidates, fn {_s, _n, _a, pool} -> Svmm.Storage.shared?(pool) end)
+
+    shared_targets =
+      shared
+      |> Enum.group_by(fn {_s, _n, _a, pool} -> Svmm.Storage.key(pool) end)
+      |> Enum.map(fn {{type, source}, [{_s, name, agent, pool} | _] = group} ->
+        target("shared:#{type}:#{source}", pool, agent, name, true, group)
+      end)
+      |> Enum.sort_by(&{&1.pool, &1.id})
+
+    local_targets =
+      for {_s, name, agent, pool} = entry <- local,
+          do: target("local:#{agent}:#{pool.name}", pool, agent, name, false, [entry])
+
+    shared_targets ++ local_targets
+  end
+
+  defp target(id, pool, agent, host, shared?, group) do
+    %{
+      id: id,
+      pool: pool.name,
+      type: pool.type,
+      shared?: shared?,
+      agent_id: agent,
+      host: host,
+      hosts: group |> Enum.map(fn {_s, name, _a, _p} -> name end) |> Enum.uniq(),
+      path: Map.get(pool, :path) || "",
+      free_bytes: max((pool.capacity_bytes || 0) - (pool.allocation_bytes || 0), 0)
+    }
+  end
+
   # One row per name, with what each reported host has under it.
   defp rows(views, key) do
     views

@@ -4,16 +4,43 @@ defmodule SvmmWeb.NetworkLive.Index do
   - Network and IP Visibility Matrix
   - Inter-VM Reachability Graph (SVG)
   - Communication zone analysis and IP reachability highlights
+  - The virtual networks of every host: start, stop, autostart, delete and create them
   """
   use SvmmWeb, :live_view
 
+  alias Svmm.Agents.Commands
   alias Svmm.NetworkVisibility
+
+  import SvmmWeb.ResourceComponents, only: [networks_table: 1, network_form: 1]
+
+  @network_ops %{
+    "start" => :start,
+    "stop" => :stop,
+    "delete" => :delete,
+    "autostart_on" => :autostart_on,
+    "autostart_off" => :autostart_off
+  }
+  @network_modes %{"nat" => :nat, "isolated" => :isolated, "bridge" => :bridge}
+  @network_defaults %{
+    "name" => "",
+    "mode" => "nat",
+    "address" => "",
+    "bridge" => "",
+    "dhcp" => "true",
+    "autostart" => "true",
+    "start" => "true"
+  }
+  @network_actions [:create_network, :network_action]
 
   @impl true
   def mount(_params, _session, socket) do
+    if connected?(socket), do: Phoenix.PubSub.subscribe(Svmm.PubSub, Commands.topic())
+
     {:ok,
      socket
      |> assign(:page_title, "Networks")
+     |> assign(:operate?, Svmm.Auth.Policy.allowed?(socket.assigns.principal, :operate))
+     |> assign(:network_form, to_form(@network_defaults, as: :network))
      |> assign(:view_mode, :matrix)
      |> assign(:selected_vm_uuid, nil)
      |> load()}
@@ -22,10 +49,61 @@ defmodule SvmmWeb.NetworkLive.Index do
   @impl true
   def handle_info(:reload, socket), do: {:noreply, load(socket)}
 
+  # What the agent answered to a network command asked from this page.
+  def handle_info({:command_updated, %{action: action, status: status} = record}, socket)
+      when action in @network_actions and status != :pending do
+    if Enum.any?(socket.assigns.hosts, &own_connection?(&1, record.agent_id)) do
+      {:noreply, network_flash(socket, record)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_info(_other, socket), do: {:noreply, socket}
+
   @impl true
   def handle_event("toggle_view", %{"mode" => mode}, socket) do
-    view_mode = if mode == "graph", do: :graph, else: :matrix
+    view_mode =
+      case mode do
+        "graph" -> :graph
+        "networks" -> :networks
+        _ -> :matrix
+      end
+
     {:noreply, assign(socket, :view_mode, view_mode)}
+  end
+
+  def handle_event("network", %{"agent" => agent, "name" => name, "op" => op}, socket) do
+    with true <- manageable?(socket, agent),
+         {:ok, op} <- Map.fetch(@network_ops, op) do
+      submit_network(socket, :network_action, %{agent_id: agent, name: name, op: op})
+    else
+      _ -> {:noreply, put_flash(socket, :error, "That network action is not available.")}
+    end
+  end
+
+  def handle_event("create_network", %{"network" => params}, socket) do
+    agent = params["agent"]
+
+    with true <- manageable?(socket, agent),
+         {:ok, mode} <- Map.fetch(@network_modes, params["mode"]) do
+      submit_network(
+        assign(socket, :network_form, to_form(params, as: :network)),
+        :create_network,
+        %{
+          agent_id: agent,
+          name: String.trim(params["name"] || ""),
+          mode: mode,
+          bridge: String.trim(params["bridge"] || ""),
+          address: String.trim(params["address"] || ""),
+          dhcp: params["dhcp"] == "true",
+          autostart: params["autostart"] == "true",
+          start: params["start"] == "true"
+        }
+      )
+    else
+      _ -> {:noreply, put_flash(socket, :error, "That network action is not available.")}
+    end
   end
 
   def handle_event("select_vm", %{"uuid" => uuid}, socket) do
@@ -35,11 +113,89 @@ defmodule SvmmWeb.NetworkLive.Index do
 
   defp load(socket) do
     principal = socket.assigns.principal
-    fabrics = NetworkVisibility.summary(principal, DateTime.utc_now())
+    now = DateTime.utc_now()
 
     socket
-    |> assign(:fabrics, fabrics)
+    |> assign(:fabrics, NetworkVisibility.summary(principal, now))
+    |> assign(:hosts, NetworkVisibility.hosts(principal, now))
+    |> assign(:vms, Svmm.Inventory.list_vms(now))
   end
+
+  # Only for a system connection that is up and has libvirt working, and only for an operator.
+  defp manageable?(socket, agent_id) do
+    socket.assigns.operate? and
+      Enum.any?(socket.assigns.hosts, fn h ->
+        Enum.any?(h.connections, &(&1.agent_id == agent_id and &1.manage?))
+      end)
+  end
+
+  defp own_connection?(host, agent_id),
+    do: Enum.any?(host.connections, &(&1.agent_id == agent_id))
+
+  defp submit_network(socket, action, params) do
+    case SvmmScheduler.submit(action, params) do
+      {:ok, _} ->
+        {:noreply, put_flash(socket, :info, "Sent to the agent.")}
+
+      {:error, :invalid_params} ->
+        {:noreply, put_flash(socket, :error, "The request is not valid: check the name.")}
+
+      {:error, reason} when reason in [:not_connected, :no_transport] ->
+        {:noreply, put_flash(socket, :error, "The agent of this connection is not connected.")}
+
+      {:error, reason} ->
+        {:noreply, put_flash(socket, :error, "The request was not sent (#{inspect(reason)}).")}
+    end
+  end
+
+  defp network_flash(socket, %{status: :ok}), do: put_flash(socket, :info, "Network updated.")
+
+  defp network_flash(socket, %{status: :timeout}),
+    do: put_flash(socket, :error, "Network: the agent did not answer in time.")
+
+  defp network_flash(socket, record),
+    do: put_flash(socket, :error, "Network: " <> to_string(failure_message(record)))
+
+  defp failure_message(%{result: %{message: message}}) when is_binary(message) and message != "",
+    do: message
+
+  defp failure_message(_record), do: "the agent refused it."
+
+  # Network name => how many VMs of this connection use it (an interface on it, or on its bridge).
+  defp network_users(vms, conn) do
+    vms
+    |> Enum.filter(&(&1.agent_id == conn.agent_id))
+    |> Enum.flat_map(fn vm ->
+      interfaces = interfaces_of(vm)
+      for net <- conn.networks, Enum.any?(interfaces, &uses?(&1, net)), do: {net.name, vm}
+    end)
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {name, users} ->
+      {name,
+       %{
+         total: length(users),
+         running: Enum.count(users, &(&1.effective_state == :running)),
+         vms: users
+       }}
+    end)
+  end
+
+  defp interfaces_of(vm) do
+    case Svmm.VmDevices.parse(vm.xml) do
+      {:ok, devices} -> devices.interfaces
+      _ -> []
+    end
+  end
+
+  defp uses?(%{type: "network", source: source}, net), do: source == net.name
+  defp uses?(%{type: "bridge", source: source}, net), do: source != "" and source == net.bridge
+  defp uses?(_interface, _net), do: false
+
+  defp agent_options(hosts) do
+    for h <- hosts, c <- h.connections, c.manage?, do: {h.hostname, c.agent_id}
+  end
+
+  defp first_ips(ips), do: ips |> Enum.take(2) |> Enum.join(", ")
 
   @impl true
   def render(assigns) do
@@ -78,10 +234,23 @@ defmodule SvmmWeb.NetworkLive.Index do
           >
             <.icon name="hero-share" class="size-4" /> Reachability Graph
           </button>
+          <button
+            type="button"
+            id="view-toggle-networks"
+            phx-click="toggle_view"
+            phx-value-mode="networks"
+            class={[
+              "flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition",
+              @view_mode == :networks && "bg-base-100 text-base-content shadow-xs",
+              @view_mode != :networks && "text-base-content/60 hover:text-base-content"
+            ]}
+          >
+            <.icon name="hero-server-stack" class="size-4" /> Virtual networks
+          </button>
         </div>
       </div>
 
-      <div :if={@fabrics == []} id="networks-empty" class="mt-8">
+      <div :if={@fabrics == [] and @view_mode != :networks} id="networks-empty" class="mt-8">
         <.empty_state message="No virtual networks reported by compute hosts." />
       </div>
 
@@ -127,8 +296,17 @@ defmodule SvmmWeb.NetworkLive.Index do
               <.link navigate={~p"/hosts/#{h.host_uuid}"} class="hover:underline">
                 {h.hostname}
               </.link>
+              <span :if={h.address} class="font-mono text-[10px] opacity-80">{h.address}</span>
               <span :if={!h.active?} class="text-[10px]">(inactive)</span>
             </span>
+          </div>
+          <div
+            :if={fabric.local_copies?}
+            id={"local-copies-#{fabric.name}"}
+            class="border-b border-base-300 bg-warning/10 px-4 py-2 text-xs text-warning"
+          >
+            Every host has its own copy of this {fabric.forward_mode || "isolated"} network: the VMs of
+            different hosts are not connected through it, even where the address is the same.
           </div>
 
           <!-- Attached VMs & IP visibility -->
@@ -221,42 +399,50 @@ defmodule SvmmWeb.NetworkLive.Index do
             <span :if={fabric.subnet} class="text-xs font-mono text-base-content/60">[{fabric.subnet}]</span>
           </h3>
 
+          <p
+            :if={fabric.spans_hosts?}
+            id={"spans-#{fabric.name}"}
+            class="mb-2 text-xs text-success"
+          >
+            Attached to a host bridge: the hosts and VMs below are on the same physical network.
+          </p>
+          <p
+            :if={fabric.local_copies?}
+            id={"graph-local-#{fabric.name}"}
+            class="mb-2 text-xs text-warning"
+          >
+            Not connected: each host has its own {fabric.forward_mode || "isolated"} copy of this network.
+            The hosts reach each other only through their own addresses (left), not through it.
+          </p>
+
           <div class="overflow-x-auto">
             <svg
-              class="w-full min-w-[600px] h-64 border border-base-300 rounded-lg bg-base-200/20"
-              viewBox="0 0 800 240"
+              class="w-full min-w-[720px] rounded-lg border border-base-300 bg-base-200/20"
+              viewBox={"0 0 860 #{graph_height(fabric)}"}
+              style={"height: #{graph_height(fabric)}px"}
             >
-              <!-- Central Bridge Box -->
-              <rect
-                x="340"
-                y="90"
-                width="120"
-                height="60"
-                rx="8"
-                class="fill-base-100 stroke-primary stroke-2"
-              />
-              <text x="400" y="118" text-anchor="middle" class="fill-base-content font-bold text-xs">
-                {fabric.bridge}
-              </text>
-              <text x="400" y="134" text-anchor="middle" class="fill-base-content/60 text-[10px]">
-                {fabric.forward_mode || "local"}
-              </text>
-
-              <!-- Left Side: Member Hosts -->
-              <g :for={{host, idx} <- Enum.with_index(fabric.hosts)}>
+              <!-- Left: the hosts, with the IPs they are reached on -->
+              <g
+                :for={{host, idx} <- Enum.with_index(fabric.hosts)}
+                id={"graph-host-#{fabric.name}-#{host.host_uuid}"}
+              >
                 <line
-                  x1="180"
-                  y1={40 + idx * 60}
-                  x2="340"
-                  y2="120"
-                  stroke-dasharray="3,3"
-                  class="stroke-base-content/30 stroke-1"
+                  x1="230"
+                  y1={host_y(idx) + 28}
+                  x2="370"
+                  y2={bridge_y(fabric) + 30}
+                  stroke-dasharray={if fabric.spans_hosts?, do: nil, else: "3,3"}
+                  class={[
+                    "stroke-1",
+                    fabric.spans_hosts? && "stroke-success",
+                    !fabric.spans_hosts? && "stroke-base-content/30"
+                  ]}
                 />
                 <rect
-                  x="50"
-                  y={20 + idx * 60}
-                  width="130"
-                  height="40"
+                  x="20"
+                  y={host_y(idx)}
+                  width="210"
+                  height="56"
                   rx="6"
                   class={[
                     "fill-base-100 stroke-1",
@@ -264,18 +450,58 @@ defmodule SvmmWeb.NetworkLive.Index do
                     !host.active? && "stroke-warning"
                   ]}
                 />
-                <text x="60" y={42 + idx * 60} class="fill-base-content font-medium text-xs">
+                <text x="30" y={host_y(idx) + 16} class="fill-base-content font-medium text-xs">
                   {host.hostname}
+                </text>
+                <text x="30" y={host_y(idx) + 31} class="fill-base-content/70 font-mono text-[10px]">
+                  host {first_ips(host.uplink_ips) |> blank("no IP reported")}
+                </text>
+                <text x="30" y={host_y(idx) + 46} class="fill-base-content/70 font-mono text-[10px]">
+                  {host.bridge || "no bridge"} {host.address || ""}
                 </text>
               </g>
 
-              <!-- Right Side: Attached VMs -->
+              <!-- Centre: the virtual network -->
+              <rect
+                x="370"
+                y={bridge_y(fabric)}
+                width="130"
+                height="60"
+                rx="8"
+                class="fill-base-100 stroke-primary stroke-2"
+              />
+              <text
+                x="435"
+                y={bridge_y(fabric) + 18}
+                text-anchor="middle"
+                class="fill-base-content font-bold text-xs"
+              >
+                {fabric.name}
+              </text>
+              <text
+                x="435"
+                y={bridge_y(fabric) + 33}
+                text-anchor="middle"
+                class="fill-base-content/60 text-[10px]"
+              >
+                {fabric.bridge || "unbridged"} · {fabric.forward_mode || "isolated"}
+              </text>
+              <text
+                x="435"
+                y={bridge_y(fabric) + 48}
+                text-anchor="middle"
+                class="fill-base-content/60 font-mono text-[10px]"
+              >
+                {fabric.subnet || "no address"}
+              </text>
+
+              <!-- Right: the VMs attached -->
               <g :for={{vm, idx} <- Enum.with_index(fabric.vms)}>
                 <line
-                  x1="460"
-                  y1="120"
-                  x2="600"
-                  y2={35 + idx * 45}
+                  x1="500"
+                  y1={bridge_y(fabric) + 30}
+                  x2="640"
+                  y2={vm_y(idx) + 18}
                   class={[
                     "stroke-2 transition-all",
                     (@selected_vm_uuid == nil or @selected_vm_uuid == vm.uuid or
@@ -286,9 +512,9 @@ defmodule SvmmWeb.NetworkLive.Index do
                   ]}
                 />
                 <rect
-                  x="600"
-                  y={15 + idx * 45}
-                  width="170"
+                  x="640"
+                  y={vm_y(idx)}
+                  width="200"
                   height="36"
                   rx="6"
                   class={[
@@ -299,10 +525,10 @@ defmodule SvmmWeb.NetworkLive.Index do
                   phx-click="select_vm"
                   phx-value-uuid={vm.uuid}
                 />
-                <text x="610" y={32 + idx * 45} class="fill-base-content font-medium text-xs">
+                <text x="650" y={vm_y(idx) + 16} class="fill-base-content font-medium text-xs">
                   {vm.name}
                 </text>
-                <text x="610" y={45 + idx * 45} class="fill-base-content/60 font-mono text-[10px]">
+                <text x="650" y={vm_y(idx) + 29} class="fill-base-content/60 font-mono text-[10px]">
                   {List.first(vm.ips) || "No IP"}
                 </text>
               </g>
@@ -310,9 +536,63 @@ defmodule SvmmWeb.NetworkLive.Index do
           </div>
         </div>
       </div>
+
+      <!-- The virtual networks of every host, with the controls -->
+      <div :if={@view_mode == :networks} id="virtual-networks" class="mt-6 space-y-6">
+        <div :if={@hosts == []} id="no-hosts" class="mt-8">
+          <.empty_state message="No compute hosts yet." />
+        </div>
+
+        <div
+          :for={host <- @hosts}
+          id={"vnet-host-#{host.uuid}"}
+          class="rounded-xl border border-base-300 bg-base-100 p-4"
+        >
+          <div class="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <.link navigate={~p"/hosts/#{host.uuid}"} class="font-semibold hover:underline">
+              {host.hostname}
+            </.link>
+            <span class="font-mono text-xs text-base-content/60">
+              {Enum.join(host.uplink_ips, ", ")}
+            </span>
+            <span :if={!host.alive?} class="text-xs text-warning">offline</span>
+          </div>
+
+          <div :for={conn <- host.connections} class="mb-1">
+            <.networks_table
+              id={"vnet-#{conn.agent_id}"}
+              networks={conn.networks}
+              agent_id={if @operate? and conn.manage?, do: conn.agent_id}
+              users={network_users(@vms, conn)}
+            />
+            <p :if={!conn.manage?} class="mt-1 text-xs text-warning">
+              This host is not connected or libvirt is not working: its networks cannot be changed.
+            </p>
+          </div>
+        </div>
+
+        <.network_form
+          :if={@operate? and agent_options(@hosts) != []}
+          id="network-create"
+          agents={agent_options(@hosts)}
+          form={@network_form}
+        />
+      </div>
     </Layouts.app>
     """
   end
+
+  # The graph grows with the number of hosts and VMs.
+  defp host_y(idx), do: 20 + idx * 70
+  defp vm_y(idx), do: 15 + idx * 48
+
+  defp graph_height(fabric),
+    do: max(240, max(length(fabric.hosts) * 70 + 20, length(fabric.vms) * 48 + 30))
+
+  defp bridge_y(fabric), do: div(graph_height(fabric), 2) - 30
+
+  defp blank("", default), do: default
+  defp blank(value, _default), do: value
 
   defp reachable?(nil, _target_vm, _fabric), do: false
 

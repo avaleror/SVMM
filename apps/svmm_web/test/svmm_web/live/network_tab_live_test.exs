@@ -1,0 +1,202 @@
+defmodule SvmmWeb.NetworkTabLiveTest do
+  @moduledoc """
+  The Networks tab: the virtual networks of every host with their controls, and a reachability
+  graph that says which addresses the hosts are reached on and whether a network really spans them.
+  """
+  use SvmmWeb.ConnCase, async: false
+
+  import Phoenix.LiveViewTest
+
+  alias Svmm.Agents.{Event, Ingress}
+
+  defmodule StubTransport do
+    @moduledoc false
+    @behaviour Svmm.Agents.Transport
+
+    @impl true
+    def send_command(agent_id, command) do
+      send(Application.fetch_env!(:svmm, :stub_pid), {:sent, agent_id, command})
+      :ok
+    end
+
+    @impl true
+    def connected?(_agent_id), do: true
+
+    @impl true
+    def connected_count, do: 1
+  end
+
+  setup [:register_and_log_in]
+
+  setup do
+    clean_inventory_on_exit()
+    previous = Application.fetch_env(:svmm, :agent_transport)
+    Application.put_env(:svmm, :agent_transport, StubTransport)
+    Application.put_env(:svmm, :stub_pid, self())
+
+    on_exit(fn ->
+      Application.delete_env(:svmm, :stub_pid)
+
+      case previous do
+        {:ok, value} -> Application.put_env(:svmm, :agent_transport, value)
+        :error -> Application.delete_env(:svmm, :agent_transport)
+      end
+    end)
+
+    :ok
+  end
+
+  defp host(agent, uuid, hostname, ip, networks) do
+    Ingress.handle(%Event{
+      kind: :registration,
+      agent_id: agent,
+      received_at: DateTime.utc_now(),
+      payload: %{
+        connection_type: :system,
+        user: "",
+        agent_version: "0.2.0",
+        host: %{uuid: uuid, hostname: hostname, os: %{}, cpu_model: "x", cpu_count: 8}
+      }
+    })
+
+    Ingress.handle(%Event{
+      kind: :host_resources,
+      agent_id: agent,
+      received_at: DateTime.utc_now(),
+      payload: %{
+        networks: networks,
+        pools: [],
+        interfaces: [
+          %{name: "enp1s0", kind: "physical", link_up: true, addresses: [ip, "fe80::1/64"]}
+        ]
+      }
+    })
+  end
+
+  defp net(name, extra \\ %{}) do
+    Map.merge(
+      %{
+        name: name,
+        uuid: "u-" <> name,
+        active: false,
+        persistent: true,
+        autostart: false,
+        bridge: "virbr0",
+        forward_mode: "nat",
+        address: "192.168.122.1/24",
+        dhcp: true
+      },
+      extra
+    )
+  end
+
+  defp two_hosts(extra \\ %{}) do
+    host("agent-a", "host-a", "svmma", "10.144.74.75/22", [net("default", extra)])
+    host("agent-b", "host-b", "svmmb", "10.144.74.72/22", [net("default", extra)])
+  end
+
+  describe "the virtual networks view" do
+    test "lists the networks of every host and says whether autostart is on", %{conn: conn} do
+      host("agent-a", "host-a", "svmma", "10.144.74.75/22", [net("default")])
+      host("agent-b", "host-b", "svmmb", "10.144.74.72/22", [net("default", %{autostart: true})])
+
+      {:ok, view, _} = live(conn, ~p"/networks")
+      view |> element("#view-toggle-networks") |> render_click()
+
+      assert has_element?(view, "#vnet-host-host-a", "10.144.74.75/22")
+      assert has_element?(view, "#vnet-host-host-b", "10.144.74.72/22")
+      assert has_element?(view, "#vnet-agent-a-default-autostart-state", "Off")
+      assert has_element?(view, "#vnet-agent-a-default-autostart", "Enable autostart")
+      assert has_element?(view, "#vnet-agent-b-default-autostart-state", "On")
+      assert has_element?(view, "#vnet-agent-b-default-autostart", "Disable autostart")
+    end
+
+    test "enabling the default network starts it and sets autostart on the chosen host",
+         %{conn: conn} do
+      two_hosts()
+      {:ok, view, _} = live(conn, ~p"/networks")
+      view |> element("#view-toggle-networks") |> render_click()
+
+      view |> element("#vnet-agent-b-default-start") |> render_click()
+
+      assert_receive {:sent, "agent-b",
+                      %{action: :network_action, params: %{name: "default", op: :start}}}
+
+      view |> element("#vnet-agent-b-default-autostart") |> render_click()
+
+      assert_receive {:sent, "agent-b",
+                      %{action: :network_action, params: %{name: "default", op: :autostart_on}}}
+
+      refute_received {:sent, "agent-a", _}
+    end
+
+    test "a network is created on the host chosen in the form", %{conn: conn} do
+      two_hosts()
+      {:ok, view, _} = live(conn, ~p"/networks")
+      view |> element("#view-toggle-networks") |> render_click()
+
+      view
+      |> form("#network-create-form", %{
+        "network" => %{
+          "agent" => "agent-a",
+          "name" => "lab",
+          "mode" => "isolated",
+          "address" => "10.9.0.1/24",
+          "dhcp" => "true",
+          "autostart" => "true",
+          "start" => "true"
+        }
+      })
+      |> render_submit()
+
+      assert_receive {:sent, "agent-a", %{action: :create_network, params: params}}
+      assert %{name: "lab", mode: :isolated, autostart: true, start: true} = params
+      refute_received {:sent, "agent-b", _}
+    end
+
+    test "a host that is not an option in the form cannot be addressed", %{conn: conn} do
+      two_hosts()
+      {:ok, view, _} = live(conn, ~p"/networks")
+      view |> element("#view-toggle-networks") |> render_click()
+
+      render_hook(view, "create_network", %{
+        "network" => %{"agent" => "nobody", "name" => "x", "mode" => "nat"}
+      })
+
+      render_hook(view, "network", %{"agent" => "nobody", "name" => "default", "op" => "start"})
+
+      refute_received {:sent, "nobody", _}
+      assert render(view) =~ "That network action is not available."
+    end
+  end
+
+  describe "the reachability graph" do
+    test "shows the address of each host and says a NAT network is not shared", %{conn: conn} do
+      two_hosts()
+      {:ok, view, _} = live(conn, ~p"/networks")
+
+      assert has_element?(view, "#local-copies-default")
+
+      view |> element("#view-toggle-graph") |> render_click()
+
+      assert has_element?(view, "#graph-host-default-host-a", "10.144.74.75/22")
+      assert has_element?(view, "#graph-host-default-host-a", "192.168.122.1/24")
+      assert has_element?(view, "#graph-host-default-host-b", "10.144.74.72/22")
+      assert has_element?(view, "#graph-local-default", "Not connected")
+      refute has_element?(view, "#spans-default")
+    end
+
+    test "a bridge network is shown as spanning the hosts", %{conn: conn} do
+      extra = %{forward_mode: "bridge", bridge: "br0", address: "10.144.74.1/22", active: true}
+      two_hosts(extra)
+      {:ok, view, _} = live(conn, ~p"/networks")
+
+      refute has_element?(view, "#local-copies-default")
+
+      view |> element("#view-toggle-graph") |> render_click()
+
+      assert has_element?(view, "#spans-default")
+      refute has_element?(view, "#graph-local-default")
+    end
+  end
+end

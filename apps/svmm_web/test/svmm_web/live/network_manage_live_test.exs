@@ -114,12 +114,14 @@ defmodule SvmmWeb.NetworkManageLiveTest do
       assert has_element?(view, row.("up", "stop"))
       refute has_element?(view, row.("up", "start"))
       refute has_element?(view, row.("up", "delete"))
-      assert has_element?(view, row.("up", "autostart"), "Autostart off")
+      assert has_element?(view, row.("up", "autostart"), "Disable autostart")
+      assert has_element?(view, row.("up", "autostart-state"), "On")
 
       assert has_element?(view, row.("down", "start"))
       refute has_element?(view, row.("down", "stop"))
       assert has_element?(view, row.("down", "delete"))
-      assert has_element?(view, row.("down", "autostart"), "Autostart on")
+      assert has_element?(view, row.("down", "autostart"), "Enable autostart")
+      assert has_element?(view, row.("down", "autostart-state"), "Off")
 
       assert has_element?(view, "#network-create-#{ctx.agent}-form")
     end

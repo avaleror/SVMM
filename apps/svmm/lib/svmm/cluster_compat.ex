@@ -14,6 +14,12 @@ defmodule Svmm.ClusterCompat do
     * **`:warning`**: it will probably work but a live migration may be refused: CPU model or
       generation (VMs use the host CPU), hypervisor and libvirt versions.
 
+  Besides being alike, every host of a cluster must have a working **vhostmd** (the host metrics
+  SAP requires, `Svmm.Vhostmd`): a host that is known not to be ready is an `:error` and cannot
+  join. This is a requirement of the host, not a difference between hosts, so it holds for the
+  first host of a cluster too. A host whose agent does not report vhostmd (an older agent, a
+  session connection) is not guessed at.
+
   Only hosts that reported their capabilities are compared; an older agent that did not is not
   guessed at. `check/1` is pure and returns findings in the shape of `Svmm.ClusterCheck`;
   `join/2` is the question "may this host enter this cluster?".
@@ -26,6 +32,8 @@ defmodule Svmm.ClusterCompat do
 
   # {subject, severity, value of a host}. A value of `:unknown` leaves the host out of the
   # comparison of that attribute.
+  @vhostmd_subject "vhostmd (host metrics for SAP)"
+
   @attributes [
     {"guest architectures", :error, :guest_architectures},
     {"hypervisor", :error, :hypervisor_type},
@@ -42,7 +50,7 @@ defmodule Svmm.ClusterCompat do
     {"shared directories (virtiofs)", :error, {:gate, :shared_directories}},
     {"disk image formats", :error, :image_formats},
     {"helper tools", :error, :available_tools},
-    {"vhostmd (host metrics for SAP)", :warning, :vhostmd},
+    {@vhostmd_subject, :warning, :vhostmd},
     {"CPU model", :warning, :cpu_model},
     {"CPU generation", :warning, :cpu_generation},
     {"hypervisor version", :warning, :hypervisor_version},
@@ -54,9 +62,33 @@ defmodule Svmm.ClusterCompat do
   def check(hosts) do
     hosts = Enum.filter(hosts, &reported?/1)
 
-    for {subject, severity, attr} <- @attributes,
-        finding = compare(hosts, subject, severity, attr),
-        do: finding
+    differences =
+      for {subject, severity, attr} <- @attributes,
+          finding = compare(hosts, subject, severity, attr),
+          do: finding
+
+    Enum.flat_map(hosts, &requirements/1) ++ differences
+  end
+
+  # What every host of a cluster must have, whatever the other hosts have.
+  defp requirements(host) do
+    case Svmm.Vhostmd.status(host) do
+      {:not_ready, _reason, text} ->
+        [
+          %{
+            severity: :error,
+            kind: :host_requirement,
+            subject: @vhostmd_subject,
+            message:
+              "#{name(host)} cannot serve host metrics: #{text} A cluster needs vhostmd " <>
+                "working on every host (SAP requires it).",
+            hosts: [host.uuid]
+          }
+        ]
+
+      _ ->
+        []
+    end
   end
 
   @doc """
@@ -68,7 +100,10 @@ defmodule Svmm.ClusterCompat do
   def join(host, members) do
     members = Enum.reject(members, &(&1.uuid == host.uuid))
 
-    case members |> Kernel.++([host]) |> check() |> Enum.filter(&blocking?(&1, host, members)) do
+    differences =
+      members |> Kernel.++([host]) |> check() |> Enum.filter(&blocking?(&1, host, members))
+
+    case requirements(host) ++ Enum.reject(differences, &(&1.kind == :host_requirement)) do
       [] -> :ok
       findings -> {:error, findings}
     end

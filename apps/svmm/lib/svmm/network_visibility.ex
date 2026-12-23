@@ -17,11 +17,20 @@ defmodule Svmm.NetworkVisibility do
           state: atom()
         }
 
+  # What a host has of a network: its own copy of the definition, with the addresses that show
+  # how it is reached. `address` is the network's address on that host (the bridge address, for
+  # example `192.168.122.1/24`), `bridge_ips` the IPv4 addresses the host has on that bridge and
+  # `uplink_ips` the IPv4 addresses of its physical interfaces (how the hosts reach each other).
   @type host_presence :: %{
           host_uuid: String.t(),
           hostname: String.t(),
+          agent_id: String.t(),
           active?: boolean(),
-          bridge: String.t()
+          bridge: String.t(),
+          address: String.t() | nil,
+          forward_mode: String.t() | nil,
+          bridge_ips: [String.t()],
+          uplink_ips: [String.t()]
         }
 
   @type fabric :: %{
@@ -29,9 +38,25 @@ defmodule Svmm.NetworkVisibility do
           bridge: String.t(),
           forward_mode: String.t() | nil,
           subnet: String.t() | nil,
+          spans_hosts?: boolean(),
+          local_copies?: boolean(),
           hosts: [host_presence()],
           vms: [vm_endpoint()]
         }
+
+  @type host_overview :: %{
+          uuid: String.t(),
+          hostname: String.t(),
+          alive?: boolean(),
+          uplink_ips: [String.t()],
+          connections: [%{agent_id: String.t(), manage?: boolean(), networks: [map()]}]
+        }
+
+  # A network of these modes is attached to a host bridge or a physical interface, so its guests
+  # sit on the physical network and hosts can reach each other through it. Every other mode (NAT,
+  # routed, isolated) is private to the host: the same name and subnet on two hosts are two
+  # separate networks, and their guests do not reach each other.
+  @spanning_modes ["bridge", "direct"]
 
   @doc """
   Returns a list of all known network fabrics across all clusters and hosts,
@@ -48,23 +73,31 @@ defmodule Svmm.NetworkVisibility do
           conn <- host.connections,
           conn.connection_type == :system and conn.resources != nil,
           net <- conn.resources.networks do
-        {host, net}
+        {host, conn.agent_id, net}
       end
 
     grouped_by_net_name =
-      Enum.group_by(all_host_nets, fn {_host, net} -> net.name end)
+      Enum.group_by(all_host_nets, fn {_host, _agent, net} -> net.name end)
 
     # For each network name, find attached VMs
     for {name, host_net_pairs} <- grouped_by_net_name do
-      first_net = elem(hd(host_net_pairs), 1)
+      first_net = elem(hd(host_net_pairs), 2)
 
       host_presences =
-        Enum.map(host_net_pairs, fn {host, net} ->
+        Enum.map(host_net_pairs, fn {host, conn_agent, net} ->
+          interfaces = host_interfaces(host)
+
           %{
             host_uuid: host.uuid,
             hostname: host.hostname || host.uuid,
+            agent_id: conn_agent,
             active?: net.active,
-            bridge: net.bridge
+            bridge: net.bridge,
+            address: blank_to_nil(net.address),
+            forward_mode: blank_to_nil(net.forward_mode),
+            bridge_ips:
+              ipv4(interfaces, &(&1.name == net.bridge and net.bridge not in [nil, ""])),
+            uplink_ips: ipv4(interfaces, &physical_up?/1)
           }
         end)
 
@@ -92,12 +125,65 @@ defmodule Svmm.NetworkVisibility do
         bridge: first_net.bridge,
         forward_mode: first_net.forward_mode,
         subnet: first_net.address,
+        spans_hosts?: first_net.forward_mode in @spanning_modes,
+        local_copies?:
+          length(host_presences) > 1 and first_net.forward_mode not in @spanning_modes,
         hosts: host_presences,
         vms: attached_vms
       }
     end
     |> Enum.sort_by(&String.downcase(&1.name))
   end
+
+  @doc """
+  The hosts the principal sees, each with the IPv4 addresses of its physical interfaces and the
+  virtual networks of its system connections (a connection with `manage?: true` is up, with
+  libvirt working, so networks can be created and changed through it). A host with no network
+  yet is listed too, so one can be created on it.
+  """
+  @spec hosts(map() | nil, DateTime.t()) :: [host_overview()]
+  def hosts(principal, now \\ DateTime.utc_now()) do
+    Inventory.list_hosts(now)
+    |> filter_hosts_by_principal(principal)
+    |> Enum.map(fn host ->
+      %{
+        uuid: host.uuid,
+        hostname: host.hostname || host.uuid,
+        alive?: host.alive?,
+        uplink_ips: ipv4(host_interfaces(host), &physical_up?/1),
+        connections:
+          for conn <- host.connections, conn.connection_type == :system do
+            %{
+              agent_id: conn.agent_id,
+              manage?: conn.alive? and conn.libvirt_status == :ok,
+              networks: if(conn.resources, do: conn.resources.networks, else: [])
+            }
+          end
+      }
+    end)
+    |> Enum.sort_by(&String.downcase(&1.hostname))
+  end
+
+  defp host_interfaces(host) do
+    for conn <- host.connections,
+        conn.resources != nil,
+        i <- Map.get(conn.resources, :interfaces, []),
+        do: i
+  end
+
+  defp physical_up?(i),
+    do: to_string(Map.get(i, :kind)) == "physical" and Map.get(i, :link_up) == true
+
+  defp ipv4(interfaces, keep?) do
+    interfaces
+    |> Enum.filter(keep?)
+    |> Enum.flat_map(&(Map.get(&1, :addresses) || []))
+    |> Enum.reject(&String.contains?(&1, ":"))
+    |> Enum.uniq()
+  end
+
+  defp blank_to_nil(v) when v in [nil, ""], do: nil
+  defp blank_to_nil(v), do: v
 
   defp matches_network?(%{type: "network", source: source}, name, _bridge), do: source == name
 

@@ -11,6 +11,8 @@ defmodule SvmmWeb.ClusterLive.Show do
   alias SvmmWeb.Format
   alias SvmmWeb.ListFilters
 
+  alias Svmm.Agents.Commands
+
   @impl true
   def mount(%{"id" => id}, _session, socket) do
     case Inventory.get_cluster(id) do
@@ -18,6 +20,7 @@ defmodule SvmmWeb.ClusterLive.Show do
         if Policy.sees_cluster?(socket.assigns.principal, id) do
           {:ok,
            socket
+           |> subscribe_to_commands()
            |> assign(cluster: cluster, page_title: cluster.name)
            |> assign(:operate?, Policy.allowed?(socket.assigns.principal, :operate))
            |> assign(:admin?, Policy.allowed?(socket.assigns.principal, :admin))
@@ -31,6 +34,11 @@ defmodule SvmmWeb.ClusterLive.Show do
     end
   end
 
+  defp subscribe_to_commands(socket) do
+    if connected?(socket), do: Phoenix.PubSub.subscribe(Svmm.PubSub, Commands.topic())
+    socket
+  end
+
   defp not_found(socket) do
     socket
     |> put_flash(:error, "That cluster does not exist.")
@@ -39,6 +47,23 @@ defmodule SvmmWeb.ClusterLive.Show do
 
   @impl true
   def handle_info(:reload, socket), do: {:noreply, load(socket)}
+
+  # What the agent answered to a volume command sent from this page (the download).
+  def handle_info(
+        {:command_updated, %{action: :change_volume, status: status} = record},
+        socket
+      )
+      when status != :pending do
+    if Enum.any?(socket.assigns.members, fn m ->
+         Enum.any?(m.host.connections, &(&1.agent_id == record.agent_id))
+       end) do
+      {:noreply, download_flash(socket, record)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_info(_other, socket), do: {:noreply, socket}
 
   @impl true
   def handle_event("move_to_default", %{"uuid" => uuid}, socket) do
@@ -58,6 +83,18 @@ defmodule SvmmWeb.ClusterLive.Show do
         # Without a Default cluster (switched off) the host becomes unassigned.
         :ok = Inventory.assign_host(uuid, Svmm.Topology.ensure_default_cluster())
         {:noreply, socket |> put_flash(:info, "Host moved to the Default cluster.") |> load()}
+    end
+  end
+
+  # Admin only: the agent fetches from the network. The target (a shared pool, or a pool of one
+  # host) is looked up again here, and the host that does the work is the one the server chooses.
+  def handle_event("image_download", %{"image" => i}, socket) do
+    target = Enum.find(download_targets(socket), &(&1.id == i["target"]))
+
+    if socket.assigns.admin? and target != nil do
+      {:noreply, start_download(socket, target, i)}
+    else
+      {:noreply, put_flash(socket, :error, "That storage pool cannot take a download.")}
     end
   end
 
@@ -88,8 +125,78 @@ defmodule SvmmWeb.ClusterLive.Show do
         |> Enum.map(&member(&1, vms)),
       vm_total: length(vms),
       resources: Svmm.ClusterResources.for_cluster(id),
+      download_targets: Svmm.ClusterResources.download_targets(id),
       host_names: host_names(hosts)
     )
+  end
+
+  defp start_download(socket, target, image) do
+    case SvmmScheduler.submit(:change_volume, download_params(target, image)) do
+      {:ok, _} ->
+        put_flash(socket, :info, "Download sent to #{target.host} (pool #{target.pool}).")
+
+      {:error, reason} ->
+        put_flash(socket, :error, submit_error(reason, target))
+    end
+  end
+
+  defp download_params(target, image) do
+    text = fn key -> image |> Map.get(key, "") |> String.trim() end
+
+    %{
+      agent_id: target.agent_id,
+      op: :download,
+      pool: target.pool,
+      name: text.("name"),
+      format: text.("format"),
+      url: text.("url"),
+      sha256: text.("sha256"),
+      max_bytes: 0
+    }
+  end
+
+  defp submit_error({:conflict, message}, _target), do: message
+
+  defp submit_error(:invalid_params, _target),
+    do: "The request is not valid: check the name, the address and the SHA-256."
+
+  defp submit_error(reason, target) when reason in [:not_connected, :no_transport],
+    do: "The agent of #{target.host} is not connected."
+
+  defp submit_error(reason, _target), do: "The request was not sent (#{inspect(reason)})."
+
+  defp download_targets(socket),
+    do: Svmm.ClusterResources.download_targets(socket.assigns.cluster.id)
+
+  defp download_flash(socket, %{status: :ok}), do: put_flash(socket, :info, "Volume updated.")
+
+  defp download_flash(socket, %{status: :timeout}),
+    do: put_flash(socket, :error, "Volumes: the agent did not answer in time.")
+
+  defp download_flash(socket, %{result: result}) do
+    code = result |> Map.get(:error_code) |> to_string() |> String.replace("_", " ")
+    message = Map.get(result, :message)
+
+    text =
+      cond do
+        message in [nil, ""] -> code
+        code == "" -> message
+        true -> "#{code}: #{message}"
+      end
+
+    put_flash(socket, :error, "Volumes: " <> text)
+  end
+
+  defp download_flash(socket, _record),
+    do: put_flash(socket, :error, "Volumes: the command failed.")
+
+  defp target_label(t) do
+    where =
+      if t.shared?,
+        do: "shared by #{Enum.join(t.hosts, ", ")}; the download runs on #{t.host}",
+        else: "local to #{t.host}"
+
+    "#{t.pool} (#{t.type}, #{where}, #{Format.bytes(t.free_bytes)} free)"
   end
 
   # A host of the cluster with the VMs on it: how many, and how many SVMM manages.
@@ -412,6 +519,92 @@ defmodule SvmmWeb.ClusterLive.Show do
             </tbody>
           </table>
         </div>
+
+        <details
+          :if={@admin? and @download_targets != []}
+          id="cluster-image-download"
+          class="mt-3 rounded-xl border border-base-300 p-3"
+        >
+          <summary class="cursor-pointer text-sm font-medium">Download an ISO or an image</summary>
+          <p class="mt-2 text-xs text-base-content/60">
+            A shared pool (NFS) is listed once: every host that mounts it sees the file, so one connected
+            host fetches it. A local pool is listed under its host. The host fetches the file itself
+            (https only, never from a private address), checks its SHA-256 and that it really is the
+            format you say, and refuses a qcow2 that points to other files.
+          </p>
+          <form
+            id="cluster-image-download-form"
+            phx-submit="image_download"
+            class="mt-3 grid gap-x-4 gap-y-2 sm:grid-cols-2"
+          >
+            <label class="text-sm sm:col-span-2">
+              Store it in
+              <select
+                name="image[target]"
+                id="cluster-image-download-target"
+                class="mt-1 block w-full rounded-md border border-base-300 bg-base-100 px-2 py-1"
+              >
+                <option :for={t <- @download_targets} value={t.id}>{target_label(t)}</option>
+              </select>
+            </label>
+            <label class="text-sm">
+              Kind of file
+              <select
+                name="image[format]"
+                id="cluster-image-download-format"
+                class="mt-1 block w-full rounded-md border border-base-300 bg-base-100 px-2 py-1"
+              >
+                <option value="iso">ISO (CD/DVD image)</option>
+                <option value="qcow2">qcow2 disk image</option>
+                <option value="raw">raw disk image</option>
+              </select>
+            </label>
+            <label class="text-sm">
+              Name of the volume
+              <input
+                type="text"
+                name="image[name]"
+                id="cluster-image-download-name"
+                required
+                autocomplete="off"
+                placeholder="debian-13.iso"
+                class="mt-1 block w-full rounded-md border border-base-300 bg-base-100 px-2 py-1"
+              />
+            </label>
+            <label class="text-sm sm:col-span-2">
+              Address (https)
+              <input
+                type="url"
+                name="image[url]"
+                id="cluster-image-download-url"
+                required
+                placeholder="https://mirror.example.org/debian-13.iso"
+                class="mt-1 block w-full rounded-md border border-base-300 bg-base-100 px-2 py-1"
+              />
+            </label>
+            <label class="text-sm sm:col-span-2">
+              SHA-256 (required)
+              <input
+                type="text"
+                name="image[sha256]"
+                id="cluster-image-download-sha256"
+                required
+                autocomplete="off"
+                pattern="[0-9a-fA-F]{64}"
+                class="mt-1 block w-full rounded-md border border-base-300 bg-base-100 px-2 py-1 font-mono text-xs"
+              />
+            </label>
+            <div class="sm:col-span-2">
+              <button
+                type="submit"
+                id="cluster-image-download-submit"
+                class="rounded-md border border-primary bg-primary px-3 py-1 text-sm text-primary-content"
+              >
+                Download
+              </button>
+            </div>
+          </form>
+        </details>
       </section>
     </Layouts.app>
     """
