@@ -103,6 +103,30 @@ defmodule SvmmWeb.VmNewLiveTest do
     assert has_element?(view, "#tuning[phx-mounted]")
   end
 
+  test "the storage pool of a new disk is a list of the pools the hosts have",
+       %{conn: conn} = ctx do
+    Ingress.handle(%Event{
+      kind: :host_resources,
+      agent_id: ctx.agent,
+      received_at: DateTime.utc_now(),
+      payload: %{
+        networks: [],
+        devices: [],
+        interfaces: [],
+        pools: [
+          %{name: "fast", type: "dir", active: true, path: "/fast"},
+          %{name: "off", type: "dir", active: false, path: "/off"}
+        ]
+      }
+    })
+
+    {:ok, view, _} = live(conn, ~p"/vms/new")
+    assert has_element?(view, "select#vm_pool option[value='']")
+    assert has_element?(view, "select#vm_pool option[value=fast]")
+    # An inactive pool cannot take a disk.
+    refute has_element?(view, "select#vm_pool option[value=off]")
+  end
+
   defp report_progress(id, agent, attrs) do
     Svmm.Agents.Ingress.handle(%Svmm.Agents.Event{
       kind: :command_progress,

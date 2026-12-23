@@ -17,6 +17,8 @@ defmodule SvmmWeb.Permissions do
   @pages %{
     SvmmWeb.OverviewLive => :read,
     SvmmWeb.ServerLive => :admin,
+    SvmmWeb.SecurityLive => :admin,
+    SvmmWeb.AboutLive => :view,
     SvmmWeb.AccountLive.Tokens => :view,
     SvmmWeb.AccountLive.Password => :view,
     SvmmWeb.UserLive.Index => :admin,
@@ -37,6 +39,7 @@ defmodule SvmmWeb.Permissions do
     SvmmWeb.HostLive.Index => :all,
     SvmmWeb.NetworkLive.Index => :all,
     SvmmWeb.StorageLive.Index => :all,
+    SvmmWeb.SecurityLive => ~w(filter refresh),
     SvmmWeb.VmLive.Show => ~w(open_console close_console console_ended),
     SvmmWeb.VmLive.Console => :all,
     SvmmWeb.AccountLive.Tokens => :all,
@@ -44,10 +47,12 @@ defmodule SvmmWeb.Permissions do
   }
 
   @admin_events %{
-    SvmmWeb.ClusterLive.Show => ~w(move_to_default),
+    SvmmWeb.ClusterLive.Show => ~w(move_to_default image_download),
     SvmmWeb.ClusterLive.Index => ~w(create edit cancel_edit rename delete),
+    # Hand-written domain XML can attach host disks and directories to a VM.
+    SvmmWeb.VmLive.Show => ~w(save_xml),
     SvmmWeb.HostLive.Show =>
-      ~w(assign image_download fencing_save fencing_remove fencing_status fencing_power),
+      ~w(assign image_download create_pool fencing_save fencing_remove fencing_status fencing_power),
     SvmmWeb.UserLive.Index => :all
   }
 
@@ -75,19 +80,21 @@ defmodule SvmmWeb.Permissions do
   end
 
   @doc "The permission an event needs."
-  @spec event_permission(module(), String.t()) :: atom()
-  def event_permission(view, event) do
+  @spec event_permission(module(), String.t(), map()) :: atom()
+  def event_permission(view, event, params \\ %{}) do
     cond do
       listed?(@admin_events, view, event) -> :admin
+      # A storage pool, with the files in it, is deleted by an administrator.
+      view == SvmmWeb.HostLive.Show and event == "pool" and params["op"] == "delete" -> :admin
       listed?(@open_events, view, event) -> Map.fetch!(@pages, view)
       true -> :operate
     end
   end
 
   @doc "Whether the principal may send `event` on `view`."
-  @spec event_allowed?(Policy.principal(), module(), String.t()) :: boolean()
-  def event_allowed?(principal, view, event),
-    do: Policy.allowed?(principal, event_permission(view, event))
+  @spec event_allowed?(Policy.principal(), module(), String.t(), map()) :: boolean()
+  def event_allowed?(principal, view, event, params \\ %{}),
+    do: Policy.allowed?(principal, event_permission(view, event, params))
 
   @doc "Whether the event is recorded in the audit trail."
   @spec audited?(module(), String.t()) :: boolean()

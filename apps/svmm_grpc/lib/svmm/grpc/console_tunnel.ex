@@ -14,14 +14,26 @@ defmodule Svmm.Grpc.ConsoleTunnel do
 
   # An agent that connects and says nothing is not holding a slot forever.
   @hello_timeout_ms 10_000
+  @ack_timeout_ms 60_000
 
   @spec run(Enumerable.t(), GRPC.Server.Stream.t()) :: :ok
   def run(req_enum, stream) do
     handler = self()
 
+    # One frame at a time: the reader waits until it was handled, so a fast sender cannot grow
+    # this process's mailbox.
     reader =
       Task.async(fn ->
-        Enum.each(req_enum, &send(handler, {:frame, &1}))
+        Enum.each(req_enum, fn frame ->
+          send(handler, {:frame, frame, self()})
+
+          receive do
+            :ack -> :ok
+          after
+            @ack_timeout_ms -> exit(:no_ack)
+          end
+        end)
+
         send(handler, :client_finished)
       end)
 
@@ -42,13 +54,15 @@ defmodule Svmm.Grpc.ConsoleTunnel do
 
   defp hello do
     receive do
-      {:frame, %ConsoleFrame{session_key: key}} when key != "" ->
+      {:frame, %ConsoleFrame{session_key: key}, reader} when key != "" ->
+        send(reader, :ack)
+
         case Console.attach_agent(key, self()) do
           {:ok, id} -> {:ok, id}
           {:error, _} -> :error
         end
 
-      {:frame, _other} ->
+      {:frame, _other, _reader} ->
         :error
 
       :client_finished ->
@@ -60,10 +74,11 @@ defmodule Svmm.Grpc.ConsoleTunnel do
 
   defp relay(id, stream) do
     receive do
-      {:frame, %ConsoleFrame{data: data}} ->
+      {:frame, %ConsoleFrame{data: data}, reader} ->
         # The browser may not have attached yet: the VNC server speaks first, so
         # those first bytes are dropped by send_to and noVNC asks again.
         if data != "", do: Console.send_to(id, :agent, data)
+        send(reader, :ack)
         relay(id, stream)
 
       {:console_data, ^id, data} ->

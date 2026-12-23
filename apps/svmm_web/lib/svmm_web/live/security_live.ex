@@ -1,0 +1,216 @@
+defmodule SvmmWeb.SecurityLive do
+  @moduledoc """
+  The security log, for administrators: what was refused and who did what (the audit trail,
+  `Svmm.Audit`), and the agents that were refused a host.
+
+  An agent's certificate belongs to the host UUID it first registered. The same certificate
+  on a host with another UUID, or a new certificate claiming the UUID of a host that belongs to
+  another agent, is not believed: nothing is taken from it and it is listed here, with a button
+  for an administrator to say that it really is the same host (a reinstall, a second agent).
+  """
+  use SvmmWeb, :live_view
+
+  alias Svmm.{Audit, Topology}
+
+  @limit 200
+
+  @filters %{
+    "security" => [action: "agent."],
+    "denied" => [outcome: :denied],
+    "all" => []
+  }
+
+  @impl true
+  def mount(_params, _session, socket) do
+    {:ok, socket |> assign(:page_title, "Security log") |> assign(:filter, "security") |> load()}
+  end
+
+  @impl true
+  def handle_event("filter", %{"filter" => filter}, socket) when is_map_key(@filters, filter),
+    do: {:noreply, socket |> assign(:filter, filter) |> load()}
+
+  def handle_event("refresh", _params, socket), do: {:noreply, load(socket)}
+
+  # An administrator says the refused agent is the host it claims to be.
+  def handle_event("allow", %{"agent" => agent, "host" => host}, socket) do
+    refused =
+      Enum.find(socket.assigns.refused, &(&1.agent_id == agent and &1.refused_uuid == host))
+
+    with %{} <- refused,
+         :ok <- Topology.bind(agent, host) do
+      Audit.record(%{
+        actor: socket.assigns.current_user.username,
+        via: :session,
+        action: "agent.host_allowed",
+        target: host,
+        outcome: :ok,
+        detail: %{agent_id: agent}
+      })
+
+      {:noreply,
+       socket
+       |> put_flash(:info, "#{agent} may now be the host #{host}: it registers again on its own.")
+       |> load()}
+    else
+      _ -> {:noreply, put_flash(socket, :error, "That agent is not waiting for a decision.")}
+    end
+  end
+
+  @impl true
+  def handle_info(:reload, socket), do: {:noreply, load(socket)}
+
+  def handle_info(_other, socket), do: {:noreply, socket}
+
+  defp load(socket) do
+    opts = Map.fetch!(@filters, socket.assigns.filter)
+
+    socket
+    |> assign(:entries, Audit.list([limit: @limit] ++ opts))
+    |> assign(:refused, Enum.filter(Topology.list_connections(), &is_binary(&1[:refused_uuid])))
+  end
+
+  defp limit, do: @limit
+
+  defp at(%DateTime{} = at), do: Calendar.strftime(at, "%Y-%m-%d %H:%M:%S")
+  defp at(_), do: ""
+
+  defp detail(map) when map_size(map) == 0, do: ""
+  defp detail(map), do: Enum.map_join(map, ", ", fn {k, v} -> "#{k}: #{inspect_value(v)}" end)
+
+  defp inspect_value(v) when is_binary(v), do: v
+  defp inspect_value(v), do: inspect(v)
+
+  # Why the agent is waiting: its certificate was seen with another host, or it took a host.
+  defp reason(%{host_uuid: nil, refused_uuid: uuid}),
+    do: "claims the host #{uuid}, which belongs to another agent"
+
+  defp reason(%{host_uuid: bound, refused_uuid: uuid}),
+    do: "its certificate belongs to the host #{bound}, but it now says #{uuid}"
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <Layouts.app flash={@flash} current_user={@current_user} active={:security}>
+      <.page_header
+        title="Security log"
+        subtitle="What was refused, who did what, and the agents that wait for an administrator."
+      >
+        <:actions>
+          <button
+            type="button"
+            id="refresh-log"
+            phx-click="refresh"
+            class="rounded-md border border-base-300 px-3 py-1.5 text-sm hover:bg-base-200"
+          >
+            Refresh
+          </button>
+        </:actions>
+      </.page_header>
+
+      <section class="mb-8" aria-labelledby="refused-title" id="refused-agents">
+        <h2
+          id="refused-title"
+          class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60"
+        >
+          Agents waiting for a decision
+        </h2>
+        <p :if={@refused == []} class="text-sm text-base-content/60" id="refused-empty">
+          None: every agent is the host it first said it was.
+        </p>
+        <div :if={@refused != []} class="overflow-x-auto rounded-xl border border-warning/50">
+          <table class="w-full text-sm">
+            <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/60">
+              <tr>
+                <th class="px-4 py-2">Agent (certificate)</th>
+                <th class="px-4 py-2">What happened</th>
+                <th class="px-4 py-2"></th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-base-300">
+              <tr :for={c <- @refused} id={"refused-#{c.agent_id}"}>
+                <td class="px-4 py-2 font-mono text-xs">{c.agent_id}</td>
+                <td class="px-4 py-2">{reason(c)}</td>
+                <td class="px-4 py-2 text-right">
+                  <button
+                    type="button"
+                    id={"allow-#{c.agent_id}"}
+                    phx-click="allow"
+                    phx-value-agent={c.agent_id}
+                    phx-value-host={c.refused_uuid}
+                    data-confirm={"Is #{c.agent_id} really the host #{c.refused_uuid}? Only say yes if you know why it changed."}
+                    class="rounded-md border border-base-300 px-3 py-1 hover:bg-base-200"
+                  >
+                    Allow
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <nav class="mb-3 flex gap-2 text-sm" aria-label="Filter">
+        <button
+          :for={
+            {key, label} <- [{"security", "Agents"}, {"denied", "Refused"}, {"all", "Everything"}]
+          }
+          type="button"
+          id={"filter-#{key}"}
+          phx-click="filter"
+          phx-value-filter={key}
+          aria-pressed={to_string(@filter == key)}
+          class={[
+            "rounded-md border px-3 py-1",
+            (@filter == key && "border-primary bg-primary/10") || "border-base-300 hover:bg-base-200"
+          ]}
+        >
+          {label}
+        </button>
+      </nav>
+
+      <div class="overflow-x-auto rounded-xl border border-base-300">
+        <table class="w-full text-sm" id="audit-log">
+          <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/60">
+            <tr>
+              <th class="px-4 py-2">Time (UTC)</th>
+              <th class="px-4 py-2">Who</th>
+              <th class="px-4 py-2">Action</th>
+              <th class="px-4 py-2">Target</th>
+              <th class="px-4 py-2">Outcome</th>
+              <th class="px-4 py-2">Details</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-base-300">
+            <tr :if={@entries == []}>
+              <td colspan="6" class="px-4 py-6 text-center text-base-content/60" id="audit-empty">
+                Nothing recorded for this filter.
+              </td>
+            </tr>
+            <tr :for={{e, i} <- Enum.with_index(@entries)} id={"audit-#{i}"}>
+              <td class="whitespace-nowrap px-4 py-2 font-mono text-xs">{at(e.at)}</td>
+              <td class="px-4 py-2">{e.actor || "-"}</td>
+              <td class="px-4 py-2 font-mono text-xs">{e.action}</td>
+              <td class="px-4 py-2 font-mono text-xs">{e.target || "-"}</td>
+              <td class={[
+                "px-4 py-2",
+                e.outcome == :denied && "font-medium text-error",
+                e.outcome == :error && "text-warning"
+              ]}>
+                {e.outcome}
+              </td>
+              <td class="px-4 py-2 text-xs text-base-content/70">{detail(e.detail)}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="mt-2 text-xs text-base-content/50">
+        The newest {limit()} entries. The log is kept for {Application.get_env(
+          :svmm,
+          :audit_retention_days,
+          180
+        )} days.
+      </p>
+    </Layouts.app>
+    """
+  end
+end

@@ -175,7 +175,7 @@ defmodule SvmmWeb.HostLive.Index do
                     <li :for={conn <- host.connections} id={"#{dom_id}-conn-#{conn.agent_id}"}>
                       <span class="font-mono">{conn.agent_id}</span>
                       <span class="text-base-content/60">
-                        {conn.connection_type}{if conn.user not in [nil, ""], do: " (#{conn.user})"} · agent {Format.agent_version(
+                        {conn.connection_type}{if conn.user not in [nil, ""], do: " (#{conn.user})"} · agent {Format.agent_version_note(
                           conn.agent_version
                         )} · libvirt {conn.libvirt_status} · seen {Format.ago(
                           conn.last_seen,
@@ -219,7 +219,7 @@ defmodule SvmmWeb.HostLive.Index do
                 <td class="px-4 py-2 font-mono text-xs">
                   {conn.agent_id}
                   <div class="text-base-content/50" title="Agent version">
-                    agent {Format.agent_version(conn.agent_version)}
+                    agent {Format.agent_version_note(conn.agent_version)}
                   </div>
                 </td>
                 <td class="px-4 py-2"><.alive_badge alive={conn.alive?} goodbye={conn.goodbye} /></td>

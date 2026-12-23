@@ -95,6 +95,55 @@ defmodule SvmmWeb.NetworkTabLiveTest do
     host("agent-b", "host-b", "svmmb", "10.144.74.72/22", [net("default", extra)])
   end
 
+  defp add_vm(agent, uuid, name, mac) do
+    xml =
+      ~s(<domain type="kvm"><name>#{name}</name><devices>) <>
+        ~s(<interface type="network"><source network="default"/><mac address="#{mac}"/></interface>) <>
+        ~s(</devices></domain>)
+
+    Ingress.handle(%Event{
+      kind: :vm,
+      agent_id: agent,
+      received_at: DateTime.utc_now(),
+      payload: %{
+        change: :added,
+        uuid: uuid,
+        name: name,
+        state: :running,
+        vcpus: 1,
+        memory_bytes: 1024,
+        xml: xml
+      }
+    })
+  end
+
+  describe "Trace Reachability" do
+    test "a VM does not reach the VMs of other hosts in a private (NAT) network", %{conn: conn} do
+      two_hosts(%{active: true})
+      add_vm("agent-a", "vm-a1", "on-a-1", "52:54:00:00:0a:01")
+      add_vm("agent-a", "vm-a2", "on-a-2", "52:54:00:00:0a:02")
+      add_vm("agent-b", "vm-b1", "on-b-1", "52:54:00:00:0b:01")
+
+      {:ok, view, _} = live(conn, ~p"/networks")
+      render_hook(view, "select_vm", %{"uuid" => "vm-a1"})
+
+      # The VM of the same host shares the network; the one on the other host has its own copy.
+      assert has_element?(view, "#vm-vm-a2[data-highlighted=true]")
+      refute has_element?(view, "#vm-vm-b1[data-highlighted=true]")
+    end
+
+    test "in a network that reaches the physical network VMs of other hosts are reachable",
+         %{conn: conn} do
+      two_hosts(%{active: true, forward_mode: "bridge", bridge: "br0"})
+      add_vm("agent-a", "vm-a1", "on-a-1", "52:54:00:00:0a:01")
+      add_vm("agent-b", "vm-b1", "on-b-1", "52:54:00:00:0b:01")
+
+      {:ok, view, _} = live(conn, ~p"/networks")
+      render_hook(view, "select_vm", %{"uuid" => "vm-a1"})
+      assert has_element?(view, "#vm-vm-b1[data-highlighted=true]")
+    end
+  end
+
   describe "the virtual networks view" do
     test "lists the networks of every host and says whether autostart is on", %{conn: conn} do
       host("agent-a", "host-a", "svmma", "10.144.74.75/22", [net("default")])
@@ -152,6 +201,15 @@ defmodule SvmmWeb.NetworkTabLiveTest do
       assert_receive {:sent, "agent-a", %{action: :create_network, params: params}}
       assert %{name: "lab", mode: :isolated, autostart: true, start: true} = params
       refute_received {:sent, "agent-b", _}
+    end
+
+    test "the host list of the form names the connection, not only the host", %{conn: conn} do
+      two_hosts()
+      {:ok, view, _} = live(conn, ~p"/networks")
+      view |> element("#view-toggle-networks") |> render_click()
+
+      assert has_element?(view, "#network-create-form option[value=agent-a]", "(agent-a)")
+      assert has_element?(view, "#network-create-form option[value=agent-b]", "(agent-b)")
     end
 
     test "a host that is not an option in the form cannot be addressed", %{conn: conn} do

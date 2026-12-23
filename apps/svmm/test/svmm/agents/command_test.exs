@@ -96,6 +96,35 @@ defmodule Svmm.Agents.CommandTest do
     end
   end
 
+  test "change_vm_settings takes the boot order of single devices" do
+    order = ["cdrom:sda", "interface:52:54:00:aa:bb:cc", "disk:vda"]
+
+    assert {:ok, %{params: %{device_boot_order: ^order}}} =
+             Command.build("c1", :change_vm_settings, %{vm_uuid: "u", device_boot_order: order})
+
+    for bad <- [
+          [],
+          ["vda"],
+          ["usb:1"],
+          ["disk:"],
+          ["disk:vda", "disk:vda"],
+          ["disk:a b"],
+          "disk:vda",
+          Enum.map(1..33, &"disk:vd#{&1}")
+        ] do
+      assert {:error, _} =
+               Command.build("c2", :change_vm_settings, %{vm_uuid: "u", device_boot_order: bad})
+    end
+
+    # libvirt does not allow both kinds of order.
+    assert {:error, _} =
+             Command.build("c3", :change_vm_settings, %{
+               vm_uuid: "u",
+               boot_order: ["hd"],
+               device_boot_order: ["disk:vda"]
+             })
+  end
+
   test "change_vm_settings takes a whole tuning, empty to remove it" do
     alias Svmm.Agents.VmTuning
 

@@ -13,7 +13,7 @@
 %{!?_distconfdir:%global _distconfdir %{_prefix}/etc}
 
 Name:           svmm
-Version:        0.7.0
+Version:        0.8.0
 Release:        0
 Summary:        Simple Virtual Machine Manager: control plane for libvirt hosts
 License:        Apache-2.0

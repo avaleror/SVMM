@@ -191,10 +191,11 @@ defmodule SvmmWeb.ClusterLive.Show do
     do: put_flash(socket, :error, "Volumes: the command failed.")
 
   defp target_label(t) do
+    # The agent id too: it is what the download is sent to, and a host name is only what it says.
     where =
       if t.shared?,
-        do: "shared by #{Enum.join(t.hosts, ", ")}; the download runs on #{t.host}",
-        else: "local to #{t.host}"
+        do: "shared by #{Enum.join(t.hosts, ", ")}; downloads on #{t.host} (#{t.agent_id})",
+        else: "local to #{t.host} (#{t.agent_id})"
 
     "#{t.pool} (#{t.type}, #{where}, #{Format.bytes(t.free_bytes)} free)"
   end
@@ -210,6 +211,14 @@ defmodule SvmmWeb.ClusterLive.Show do
       managed: Enum.count(own, &(&1.origin == :managed)),
       vhostmd: Svmm.Vhostmd.status(host)
     }
+  end
+
+  # The versions of the agents of a host, without repeats; one line per version.
+  defp agent_versions(host) do
+    case host.connections |> Enum.map(& &1.agent_version) |> Enum.uniq() do
+      [] -> [nil]
+      versions -> versions
+    end
   end
 
   defp vhostmd_text(:ready), do: "ready"
@@ -286,6 +295,7 @@ defmodule SvmmWeb.ClusterLive.Show do
               <tr>
                 <th class="px-4 py-2">Host</th>
                 <th class="px-4 py-2">State</th>
+                <th class="px-4 py-2">Agent</th>
                 <th class="px-4 py-2 text-right">VMs</th>
                 <th class="px-4 py-2 text-right">CPUs</th>
                 <th class="px-4 py-2 text-right">Memory</th>
@@ -304,6 +314,9 @@ defmodule SvmmWeb.ClusterLive.Show do
                 </td>
                 <td class="px-4 py-2">
                   <.alive_badge alive={m.host.alive?} goodbye={m.host.goodbye} />
+                </td>
+                <td class="px-4 py-2 text-xs" id={"cluster-host-agent-#{m.host.uuid}"}>
+                  <div :for={v <- agent_versions(m.host)}>{Format.agent_version_note(v)}</div>
                 </td>
                 <td class="px-4 py-2 text-right tabular-nums">
                   <.link

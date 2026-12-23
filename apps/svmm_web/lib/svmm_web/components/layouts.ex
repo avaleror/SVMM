@@ -18,8 +18,7 @@ defmodule SvmmWeb.Layouts do
     {:hosts, "Hosts", "/hosts", :read},
     {:vms, "VMs", "/vms", :view},
     {:networks, "Networks", "/networks", :read},
-    {:storage, "Storage", "/storage", :read},
-    {:users, "Users", "/admin/users", :admin}
+    {:storage, "Storage", "/storage", :read}
   ]
 
   @doc """
@@ -47,6 +46,24 @@ defmodule SvmmWeb.Layouts do
     <%= if !@tree do %>
       {@inner_content}
     <% end %>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :path, :string, required: true
+  attr :label, :string, required: true
+  attr :current, :boolean, default: false
+
+  defp menu_link(assigns) do
+    ~H"""
+    <.link
+      navigate={@path}
+      id={@id}
+      aria-current={@current && "page"}
+      class="rounded px-3 py-1.5 text-base-content/70 hover:bg-base-200"
+    >
+      {@label}
+    </.link>
     """
   end
 
@@ -81,6 +98,9 @@ defmodule SvmmWeb.Layouts do
     <header class="border-b border-base-300 bg-base-100">
       <div class="mx-auto flex max-w-7xl items-center gap-6 px-4 py-3 sm:px-6 lg:px-8">
         <.link navigate={~p"/"} class="text-base font-semibold tracking-tight">SVMM</.link>
+        <span id="server-version" class="-ml-4 text-xs text-base-content/50" title="Server version">
+          v{Svmm.Version.server()}
+        </span>
         <nav class="flex flex-1 items-center gap-1" aria-label="Main">
           <.link
             :for={{key, label, path} <- @nav}
@@ -96,46 +116,43 @@ defmodule SvmmWeb.Layouts do
             {label}
           </.link>
         </nav>
-        <div :if={@current_user} class="flex items-center gap-3 text-sm">
-          <span class="text-base-content/60" id="current-user">{@current_user.username}</span>
-          <.link
-            :if={@admin?}
-            navigate={~p"/server"}
-            id="nav-server"
-            aria-current={if @active == :server, do: "page"}
-            title="State of the SVMM control plane"
-            class={[
-              "rounded-md px-2 py-1 hover:bg-base-200",
-              (@active == :server && "bg-base-200 text-base-content") || "text-base-content/60"
-            ]}
+        <details :if={@current_user} id="account-menu" class="relative text-sm">
+          <summary
+            id="current-user"
+            class="cursor-pointer list-none rounded-md px-3 py-1.5 text-base-content/70 hover:bg-base-200"
+            title="Your account and the settings"
           >
-            Control Plane
-          </.link>
-          <.link
-            navigate={~p"/account/password"}
-            id="nav-password"
-            title="Change your password"
-            class="rounded-md px-2 py-1 text-base-content/60 hover:bg-base-200"
-          >
-            Password
-          </.link>
-          <.link
-            navigate={~p"/account/tokens"}
-            id="nav-tokens"
-            title="Tokens for the REST API"
-            class="rounded-md px-2 py-1 text-base-content/60 hover:bg-base-200"
-          >
-            API tokens
-          </.link>
-          <.link
-            href={~p"/logout"}
-            method="delete"
-            id="logout"
-            class="rounded-md px-2 py-1 text-base-content/60 hover:bg-base-200"
-          >
-            Log out
-          </.link>
-        </div>
+            {@current_user.username} <span aria-hidden="true">▾</span>
+          </summary>
+          <div class="absolute right-0 z-30 mt-1 flex w-52 flex-col rounded-md border border-base-300 bg-base-100 p-1 shadow-lg">
+            <.menu_link id="nav-password" path={~p"/account/password"} label="Password" />
+            <.menu_link id="nav-tokens" path={~p"/account/tokens"} label="API tokens" />
+            <.menu_link :if={@admin?} id="nav-users" path={~p"/admin/users"} label="Users" />
+            <.menu_link
+              :if={@admin?}
+              id="nav-server"
+              current={@active == :server}
+              path={~p"/server"}
+              label="Control Plane"
+            />
+            <.menu_link
+              :if={@admin?}
+              id="nav-security"
+              current={@active == :security}
+              path={~p"/admin/security"}
+              label="Security log"
+            />
+            <.menu_link id="nav-about" current={@active == :about} path={~p"/about"} label="About" />
+            <.link
+              href={~p"/logout"}
+              method="delete"
+              id="logout"
+              class="rounded px-3 py-1.5 text-base-content/70 hover:bg-base-200"
+            >
+              Log out
+            </.link>
+          </div>
+        </details>
         <.theme_toggle />
       </div>
     </header>

@@ -57,7 +57,10 @@ defmodule SvmmWeb.VmSettingsEditLiveTest do
     tuned = "set-tuned-#{n}"
     add_tuned_vm(agent, tuned)
 
-    {:ok, agent: agent, off: off, on: on, tuned: tuned}
+    devs = "set-devs-#{n}"
+    add_device_boot_vm(agent, devs)
+
+    {:ok, agent: agent, off: off, on: on, tuned: tuned, devs: devs}
   end
 
   defp add_vm(agent, uuid, name, state) do
@@ -73,6 +76,28 @@ defmodule SvmmWeb.VmSettingsEditLiveTest do
       <memory unit="KiB">1048576</memory><vcpu>2</vcpu>
       <os firmware="efi"><type arch="x86_64" machine="pc-q35-9.0">hvm</type><boot dev="hd"/></os>
       <devices></devices></domain>
+      """
+    })
+  end
+
+  # Its boot order is set on the devices (the CD-ROM first, then the disk), as virt-manager does.
+  defp add_device_boot_vm(agent, uuid) do
+    send_event(agent, :vm, %{
+      change: :added,
+      uuid: uuid,
+      name: "vm-devs",
+      state: :shutoff,
+      vcpus: 2,
+      memory_bytes: 1024,
+      xml: """
+      <domain type="kvm"><name>vm-devs</name><uuid>#{uuid}</uuid>
+      <memory unit="KiB">1048576</memory><vcpu>2</vcpu>
+      <os><type arch="x86_64" machine="pc-q35-9.0">hvm</type></os>
+      <devices>
+        <disk type="file" device="disk"><source file="/pool/a.qcow2"/><target dev="vda" bus="virtio"/></disk>
+        <disk type="file" device="cdrom"><source file="/iso/install.iso"/><target dev="sda" bus="sata"/><boot order="1"/></disk>
+        <interface type="network"><mac address="52:54:00:aa:bb:cc"/><source network="default"/></interface>
+      </devices></domain>
       """
     })
   end
@@ -119,6 +144,31 @@ defmodule SvmmWeb.VmSettingsEditLiveTest do
     assert has_element?(view, "#settings-vcpus[value='2']")
     assert has_element?(view, "#settings-firmware option[value=uefi][selected]")
     assert has_element?(view, "#settings-boot1 option[value=hd][selected]")
+  end
+
+  test "a VM ordered by device shows that order and changes it", %{conn: conn} = ctx do
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.devs}")
+    view |> element("#edit-settings") |> render_click()
+
+    # The order by kind of device is not offered, the order by device starts from the saved one.
+    refute has_element?(view, "#settings-boot1")
+    assert has_element?(view, "#settings-bootdev1 option[value='cdrom:sda'][selected]")
+    refute has_element?(view, "#settings-bootdev4")
+
+    view
+    |> form("#settings-form",
+      settings: %{bootdev1: "disk:vda", bootdev2: "interface:52:54:00:aa:bb:cc", bootdev3: ""}
+    )
+    |> render_submit()
+
+    agent = ctx.agent
+    uuid = ctx.devs
+
+    assert_receive {:sent, ^agent,
+                    %{action: :change_vm_settings, params: %{vm_uuid: ^uuid} = params}}
+
+    assert params.device_boot_order == ["disk:vda", "interface:52:54:00:aa:bb:cc"]
+    refute Map.has_key?(params, :boot_order)
   end
 
   test "only what changed is sent", %{conn: conn} = ctx do

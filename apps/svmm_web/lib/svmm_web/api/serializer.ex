@@ -49,6 +49,11 @@ defmodule SvmmWeb.API.Serializer do
       connection_type: c.connection_type,
       alive: c.alive?,
       last_seen: c.last_seen,
+      agent_version: Map.get(c, :agent_version),
+      # supported, older, newer or unknown: see Svmm.Version.
+      version_support: c |> Map.get(:agent_version) |> Svmm.Version.support(),
+      # The host this agent claimed and was refused (it belongs to another agent), or nil.
+      refused_host_uuid: Map.get(c, :refused_uuid),
       libvirt_status: c.libvirt_status,
       libvirt_error: c.libvirt_error,
       goodbye: Map.get(c, :goodbye),

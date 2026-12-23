@@ -191,9 +191,136 @@ defmodule Svmm.Topology do
   connection, so the agent is known. The connection keeps the host it had before,
   or has `host_uuid: nil` if it never had one.
   """
-  @spec register(String.t(), map(), DateTime.t()) :: :ok | {:error, :invalid_registration}
-  def register(agent_id, %{host: %{uuid: uuid} = hw} = payload, %DateTime{} = now)
+  @spec register(String.t(), map(), DateTime.t()) ::
+          :ok | {:error, :invalid_registration | :host_claimed | :identity_changed}
+  def register(agent_id, %{host: %{uuid: uuid}} = payload, %DateTime{} = now)
       when is_binary(uuid) and uuid != "" do
+    cond do
+      identity_changed?(agent_id, uuid) -> refuse_identity_change(agent_id, uuid)
+      claim_conflict?(agent_id, uuid, payload) -> refuse_claim(agent_id, uuid, payload)
+      true -> register_host(agent_id, payload, now)
+    end
+  end
+
+  def register(agent_id, %{host: nil} = payload, %DateTime{}) do
+    previous = get_connection(agent_id)
+
+    connection = %{
+      agent_id: agent_id,
+      host_uuid: previous && previous.host_uuid,
+      connection_type: previous_type(previous, payload),
+      user: Map.get(payload, :user, ""),
+      agent_version: Map.get(payload, :agent_version, ""),
+      libvirt_status: :unavailable,
+      libvirt_error: Map.get(payload, :libvirt_error, "")
+    }
+
+    if put_if_changed(@connections <> agent_id, connection, previous), do: changed()
+    :ok
+  end
+
+  def register(_agent_id, _payload, _now), do: {:error, :invalid_registration}
+
+  @doc """
+  Whether the connection of `agent_id` was refused the host it claimed: that host UUID already
+  belongs to the connections of another agent. A refused connection writes nothing to the host
+  and takes no events (`Svmm.Agents.Ingress`) until an administrator allows it with `bind/2`.
+  """
+  @spec refused?(String.t()) :: boolean()
+  def refused?(agent_id) do
+    case get_connection(agent_id) do
+      %{refused_uuid: uuid} when is_binary(uuid) -> true
+      _ -> false
+    end
+  end
+
+  @doc """
+  Allows a refused connection to be the connection of host `uuid` (an administrator's decision: a
+  second agent on the host, or a new agent id for a host that was reinstalled). The agent's next
+  registration then goes through.
+  """
+  @spec bind(String.t(), String.t()) :: :ok | {:error, :not_found}
+  def bind(agent_id, uuid) do
+    case get_connection(agent_id) do
+      nil ->
+        {:error, :not_found}
+
+      conn ->
+        :ok =
+          EKV.put(
+            ekv(),
+            @connections <> agent_id,
+            conn |> Map.delete(:refused_uuid) |> Map.put(:host_uuid, uuid)
+          )
+
+        changed()
+    end
+  end
+
+  # The agent id is the name in the agent's certificate, and the first host UUID it registers is
+  # its host from then on: the host can change its name or its IP address, but the pair
+  # (certificate, UUID) stays. The same certificate on a machine with another UUID is a copied
+  # key, or a host that was reinstalled: nothing is taken from it until an administrator says so.
+  defp identity_changed?(agent_id, uuid) do
+    case get_connection(agent_id) do
+      %{host_uuid: bound} when is_binary(bound) and bound != uuid -> true
+      _ -> false
+    end
+  end
+
+  # The connection keeps its host and records what it claimed now.
+  defp refuse_identity_change(agent_id, uuid) do
+    previous = get_connection(agent_id)
+
+    if put_if_changed(@connections <> agent_id, Map.put(previous, :refused_uuid, uuid), previous),
+      do: changed()
+
+    {:error, :identity_changed}
+  end
+
+  # A host UUID belongs to the agent that registered it first. Another agent of the same kind (a
+  # second system agent, or a session agent of the same user) claiming it, with a certificate of its
+  # own, would take over the host's record (hardware, capabilities) and be chosen to place VMs on it,
+  # so it is refused until an administrator says it is the same host. A system and a session agent
+  # of one machine, or session agents of two users, are normal: they only add a connection.
+  defp claim_conflict?(agent_id, uuid, payload) do
+    case get_connection(agent_id) do
+      %{host_uuid: ^uuid} ->
+        false
+
+      _ ->
+        get_host(uuid) != nil and
+          Enum.any?(list_connections(), &same_kind_elsewhere?(&1, agent_id, uuid, payload))
+    end
+  end
+
+  defp same_kind_elsewhere?(conn, agent_id, uuid, payload) do
+    type = Map.get(payload, :connection_type, :system)
+
+    conn.host_uuid == uuid and conn.agent_id != agent_id and conn.connection_type == type and
+      (type == :system or conn.user == Map.get(payload, :user, ""))
+  end
+
+  defp refuse_claim(agent_id, uuid, payload) do
+    previous = get_connection(agent_id)
+
+    connection = %{
+      agent_id: agent_id,
+      host_uuid: nil,
+      refused_uuid: uuid,
+      connection_type: previous_type(previous, payload),
+      user: Map.get(payload, :user, ""),
+      agent_version: Map.get(payload, :agent_version, ""),
+      libvirt_status: :unavailable,
+      libvirt_error:
+        "the host #{uuid} belongs to another agent: an administrator must allow this one"
+    }
+
+    if put_if_changed(@connections <> agent_id, connection, previous), do: changed()
+    {:error, :host_claimed}
+  end
+
+  defp register_host(agent_id, %{host: %{uuid: uuid} = hw} = payload, now) do
     previous = get_host(uuid)
 
     host = %{
@@ -233,25 +360,6 @@ defmodule Svmm.Topology do
     if host_changed? or conn_changed?, do: changed()
     :ok
   end
-
-  def register(agent_id, %{host: nil} = payload, %DateTime{}) do
-    previous = get_connection(agent_id)
-
-    connection = %{
-      agent_id: agent_id,
-      host_uuid: previous && previous.host_uuid,
-      connection_type: previous_type(previous, payload),
-      user: Map.get(payload, :user, ""),
-      agent_version: Map.get(payload, :agent_version, ""),
-      libvirt_status: :unavailable,
-      libvirt_error: Map.get(payload, :libvirt_error, "")
-    }
-
-    if put_if_changed(@connections <> agent_id, connection, previous), do: changed()
-    :ok
-  end
-
-  def register(_agent_id, _payload, _now), do: {:error, :invalid_registration}
 
   # True when this is a session registration and another, system connection already
   # describes the host.

@@ -45,7 +45,7 @@ defmodule SvmmWeb.API.VmController do
         host_uuid: params["host_uuid"]
       })
 
-    with :ok <- authorize(conn, :manage),
+    with :ok <- authorize(conn, if(is_binary(params["xml"]), do: :admin, else: :manage)),
          {:ok, source} <- source(params),
          {:ok, place} <- placement(conn, params),
          opts = [start: params["start"] == true] ++ place,
@@ -86,7 +86,8 @@ defmodule SvmmWeb.API.VmController do
   @doc """
   Changes settings of the VM's saved definition: any of `name`, `memory_mib`, `vcpus`,
   `firmware` (`"bios"` or `"uefi"`), `secure_boot` and `boot_order` (a list of `"hd"`, `"cdrom"`,
-  `"network"`, `"fd"`) and `tuning` (an object like the `tuning` of a new VM: `sockets`, `cores`,
+  `"network"`, `"fd"`), `device_boot_order` (single devices, first to last: `"disk:vda"`, `"cdrom:sda"`,
+  `"interface:<mac>"`; replaces any other order, not together with `boot_order`) and `tuning` (an object like the `tuning` of a new VM: `sockets`, `cores`,
   `threads`, `vcpu_pins`, `emulator_cpus`, `iothreads`, `iothread_pins`, `numa_cells`,
   `hugepage_kib`, `locked_memory`, `no_balloon`, `cpu_cache_passthrough`, `vhostmd`; it replaces
   all of the VM's tuning, and `{}` removes it). Only what is sent changes. A running VM keeps what it runs until its next
@@ -108,7 +109,7 @@ defmodule SvmmWeb.API.VmController do
     end
   end
 
-  @settings_fields ~w(name memory_mib vcpus firmware secure_boot boot_order tuning)
+  @settings_fields ~w(name memory_mib vcpus firmware secure_boot boot_order device_boot_order tuning)
 
   defp settings_params(vm, params) do
     given = Map.take(params, @settings_fields)
@@ -168,12 +169,16 @@ defmodule SvmmWeb.API.VmController do
   defp setting("firmware", "uefi"), do: {:ok, :firmware, :uefi}
   defp setting("secure_boot", v) when is_boolean(v), do: {:ok, :secure_boot, v}
   defp setting("boot_order", v) when is_list(v), do: {:ok, :boot_order, v}
+  defp setting("device_boot_order", v) when is_list(v), do: {:ok, :device_boot_order, v}
   defp setting("name", _), do: {:error, "must be a string"}
   defp setting("memory_mib", _), do: {:error, "must be a whole number of MiB"}
   defp setting("vcpus", _), do: {:error, "must be a whole number, at least 1"}
   defp setting("firmware", _), do: {:error, "must be bios or uefi"}
   defp setting("secure_boot", _), do: {:error, "must be true or false"}
   defp setting("boot_order", _), do: {:error, "must be a list of hd, cdrom, network, fd"}
+
+  defp setting("device_boot_order", _),
+    do: {:error, "must be a list like disk:vda, cdrom:sda, interface:52:54:00:12:34:56"}
 
   @doc """
   Clones a shut-off VM on its own host: `{"name": "copy", "pool": "fast"}` (`pool` optional: where
@@ -209,7 +214,7 @@ defmodule SvmmWeb.API.VmController do
   def update_xml(conn, %{"agent_id" => agent_id, "uuid" => uuid} = params) do
     conn = audit(conn, "vm.edit_xml", uuid, %{bytes: byte_size(to_string(params["xml"]))})
 
-    with :ok <- authorize(conn, :manage),
+    with :ok <- authorize(conn, :admin),
          {:ok, vm} <- fetch_vm(conn, agent_id, uuid),
          {:ok, xml} <- fetch_xml(params),
          :ok <- VmActions.check_edit(xml, vm) |> invalid(),
@@ -399,10 +404,20 @@ defmodule SvmmWeb.API.VmController do
   defp default_placement(_principal),
     do: {:error, {:invalid, %{cluster_id: "or host_uuid is required: you have several clusters"}}}
 
+  defp raw_xml_error(xml) do
+    case Svmm.Xml.check_raw(xml) do
+      :ok -> nil
+      {:error, message} -> message
+    end
+  end
+
   defp source(%{"xml" => xml}) when is_binary(xml) do
     cond do
       String.trim(xml) == "" ->
         {:error, {:invalid, %{xml: "is required"}}}
+
+      message = raw_xml_error(xml) ->
+        {:error, {:invalid, %{xml: message}}}
 
       address = VmDevices.vnc_exposed(xml) ->
         {:error, {:invalid, %{xml: "VNC listens on #{address}: use 127.0.0.1"}}}

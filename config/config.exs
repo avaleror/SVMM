@@ -59,6 +59,11 @@ config :phoenix, :json_library, Jason
 # defaults to Svmm.Agents.Transport.Noop when this is unset.
 config :svmm, :agent_transport, Svmm.Grpc.Transport
 
+# One gRPC message (an event or a console frame) may be at most 16 MiB. The default is 2 GiB, which
+# lets one agent with a valid certificate make the server allocate that much. A stream as a whole
+# is bounded separately (`max_body_size` in SvmmGrpc.Application).
+config :grpc, max_message_length: 16 * 1024 * 1024
+
 import_config "#{config_env()}.exs"
 
 # Configure LiveView

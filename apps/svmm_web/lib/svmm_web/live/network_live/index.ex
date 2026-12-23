@@ -192,7 +192,10 @@ defmodule SvmmWeb.NetworkLive.Index do
   defp uses?(_interface, _net), do: false
 
   defp agent_options(hosts) do
-    for h <- hosts, c <- h.connections, c.manage?, do: {h.hostname, c.agent_id}
+    for h <- hosts, c <- h.connections, c.manage? do
+      # The agent id too: a host name can be claimed by another connection.
+      {"#{h.hostname} (#{c.agent_id})", c.agent_id}
+    end
   end
 
   defp first_ips(ips), do: ips |> Enum.take(2) |> Enum.join(", ")
@@ -597,8 +600,12 @@ defmodule SvmmWeb.NetworkLive.Index do
   defp reachable?(nil, _target_vm, _fabric), do: false
 
   defp reachable?(selected_uuid, target_vm, fabric) do
-    # VMs in the same fabric on active host bridges share network visibility
+    # VMs of a network that reaches the physical network (bridge, direct) see each other across
+    # hosts. A private network (NAT, routed, isolated) is a copy on each host: only the VMs of
+    # the same host share it.
     selected_vm = Enum.find(fabric.vms, &(&1.uuid == selected_uuid))
-    selected_vm != nil and target_vm.uuid != selected_uuid
+
+    selected_vm != nil and target_vm.uuid != selected_uuid and
+      (fabric.spans_hosts? or selected_vm.host_uuid == target_vm.host_uuid)
   end
 end

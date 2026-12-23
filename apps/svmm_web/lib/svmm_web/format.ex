@@ -61,6 +61,18 @@ defmodule SvmmWeb.Format do
     if Regex.match?(~r/^\d+\.\d+/, version), do: "v" <> version, else: version
   end
 
+  @doc """
+  The agent version and, when this server does not support it, what to do: `v0.6.2 (older than
+  this server supports: upgrade the agent)`.
+  """
+  @spec agent_version_note(String.t() | nil) :: String.t()
+  def agent_version_note(version) do
+    case version |> Svmm.Version.support() |> Svmm.Version.note() do
+      nil -> agent_version(version)
+      note -> "#{agent_version(version)} (#{note})"
+    end
+  end
+
   @doc "Host label: hostname, or the UUID when there is none."
   @spec host_name(map()) :: String.t()
   def host_name(%{hostname: name}) when name not in [nil, ""], do: name

@@ -114,6 +114,39 @@ defmodule Svmm.Agents.IngressTest do
       assert :ok = Svmm.Agents.VmSnapshots.put("ingress-agent", %{bogus: true})
     end
 
+    test "an agent that claims the host of another says nothing about that host" do
+      reg = fn uuid, cpus ->
+        %{connection_type: :system, host: %{uuid: uuid, hostname: "h", cpu_count: cpus}}
+      end
+
+      other = fn kind, payload -> %{ev(kind, payload) | agent_id: "ingress-rogue"} end
+
+      assert :ok = Ingress.handle(ev(:registration, reg.("ingress-host-c", 16)))
+      assert :ok = Ingress.handle(other.(:registration, reg.("ingress-host-c", 99)))
+
+      # Nothing of the rogue is written: not the host, not the VMs it reports.
+      assert Svmm.Topology.get_host("ingress-host-c").cpu_count == 16
+      assert Svmm.Topology.refused?("ingress-rogue")
+
+      assert :ok =
+               Ingress.handle(
+                 other.(:vm, %{change: :added, uuid: "ingress-fake", name: "fake", xml: "<d/>"})
+               )
+
+      refute Svmm.Topology.get_vm("ingress-rogue", "ingress-fake")
+
+      # An administrator allows it: it then registers and is heard.
+      assert :ok = Svmm.Topology.bind("ingress-rogue", "ingress-host-c")
+      assert :ok = Ingress.handle(other.(:registration, reg.("ingress-host-c", 16)))
+
+      assert :ok =
+               Ingress.handle(
+                 other.(:vm, %{change: :added, uuid: "ingress-real", name: "real", xml: "<d/>"})
+               )
+
+      assert Svmm.Topology.get_vm("ingress-rogue", "ingress-real")
+    end
+
     test "malformed registration and vm events do not crash" do
       assert :ok = Ingress.handle(ev(:registration, %{hostname: "old-shape"}))
       assert :ok = Ingress.handle(ev(:vm, %{uuid: ""}))

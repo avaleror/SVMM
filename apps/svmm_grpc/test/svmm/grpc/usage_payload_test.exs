@@ -86,7 +86,8 @@ defmodule Svmm.Grpc.UsagePayloadTest do
           path: "/var/lib/libvirt/images",
           capacity_bytes: 100,
           volume_count: 3,
-          source: "nas:/export"
+          source: "nas:/export",
+          outside_pool_roots: true
         }
       ]
     }
@@ -104,7 +105,8 @@ defmodule Svmm.Grpc.UsagePayloadTest do
              capacity_bytes: 100,
              volume_count: 3,
              active: false,
-             source: "nas:/export"
+             source: "nas:/export",
+             outside_pool_roots: true
            } =
              pool
   end

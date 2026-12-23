@@ -48,6 +48,8 @@ defmodule SvmmWeb.Router do
       ] do
       live "/", OverviewLive
       live "/server", ServerLive
+      live "/admin/security", SecurityLive
+      live "/about", AboutLive
       live "/account/tokens", AccountLive.Tokens
       live "/account/password", AccountLive.Password
       live "/admin/users", UserLive.Index
@@ -82,6 +84,7 @@ defmodule SvmmWeb.Router do
     get "/hosts", HostController, :index
     get "/hosts/:uuid", HostController, :show
     put "/hosts/:uuid/cluster", HostController, :assign
+    post "/connections/:agent_id/bind", HostController, :bind
     get "/hosts/:uuid/fencing", FencingController, :show
     put "/hosts/:uuid/fencing", FencingController, :update
     delete "/hosts/:uuid/fencing", FencingController, :delete

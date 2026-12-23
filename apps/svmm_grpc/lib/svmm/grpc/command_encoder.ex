@@ -200,6 +200,7 @@ defmodule Svmm.Grpc.CommandEncoder do
            nil -> nil
            devices -> %Svmm.Agent.V1.ChangeVmSettingsCommand.BootOrder{devices: devices}
          end,
+       device_boot_order: device_boot_order(Map.get(p, :device_boot_order)),
        tuning: tuning(Map.get(p, :tuning))
      })}
   end
@@ -378,4 +379,20 @@ defmodule Svmm.Grpc.CommandEncoder do
   defp source_kind(:iso), do: :KIND_ISO
   defp source_kind(:pxe), do: :KIND_PXE
   defp source_kind(:none), do: :KIND_NONE
+
+  defp device_boot_order(nil), do: nil
+
+  defp device_boot_order(entries) do
+    devices =
+      for entry <- entries do
+        [kind, id] = String.split(entry, ":", parts: 2)
+
+        %Svmm.Agent.V1.ChangeVmSettingsCommand.DeviceBoot{
+          kind: if(kind == "interface", do: :KIND_INTERFACE, else: :KIND_DISK),
+          id: id
+        }
+      end
+
+    %Svmm.Agent.V1.ChangeVmSettingsCommand.DeviceBootOrder{devices: devices}
+  end
 end

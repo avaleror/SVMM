@@ -86,6 +86,82 @@ defmodule Svmm.NetworkVisibilityTest do
     })
   end
 
+  describe "who decides that a network reaches the physical network" do
+    defp net(mode, extra \\ %{}) do
+      Map.merge(
+        %{
+          name: "default",
+          active: true,
+          autostart: true,
+          persistent: true,
+          bridge: "br0",
+          forward_mode: mode,
+          address: "10.0.0.1/24"
+        },
+        extra
+      )
+    end
+
+    test "one host reporting bridge does not make the NAT copies of the others one network" do
+      {:ok, cluster} = Inventory.create_cluster("Mixed")
+      # "aaa" sorts first and says bridge; "bbb" and "ccc" have a private NAT network.
+      for {agent, host} <- [{"agent-aaa", "host-aaa"}, {"agent-bbb", "host-bbb"}] do
+        register(agent, host, hostname: String.replace(host, "host-", ""))
+        :ok = Inventory.assign_host(host, cluster.id)
+      end
+
+      host_resources("agent-aaa", [net("bridge")])
+      host_resources("agent-bbb", [net("nat")])
+
+      assert [fabric] = Enum.filter(NetworkVisibility.summary(nil), &(&1.name == "default"))
+      refute fabric.spans_hosts?
+      assert fabric.local_copies?
+    end
+
+    test "a network spans the hosts only when every host says it does" do
+      {:ok, cluster} = Inventory.create_cluster("Bridged")
+
+      for {agent, host} <- [{"agent-s1", "host-s1"}, {"agent-s2", "host-s2"}] do
+        register(agent, host, hostname: host)
+        :ok = Inventory.assign_host(host, cluster.id)
+        host_resources(agent, [net("bridge")])
+      end
+
+      assert [fabric] = Enum.filter(NetworkVisibility.summary(nil), &(&1.name == "default"))
+      assert fabric.spans_hosts?
+      refute fabric.local_copies?
+    end
+
+    test "the same name in two clusters is two networks" do
+      {:ok, one} = Inventory.create_cluster("One")
+      {:ok, two} = Inventory.create_cluster("Two")
+
+      for {agent, host, cluster} <- [{"agent-c1", "host-c1", one}, {"agent-c2", "host-c2", two}] do
+        register(agent, host, hostname: host)
+        :ok = Inventory.assign_host(host, cluster.id)
+        host_resources(agent, [net("nat")])
+      end
+
+      add_vm("agent-c1", "vm-c1", "in-one", [
+        %{type: "network", source: "default", mac: "52:54:00:aa:00:01"}
+      ])
+
+      add_vm("agent-c2", "vm-c2", "in-two", [
+        %{type: "network", source: "default", mac: "52:54:00:aa:00:02"}
+      ])
+
+      fabrics = Enum.filter(NetworkVisibility.summary(nil), &(&1.name == "default"))
+      assert length(fabrics) == 2
+      # Each network has only the VMs of its own cluster.
+      assert Enum.sort(Enum.map(fabrics, fn f -> Enum.map(f.vms, & &1.name) end)) == [
+               ["in-one"],
+               ["in-two"]
+             ]
+
+      assert Enum.all?(fabrics, &(&1.hosts |> length() == 1 and not &1.local_copies?))
+    end
+  end
+
   describe "summary/2" do
     test "builds network fabrics with attached VMs, IPs and reachability" do
       {:ok, cluster} = Inventory.create_cluster("Prod")

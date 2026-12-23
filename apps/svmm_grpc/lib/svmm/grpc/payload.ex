@@ -266,7 +266,8 @@ defmodule Svmm.Grpc.Payload do
       capacity_bytes: p.capacity_bytes,
       allocation_bytes: p.allocation_bytes,
       available_bytes: p.available_bytes,
-      volume_count: p.volume_count
+      volume_count: p.volume_count,
+      outside_pool_roots: p.outside_pool_roots
     }
   end
 

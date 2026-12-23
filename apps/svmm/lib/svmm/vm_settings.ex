@@ -23,7 +23,7 @@ defmodule Svmm.VmSettings do
     if String.contains?(xml, ["<!DOCTYPE", "<!ENTITY"]) do
       {:error, :invalid_xml}
     else
-      {doc, _rest} = :xmerl_scan.string(String.to_charlist(xml), quiet: true)
+      {doc, _rest} = Svmm.Xml.scan(xml)
       {:ok, settings(doc)}
     end
   catch
@@ -64,7 +64,7 @@ defmodule Svmm.VmSettings do
     if String.contains?(xml, ["<!DOCTYPE", "<!ENTITY"]) do
       {:error, :invalid_xml}
     else
-      {doc, _rest} = :xmerl_scan.string(String.to_charlist(xml), quiet: true)
+      {doc, _rest} = Svmm.Xml.scan(xml)
       {:ok, tuning_of(doc)}
     end
   catch
@@ -270,8 +270,39 @@ defmodule Svmm.VmSettings do
 
     %{
       order: if(ordered == [], do: legacy, else: ordered),
+      by_device: ordered,
+      devices: boot_choices(doc),
       menu: text(doc, ~c"/domain/os/bootmenu/@enable") == "yes"
     }
+  end
+
+  # The disks and interfaces a VM can boot from: `%{id: "disk:vda", label: "Disk vda (a.qcow2)"}`.
+  defp boot_choices(doc) do
+    disks =
+      for el <- nodes(doc, ~c"/domain/devices/disk"), text(el, ~c"target/@dev") != "" do
+        kind = text(el, ~c"@device", "disk")
+        dev = text(el, ~c"target/@dev")
+        %{id: "#{kind}:#{dev}", label: "#{disk_kind(kind)} #{dev}#{source_hint(el)}"}
+      end
+
+    nics =
+      for el <- nodes(doc, ~c"/domain/devices/interface"), text(el, ~c"mac/@address") != "" do
+        mac = text(el, ~c"mac/@address")
+        %{id: "interface:#{mac}", label: "Network interface #{mac}"}
+      end
+
+    disks ++ nics
+  end
+
+  defp disk_kind("cdrom"), do: "CD-ROM"
+  defp disk_kind("floppy"), do: "Floppy"
+  defp disk_kind(_), do: "Disk"
+
+  defp source_hint(el) do
+    case text(el, ~c"source/@file", text(el, ~c"source/@dev")) do
+      "" -> ""
+      path -> " (" <> Path.basename(path) <> ")"
+    end
   end
 
   defp boot_name(el) do

@@ -1,4 +1,28 @@
 -------------------------------------------------------------------
+Wed Dec 23 17:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
+
+- 0.8.0: hardening and usability release (use proto v0.12.0; agents
+  0.7 and 0.8 are supported). Update the server and the agents together:
+  * storage pools may only be created by administrators, and the agent
+    keeps new pools inside its pool roots; the host page marks pools that
+    are outside them
+  * hand-written domain XML is checked and may only be used by
+    administrators
+  * stricter checks on what agents and users send (size limits, XML
+    handling, message flow control)
+  * an agent's certificate is tied to its host UUID; a conflicting claim
+    is refused, logged and listed on a new Security log page where an
+    administrator can allow it
+  * shared-pool downloads, network reachability and the audit trail are
+    corrected
+  * boot order by device (disk, CD-ROM, network card) in the VM edit
+    form and REST; the VM still boots if a listed device is gone
+  * the control plane shows the server and agent versions and whether an
+    agent is supported
+  * new account menu (password, API tokens, users, control plane, security
+    log, about) and an About page; storage pool selection is a dropdown
+
+-------------------------------------------------------------------
 Wed Dec 23 11:45:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
 
 - 0.7.0: networks and storage across the hosts of a cluster:

@@ -778,7 +778,7 @@ defmodule SvmmWeb.HostPageLiveTest do
       send_event(ctx.agent, :host_resources, %{
         networks: [],
         pools: [
-          pool.("images", "dir", "/var/lib/libvirt/images"),
+          Map.put(pool.("images", "dir", "/var/lib/libvirt/images"), :outside_pool_roots, true),
           pool.("nas", "netfs", "/mnt/nas"),
           pool.("vg0", "logical", "/dev/vg0"),
           %{pool.("off", "dir", "/srv/off") | active: false}
@@ -818,6 +818,10 @@ defmodule SvmmWeb.HostPageLiveTest do
       assert has_element?(view, "#{pools}-images-where", "local")
       assert has_element?(view, "#{pools}-nas-where", "shared")
       refute has_element?(view, "#{pools}-images-holds")
+
+      # A pool the agent would not make (defined with virsh) is labelled; the others are not.
+      assert has_element?(view, "#{pools}-images-outside", "outside pool roots")
+      refute has_element?(view, "#{pools}-nas-outside")
     end
 
     test "submitting sends the download to the agent of that pool", %{conn: conn} = ctx do

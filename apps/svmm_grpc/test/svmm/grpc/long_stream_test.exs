@@ -59,4 +59,24 @@ defmodule Svmm.Grpc.LongStreamTest do
 
     GRPC.Stub.end_stream(stream)
   end
+
+  # One message is capped: the library default of 2 GiB would let one agent with a valid
+  # certificate make the server allocate that much. A stream as a whole is still unbounded.
+  test "one message is limited to 16 MiB" do
+    assert GRPC.Server.max_message_length() == 16 * 1024 * 1024
+  end
+
+  test "a fast sender is held back, not buffered: every frame arrives, in order", %{
+    channel: channel,
+    session: session
+  } do
+    {:ok, _} = Console.attach_browser(session.id, "alice", self())
+    stream = Stub.console_tunnel(channel)
+    GRPC.Stub.send_request(stream, %ConsoleFrame{session_key: session.agent_key})
+
+    for i <- 1..2_000, do: GRPC.Stub.send_request(stream, %ConsoleFrame{data: <<i::32>>})
+
+    assert {:ok, _} = received(session.id, 4 * 2_000, 10_000)
+    GRPC.Stub.end_stream(stream)
+  end
 end

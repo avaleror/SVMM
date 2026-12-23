@@ -34,6 +34,13 @@ defmodule Svmm.StorageTest do
   test "the same storage is recognised by type and source, whatever the pool is called" do
     assert Storage.key(pool("a", source: "NAS:/export/")) == Storage.key(pool("b"))
     refute Storage.key(pool("a", source: "nas:/other")) == Storage.key(pool("b"))
+    # Only the host is case-insensitive: two exports whose paths differ in case are two storages.
+    refute Storage.key(pool("a", source: "nas:/Data")) ==
+             Storage.key(pool("a", source: "nas:/data"))
+
+    assert Storage.key(pool("a", source: "NAS:/Data")) ==
+             Storage.key(pool("a", source: "nas:/Data"))
+
     refute Storage.key(pool("a", type: "dir")) == Storage.key(pool("a"))
   end
 

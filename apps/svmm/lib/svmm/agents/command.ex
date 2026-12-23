@@ -56,7 +56,9 @@ defmodule Svmm.Agents.Command do
       `:download` fetches `url` (https only) into the volume `name` of a file pool: `format` (`qcow2`, `raw` or `iso`), `sha256` (64 hex digits) and optional `max_bytes` are required/accepted.
     * `:change_vm_settings` - `vm_uuid` (required) and any of `name`, `memory_bytes`, `vcpus`, `firmware`
       (`:bios` or `:uefi`), `secure_boot` (boolean) and `boot_order` (a list of `"hd"`, `"cdrom"`, `"network"`,
-      `"fd"`) and `tuning` (a full `Svmm.Agents.VmTuning` map, which replaces all of the VM's tuning;
+      `"fd"`), `device_boot_order` (the boot order of single devices, first to last: strings
+      `"disk:vda"`, `"cdrom:sda"`, `"floppy:fda"` or `"interface:<mac>"`; replaces any other order and cannot be
+      sent together with `boot_order`) and `tuning` (a full `Svmm.Agents.VmTuning` map, which replaces all of the VM's tuning;
       `VmTuning.empty/0` removes it); only the keys present change. The saved definition changes and a running VM keeps what it
       runs until its next start; `name` and `firmware` need a shut-off VM. The result data has `vm_uuid`, `name`,
       `changed` (comma separated) and `notes` (one per line).
@@ -352,8 +354,8 @@ defmodule Svmm.Agents.Command do
   defp normalize(:create_pool, params) do
     with {:ok, name} <- network_name(params),
          type when type in @pool_types <- Map.get(params, :type),
-         target when is_binary(target) <- Map.get(params, :target_path),
-         true <- path?(target),
+         target when is_binary(target) <- Map.get(params, :target_path, ""),
+         true <- target == "" or path?(target),
          host when is_binary(host) and byte_size(host) <= 253 <- Map.get(params, :source_host, ""),
          dir when is_binary(dir) <- Map.get(params, :source_dir, ""),
          true <- dir == "" or path?(dir),
@@ -501,12 +503,23 @@ defmodule Svmm.Agents.Command do
   end
 
   @boot_devices ~w(hd cdrom network fd)
-  @settings_keys [:name, :memory_bytes, :vcpus, :firmware, :secure_boot, :boot_order, :tuning]
+  @settings_keys [
+    :name,
+    :memory_bytes,
+    :vcpus,
+    :firmware,
+    :secure_boot,
+    :boot_order,
+    :device_boot_order,
+    :tuning
+  ]
+  @device_boot ~r/\A(disk|cdrom|floppy|interface):[A-Za-z0-9:._-]{1,64}\z/
 
   defp normalize(:change_vm_settings, params) do
     with {:ok, uuid} <- vm_uuid(params),
          given = Map.take(params, @settings_keys),
          true <- map_size(given) > 0,
+         false <- is_map_key(given, :boot_order) and is_map_key(given, :device_boot_order),
          true <- Enum.all?(given, fn {key, value} -> setting?(key, value) end) do
       {:ok, Map.put(given, :vm_uuid, uuid)}
     else
@@ -662,8 +675,15 @@ defmodule Svmm.Agents.Command do
 
   defp setting?(:tuning, value), do: Svmm.Agents.VmTuning.shape?(value)
 
+  defp setting?(:device_boot_order, value) do
+    is_list(value) and length(value) in 1..32 and Enum.all?(value, &device_boot?/1) and
+      length(Enum.uniq(value)) == length(value)
+  end
+
   defp setting?(:boot_order, value),
     do: is_list(value) and value != [] and Enum.all?(value, &(&1 in @boot_devices))
+
+  defp device_boot?(value), do: is_binary(value) and Regex.match?(@device_boot, value)
 
   defp text_param(params, key) do
     case Map.get(params, key) do

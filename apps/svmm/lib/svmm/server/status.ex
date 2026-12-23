@@ -146,10 +146,5 @@ defmodule Svmm.Server.Status do
     div(ms, 1000)
   end
 
-  defp version do
-    case Application.spec(:svmm, :vsn) do
-      nil -> "unknown"
-      vsn -> to_string(vsn)
-    end
-  end
+  defp version, do: Svmm.Version.server()
 end

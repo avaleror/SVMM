@@ -110,7 +110,7 @@ defmodule SvmmWeb.UserAuth do
     %{principal: principal} = socket.assigns
     view = socket.view
 
-    if SvmmWeb.Permissions.event_allowed?(principal, view, event) do
+    if SvmmWeb.Permissions.event_allowed?(principal, view, event, params) do
       if SvmmWeb.Permissions.audited?(view, event),
         do: audit_event(principal, view, event, params, :ok)
 

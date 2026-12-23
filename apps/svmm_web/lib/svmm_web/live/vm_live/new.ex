@@ -189,12 +189,29 @@ defmodule SvmmWeb.VmLive.New do
     refused = gate_errors(params, socket.assigns.hosts)
 
     # A locked form is a picture of the XML, so the XML is what gets created.
-    case source(if(socket.assigns.form_locked?, do: %{params | "tab" => "xml"}, else: params)) do
+    case source(if(socket.assigns.form_locked?, do: %{params | "tab" => "xml"}, else: params))
+         |> admin_for_xml(socket.assigns.principal) do
       {:ok, source} when refused == [] -> {:noreply, submit(socket, params, source)}
       {:ok, _source} -> {:noreply, assign_form(socket, params, refused)}
       {:error, errors} -> {:noreply, assign_form(socket, params, errors ++ refused)}
     end
   end
+
+  defp raw_xml_error(xml) do
+    case Svmm.Xml.check_raw(xml) do
+      :ok -> nil
+      {:error, message} -> message
+    end
+  end
+
+  # Hand-written XML can attach host disks and directories to a VM: an administrator's tool.
+  defp admin_for_xml({:ok, {:xml, _}} = result, principal) do
+    if Svmm.Auth.Policy.allowed?(principal, :admin),
+      do: result,
+      else: {:error, [xml: "Only an administrator can create a VM from XML."]}
+  end
+
+  defp admin_for_xml(result, _principal), do: result
 
   @option_keys ~w(name memory_mib vcpus disk_kind disk_size_gib disk_path source_kind source_path network vnc serial)
 
@@ -272,6 +289,9 @@ defmodule SvmmWeb.VmLive.New do
     cond do
       String.trim(xml) == "" ->
         {:error, [xml: "Paste the domain XML."]}
+
+      message = raw_xml_error(xml) ->
+        {:error, [xml: message]}
 
       address = Svmm.VmDevices.vnc_exposed(xml) ->
         {:error,
@@ -372,6 +392,24 @@ defmodule SvmmWeb.VmLive.New do
       hosts: hosts,
       host_options: [{"Automatic (the scheduler chooses)", ""} | options]
     )
+  end
+
+  # The active storage pools a new disk can go to: those of the chosen host, or of every host
+  # the user sees with "Automatic". The empty choice is the pool named `default`.
+  defp pool_options(hosts, params) do
+    chosen = Enum.filter(hosts, &(&1.uuid == params["host"]))
+    from = if chosen == [], do: hosts, else: chosen
+
+    names =
+      for h <- from,
+          %{resources: %{pools: pools}} <- h.connections,
+          %{active: true, name: name} <- pools,
+          uniq: true,
+          do: name
+
+    current = params["pool"]
+    names = if current in ["", nil] or current in names, do: names, else: names ++ [current]
+    [{"Default (the pool named default)", ""} | Enum.map(Enum.sort(names), &{&1, &1})]
   end
 
   # What the chosen host can do. With "Automatic" nothing is known in advance, so
@@ -482,7 +520,8 @@ defmodule SvmmWeb.VmLive.New do
         session_only?: session_only?(assigns.hosts, assigns.params),
         uefi_gate: gate(assigns.hosts, assigns.params, :uefi),
         pxe_gate: gate(assigns.hosts, assigns.params, :pxe),
-        iso?: assigns.params["source_kind"] == "iso"
+        iso?: assigns.params["source_kind"] == "iso",
+        pool_options: pool_options(assigns.hosts, assigns.params)
       )
 
     ~H"""
@@ -615,7 +654,13 @@ defmodule SvmmWeb.VmLive.New do
               min="1"
               label="Disk size (GiB)"
             />
-            <.input :if={@new_disk?} field={@form[:pool]} label="Storage pool (default: default)" />
+            <.input
+              :if={@new_disk?}
+              field={@form[:pool]}
+              type="select"
+              label="Storage pool"
+              options={@pool_options}
+            />
             <.input
               :if={@existing_disk?}
               field={@form[:disk_path]}

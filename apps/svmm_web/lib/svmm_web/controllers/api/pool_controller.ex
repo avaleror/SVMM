@@ -14,12 +14,14 @@ defmodule SvmmWeb.API.PoolController do
   @doc """
   Defines a storage pool on a connection: `{"name", "type": "dir"|"netfs", "target_path",
   "source_host", "source_dir", "nfs_version" (3 or 4), "owner", "group", "mode", "autostart",
-  "start"}`. Answers 202 with the command.
+  "start"}`. Needs an administrator. `target_path` may be left out: a directory or NFS pool then goes
+  under the directory the agent allows for pools, as `<root>/<name>`; a path the agent does not allow is refused.
+  Answers 202 with the command.
   """
   def create(conn, %{"agent_id" => agent_id} = params) do
     conn = audit(conn, "pool.create", "#{agent_id}/#{params["name"]}", %{type: params["type"]})
 
-    with :ok <- authorize(conn, :manage),
+    with :ok <- authorize(conn, :admin),
          {:ok, _connection} <- fetch_connection(conn, agent_id),
          {:ok, type} <- fetch_type(params["type"]),
          {:ok, sent} <-
@@ -27,7 +29,7 @@ defmodule SvmmWeb.API.PoolController do
              agent_id: agent_id,
              name: params["name"],
              type: type,
-             target_path: params["target_path"],
+             target_path: params["target_path"] || "",
              source_host: params["source_host"] || "",
              source_dir: params["source_dir"] || "",
              nfs_version: params["nfs_version"] || 0,
@@ -45,6 +47,7 @@ defmodule SvmmWeb.API.PoolController do
   Starts, stops, refreshes or deletes a pool, or sets its autostart: `op` is one of
   `start`, `stop`, `refresh`, `autostart_on`, `autostart_off`, `delete`. `delete` takes
   `{"delete_volumes": true}` to delete the volumes first; the agent refuses a pool a VM uses.
+  `delete` needs an administrator, the other operations a power user.
   """
   def run(conn, %{"agent_id" => agent_id, "pool" => pool, "op" => op} = params) do
     conn =
@@ -52,7 +55,7 @@ defmodule SvmmWeb.API.PoolController do
         delete_volumes: params["delete_volumes"] == true
       })
 
-    with :ok <- authorize(conn, :manage),
+    with :ok <- authorize(conn, if(op == "delete", do: :admin, else: :manage)),
          {:ok, connection} <- fetch_connection(conn, agent_id),
          true <- Enum.any?(connection.resources.pools, &(&1.name == pool)) || {:error, :not_found},
          {:ok, op} <- fetch_op(op),

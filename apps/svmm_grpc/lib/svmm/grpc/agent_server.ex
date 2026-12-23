@@ -20,6 +20,7 @@ defmodule Svmm.Grpc.AgentServer do
   alias SvmmProto.Events
 
   @source_prefix "svmm-agent/"
+  @ack_timeout_ms 60_000
 
   @doc "The console tunnel RPC; see `Svmm.Grpc.ConsoleTunnel`."
   @spec console_tunnel(Enumerable.t(), GRPC.Server.Stream.t()) :: :ok
@@ -29,9 +30,21 @@ defmodule Svmm.Grpc.AgentServer do
   def connect(req_enum, stream) do
     handler = self()
 
+    # The reader hands over one event at a time and waits until it was handled, so a sender that
+    # is faster than the server cannot grow this process's mailbox: HTTP/2 flow control then holds
+    # it back.
     reader =
       Task.async(fn ->
-        Enum.each(req_enum, &send(handler, {:cloud_event, &1}))
+        Enum.each(req_enum, fn ev ->
+          send(handler, {:cloud_event, ev, self()})
+
+          receive do
+            :ack -> :ok
+          after
+            @ack_timeout_ms -> exit(:no_ack)
+          end
+        end)
+
         send(handler, :client_finished)
       end)
 
@@ -60,8 +73,10 @@ defmodule Svmm.Grpc.AgentServer do
 
   defp loop(agent_id, stream, identity) do
     receive do
-      {:cloud_event, %CloudEvent{} = ev} ->
-        loop(handle_event(ev, agent_id, identity), stream, identity)
+      {:cloud_event, %CloudEvent{} = ev, reader} ->
+        agent_id = handle_event(ev, agent_id, identity)
+        send(reader, :ack)
+        loop(agent_id, stream, identity)
 
       {:push_command, cmd} ->
         push_command(cmd, agent_id, stream)

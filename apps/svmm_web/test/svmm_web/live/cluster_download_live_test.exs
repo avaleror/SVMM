@@ -68,7 +68,9 @@ defmodule SvmmWeb.ClusterDownloadLiveTest do
       payload: %{networks: [], pools: pools, devices: [], interfaces: []}
     })
 
-    :ok = Inventory.assign_host(uuid, cluster.id)
+    # New hosts are in the Default cluster already.
+    if cluster.id not in [:default, Svmm.Topology.default_cluster_id()],
+      do: :ok = Inventory.assign_host(uuid, cluster.id)
   end
 
   defp pool(name, extra \\ %{}) do
@@ -107,27 +109,43 @@ defmodule SvmmWeb.ClusterDownloadLiveTest do
     |> render_submit()
   end
 
-  test "a shared pool is one entry, a local pool one per host", %{conn: conn, cluster: cluster} do
+  test "every host that has a pool is an entry, naming the host and its agent",
+       %{conn: conn, cluster: cluster} do
     host("agent-a", "a", cluster, [pool("svmm-nfs"), local("images")])
     host("agent-b", "b", cluster, [pool("nfs-b"), local("images")])
 
     {:ok, view, _} = live(conn, ~p"/clusters/#{cluster.id}")
 
     options = view |> element("#cluster-image-download-target") |> render()
-    # the NFS pool is the same storage under two names: once
-    assert length(Regex.scan(~r/shared by/, options)) == 1
-    assert options =~ "shared by kvm-a, kvm-b; the download runs on kvm-a"
-    assert options =~ "local to kvm-a"
-    assert options =~ "local to kvm-b"
+    # The NFS pool is the same storage under two names, and each host that has it is a choice:
+    # the administrator says who gets the URL, the server never picks.
+    assert length(Regex.scan(~r/shared by/, options)) == 2
+    assert options =~ "shared by kvm-a, kvm-b; downloads on kvm-a (agent-a)"
+    assert options =~ "shared by kvm-a, kvm-b; downloads on kvm-b (agent-b)"
+    assert options =~ "local to kvm-a (agent-a)"
+    assert options =~ "local to kvm-b (agent-b)"
   end
 
-  test "a download into a shared pool goes to one connected host that has it",
+  test "the cluster page says which agent version each host runs, and when it is not supported",
+       %{conn: conn, cluster: cluster} do
+    # The agent of this test says 0.2.0: far older than the server supports.
+    host("agent-a", "a", cluster, [pool("svmm-nfs")])
+
+    {:ok, view, _} = live(conn, ~p"/clusters/#{cluster.id}")
+    assert has_element?(view, "#cluster-host-agent-a", "v0.2.0")
+    assert has_element?(view, "#cluster-host-agent-a", "upgrade the agent")
+
+    # The server's own version is in the header of every page.
+    assert has_element?(view, "#server-version", "v" <> Svmm.Version.server())
+  end
+
+  test "a download into a shared pool goes to the host the administrator chose",
        %{conn: conn, cluster: cluster} do
     host("agent-a", "a", cluster, [pool("svmm-nfs")])
     host("agent-b", "b", cluster, [pool("svmm-nfs")])
 
     {:ok, view, _} = live(conn, ~p"/clusters/#{cluster.id}")
-    download(view, "shared:netfs:10.144.72.40:/hanaonkvm/svmm")
+    download(view, "shared:netfs:10.144.72.40:/HANAonKVM/SVMM:agent-a")
 
     assert_receive {:sent, "agent-a", %{action: :change_volume, params: params}}
     assert %{op: :download, pool: "svmm-nfs", name: "leap.iso", format: "iso"} = params
@@ -135,17 +153,62 @@ defmodule SvmmWeb.ClusterDownloadLiveTest do
     assert render(view) =~ "Download sent to kvm-a"
   end
 
-  test "a host that has the pool inactive is passed over", %{conn: conn, cluster: cluster} do
+  test "a host that has the pool inactive is not offered", %{conn: conn, cluster: cluster} do
     host("agent-a", "a", cluster, [pool("svmm-nfs", %{active: false})])
     host("agent-b", "b", cluster, [pool("svmm-nfs")])
 
     {:ok, view, _} = live(conn, ~p"/clusters/#{cluster.id}")
-    assert has_element?(view, "#cluster-image-download-target", "the download runs on kvm-b")
+    assert has_element?(view, "#cluster-image-download-target", "downloads on kvm-b (agent-b)")
+    refute has_element?(view, "#cluster-image-download-target", "downloads on kvm-a")
 
-    download(view, "shared:netfs:10.144.72.40:/hanaonkvm/svmm")
+    # What is not offered cannot be sent by hand either.
+    render_hook(view, "image_download", %{
+      "image" => %{
+        "target" => "shared:netfs:10.144.72.40:/HANAonKVM/SVMM:agent-a",
+        "format" => "iso",
+        "name" => "leap.iso",
+        "url" => "https://download.opensuse.org/leap.iso",
+        "sha256" => String.duplicate("a", 64)
+      }
+    })
 
-    assert_receive {:sent, "agent-b", %{action: :change_volume}}
     refute_received {:sent, "agent-a", _}
+
+    download(view, "shared:netfs:10.144.72.40:/HANAonKVM/SVMM:agent-b")
+    assert_receive {:sent, "agent-b", %{action: :change_volume}}
+  end
+
+  test "a host that reports the pool of another is no reason to send it the download",
+       %{conn: conn, cluster: cluster} do
+    # Same type and source, a name that sorts first: it is one more choice, never the default.
+    host("agent-a", "a", cluster, [pool("svmm-nfs")])
+    host("agent-0", "0", cluster, [pool("svmm-nfs")])
+
+    {:ok, view, _} = live(conn, ~p"/clusters/#{cluster.id}")
+    download(view, "shared:netfs:10.144.72.40:/HANAonKVM/SVMM:agent-a")
+    assert_receive {:sent, "agent-a", %{action: :change_volume}}
+    refute_received {:sent, "agent-0", _}
+  end
+
+  test "pools of the Default cluster are never merged", %{conn: conn} do
+    # The feature is off in the tests: hosts then have no cluster until it is on.
+    previous = Application.get_env(:svmm_topology, :default_cluster)
+    Application.put_env(:svmm_topology, :default_cluster, true)
+
+    on_exit(fn ->
+      if previous == nil,
+        do: Application.delete_env(:svmm_topology, :default_cluster),
+        else: Application.put_env(:svmm_topology, :default_cluster, previous)
+    end)
+
+    host("agent-a", "a", %{id: :default}, [pool("svmm-nfs")])
+    host("agent-b", "b", %{id: :default}, [pool("svmm-nfs")])
+    default = Svmm.Topology.default_cluster_id()
+
+    targets = Svmm.ClusterResources.download_targets(default)
+    assert length(targets) == 2
+    assert Enum.all?(targets, &(not &1.shared?))
+    _ = conn
   end
 
   test "a local pool is downloaded on its own host", %{conn: conn, cluster: cluster} do

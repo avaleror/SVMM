@@ -65,7 +65,7 @@ defmodule Svmm.VmDevices do
     if String.contains?(xml, ["<!DOCTYPE", "<!ENTITY"]) do
       nil
     else
-      {doc, _rest} = :xmerl_scan.string(String.to_charlist(xml), quiet: true)
+      {doc, _rest} = Svmm.Xml.scan(xml)
 
       doc
       |> nodes(~c"/domain/devices/graphics[@type='vnc']")
@@ -108,7 +108,7 @@ defmodule Svmm.VmDevices do
     if String.contains?(xml, ["<!DOCTYPE", "<!ENTITY"]) do
       :error
     else
-      {doc, _rest} = :xmerl_scan.string(String.to_charlist(xml), quiet: true)
+      {doc, _rest} = Svmm.Xml.scan(xml)
       {:ok, %{name: text(doc, ~c"/domain/name"), uuid: text(doc, ~c"/domain/uuid")}}
     end
   catch
@@ -127,7 +127,7 @@ defmodule Svmm.VmDevices do
     if String.contains?(xml, ["<!DOCTYPE", "<!ENTITY"]) do
       :error
     else
-      {doc, _rest} = :xmerl_scan.string(String.to_charlist(xml), quiet: true)
+      {doc, _rest} = Svmm.Xml.scan(xml)
       {:ok, %{disks: disks, interfaces: interfaces}} = scan(xml)
 
       {:ok,
@@ -174,7 +174,7 @@ defmodule Svmm.VmDevices do
   end
 
   defp scan(xml) do
-    {doc, _rest} = :xmerl_scan.string(String.to_charlist(xml), quiet: true)
+    {doc, _rest} = Svmm.Xml.scan(xml)
 
     {:ok,
      %{

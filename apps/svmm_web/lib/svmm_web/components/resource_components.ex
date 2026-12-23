@@ -591,7 +591,17 @@ defmodule SvmmWeb.ResourceComponents do
                 {if Svmm.Storage.shared?(pool), do: "shared", else: "local"}
               </span>
             </td>
-            <td class="px-4 py-2 font-mono text-xs">{blank(pool.path)}</td>
+            <td class="px-4 py-2 font-mono text-xs">
+              {blank(pool.path)}
+              <span
+                :if={Map.get(pool, :outside_pool_roots) == true}
+                id={"#{@id}-#{pool.name}-outside"}
+                title="This pool is outside the directories the agent allows for pools (it was defined with virsh or before this rule). It keeps working; SVMM does not make pools there."
+                class="ml-1 rounded bg-warning/20 px-1.5 py-0.5 font-sans text-[10px] font-medium text-warning-content"
+              >
+                outside pool roots
+              </span>
+            </td>
             <td class="px-4 py-2">
               <.usage_bar
                 :if={pool.active and pool.capacity_bytes > 0}

@@ -62,10 +62,24 @@ defmodule Svmm.Agents.Ingress do
   def handle(%Event{} = ev) do
     now = ev.received_at || DateTime.utc_now()
     Registry.touch_at(ev.agent_id, registry_metadata(ev), now)
-    store(ev, now)
-    broadcast(ev)
+
+    if refused_claim?(ev) do
+      Logger.debug("Dropping #{ev.kind} from #{ev.agent_id}: its host claim was refused")
+    else
+      store(ev, now)
+      broadcast(ev)
+    end
+
     :ok
   end
+
+  # An agent that claimed a host that belongs to another agent says nothing about that host or its
+  # VMs (see `Svmm.Topology.register/3`); it can still say it is there and answer commands.
+  defp refused_claim?(%Event{kind: kind, agent_id: agent_id})
+       when kind in [:vm, :vm_sync_complete, :host_resources],
+       do: Topology.refused?(agent_id)
+
+  defp refused_claim?(_event), do: false
 
   defp broadcast(%Event{kind: :command_progress}), do: :ok
   defp broadcast(ev), do: Phoenix.PubSub.broadcast(Svmm.PubSub, "agents", ev)
@@ -91,6 +105,13 @@ defmodule Svmm.Agents.Ingress do
 
   defp registry_metadata(%Event{payload: payload}), do: payload
 
+  defp bound_host(agent_id) do
+    case Topology.get_connection(agent_id) do
+      %{host_uuid: uuid} -> uuid
+      _ -> nil
+    end
+  end
+
   defp store(%Event{kind: :heartbeat} = ev, _now) do
     Registry.clear_goodbye(ev.agent_id)
   end
@@ -112,6 +133,42 @@ defmodule Svmm.Agents.Ingress do
     case Topology.register(ev.agent_id, ev.payload, now) do
       :ok ->
         :ok
+
+      {:error, :identity_changed} ->
+        host = get_in(ev.payload, [:host, :uuid])
+
+        Logger.warning(
+          "Refused #{ev.agent_id}: its certificate belongs to another host, it now says #{host}"
+        )
+
+        Svmm.Audit.record(%{
+          actor: ev.agent_id,
+          via: :none,
+          action: "agent.identity_changed",
+          target: host,
+          outcome: :denied,
+          detail: %{
+            agent_id: ev.agent_id,
+            claimed_host: host,
+            bound_host: bound_host(ev.agent_id)
+          }
+        })
+
+      {:error, :host_claimed} ->
+        host = get_in(ev.payload, [:host, :uuid])
+
+        Logger.warning(
+          "Refused #{ev.agent_id}: it claims host #{host}, which belongs to another agent"
+        )
+
+        Svmm.Audit.record(%{
+          actor: ev.agent_id,
+          via: :none,
+          action: "agent.host_claim_refused",
+          target: host,
+          outcome: :denied,
+          detail: %{agent_id: ev.agent_id}
+        })
 
       {:error, reason} ->
         Logger.warning("Bad registration from #{ev.agent_id}: #{inspect(reason)}")

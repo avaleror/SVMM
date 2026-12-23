@@ -32,6 +32,23 @@ defmodule SvmmWeb.API.HostController do
     end
   end
 
+  @doc """
+  Allows a refused connection (`refused_host_uuid` in the connection) to be a connection of host
+  `host_uuid`: a second agent of a host, or a new agent id after a reinstall. An agent that claims
+  the UUID of a host that belongs to another agent of the same kind is refused until an
+  administrator says so here; its next registration then goes through.
+  """
+  def bind(conn, %{"agent_id" => agent_id} = params) do
+    uuid = params["host_uuid"]
+    conn = audit(conn, "connection.bind", agent_id, %{host_uuid: uuid})
+
+    with :ok <- authorize(conn, :admin),
+         true <- (is_binary(uuid) and Inventory.get_host(uuid) != nil) || {:error, :not_found},
+         :ok <- Svmm.Topology.bind(agent_id, uuid) do
+      json(conn, %{agent_id: agent_id, host_uuid: uuid})
+    end
+  end
+
   # What the move did to the host's VMs: how many were adopted, which were left and why.
   defp adoption(%{adopted: n, held: held}) do
     %{

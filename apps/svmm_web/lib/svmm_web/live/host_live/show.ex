@@ -855,7 +855,7 @@ defmodule SvmmWeb.HostLive.Show do
                   <td class="px-4 py-2 font-mono text-xs">
                     {conn.agent_id}
                     <div class="text-base-content/50" title="Agent version">
-                      agent {Format.agent_version(conn.agent_version)}
+                      agent {Format.agent_version_note(conn.agent_version)}
                     </div>
                   </td>
                   <td class="px-4 py-2">

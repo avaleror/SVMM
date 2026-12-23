@@ -1,0 +1,110 @@
+defmodule SvmmWeb.SecurityAboutLiveTest do
+  use SvmmWeb.ConnCase, async: false
+
+  import Phoenix.LiveViewTest
+
+  alias Svmm.Agents.{Event, Ingress}
+  alias Svmm.Audit
+
+  setup do
+    clean_inventory_on_exit()
+
+    on_exit(fn ->
+      for {key, _v, _vsn} <- Enum.to_list(EKV.scan(:svmm_cluster, "audit/")),
+          do: EKV.delete(:svmm_cluster, key)
+    end)
+
+    :ok
+  end
+
+  defp register(agent, host) do
+    Ingress.handle(%Event{
+      kind: :registration,
+      agent_id: agent,
+      received_at: DateTime.utc_now(),
+      payload: %{
+        connection_type: :system,
+        user: "",
+        agent_version: "0.8.0",
+        host: %{
+          uuid: host,
+          hostname: "kvm-" <> host,
+          os: %{name: "linux", version: "x", kernel: "6"},
+          cpu_model: "EPYC",
+          cpu_generation: "EPYC-Rome",
+          cpu_vendor: "AMD",
+          cpu_count: 4,
+          memory_bytes: 1_073_741_824,
+          nics: [],
+          capabilities: %{}
+        }
+      }
+    })
+  end
+
+  describe "security log" do
+    setup [:register_and_log_in]
+
+    test "lists an agent that changed its host and lets an administrator allow it", %{conn: conn} do
+      register("sec-a1", "sec-h1")
+      register("sec-a1", "sec-h2")
+
+      {:ok, view, _} = live(conn, ~p"/admin/security")
+      assert has_element?(view, "#refused-sec-a1", "sec-h2")
+      refute has_element?(view, "#refused-empty")
+
+      view |> element("#allow-sec-a1") |> render_click()
+
+      assert has_element?(view, "#refused-empty")
+
+      assert [%{action: "agent.host_allowed", target: "sec-h2"} | _] =
+               Audit.list(action: "agent.")
+    end
+
+    test "shows the audit entries and filters them", %{conn: conn} do
+      Audit.record(%{
+        actor: "bob",
+        via: :none,
+        action: "vm.delete",
+        target: "x",
+        outcome: :denied
+      })
+
+      Audit.record(%{
+        actor: "eve",
+        via: :none,
+        action: "agent.host_claim_refused",
+        target: "h",
+        outcome: :denied
+      })
+
+      {:ok, view, _} = live(conn, ~p"/admin/security")
+      assert render(view) =~ "agent.host_claim_refused"
+      refute render(view) =~ "vm.delete"
+
+      view |> element("#filter-denied") |> render_click()
+      assert render(view) =~ "vm.delete"
+    end
+
+    test "is in the account menu", %{conn: conn} do
+      {:ok, view, _} = live(conn, ~p"/admin/security")
+      assert has_element?(view, "#account-menu #nav-security[aria-current=page]")
+      assert has_element?(view, "#account-menu #nav-users")
+      assert has_element?(view, "#account-menu #nav-password")
+      assert has_element?(view, "#account-menu #logout")
+    end
+  end
+
+  test "a viewer cannot open the security log but sees About", %{conn: conn} do
+    %{conn: conn} = log_in_as(conn, ["viewer"], [])
+    assert {:error, {:redirect, _}} = live(conn, ~p"/admin/security")
+
+    {:ok, view, _} = live(conn, ~p"/about")
+    assert has_element?(view, "#about-license", "Apache License 2.0")
+    assert has_element?(view, "#about-version", Svmm.Version.server())
+    assert has_element?(view, "#about-links a[href='https://github.com/virtmm/SVMM']")
+    assert has_element?(view, "#about-components", "Phoenix LiveView")
+    refute has_element?(view, "#nav-security")
+    refute has_element?(view, "#nav-users")
+  end
+end

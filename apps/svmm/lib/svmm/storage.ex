@@ -38,13 +38,32 @@ defmodule Svmm.Storage do
 
   @doc """
   What identifies the storage behind a pool: its type and its source, with the case of the host
-  name and a trailing slash ignored (`NAS:/export/` is `nas:/export`).
+  name and a trailing slash ignored (`NAS:/export/` is `nas:/export`). The case of the path is kept:
+  `nas:/Data` and `nas:/data` are two exports.
   """
   @spec key(map()) :: {String.t(), String.t()}
   def key(pool) do
-    source = pool |> Map.get(:source, "") |> to_string() |> String.trim() |> String.downcase()
-    {Map.get(pool, :type, ""), String.trim_trailing(source, "/")}
+    type = Map.get(pool, :type, "")
+    source = pool |> Map.get(:source, "") |> to_string() |> String.trim()
+    {type, source |> lower_host(type) |> String.trim_trailing("/")}
   end
+
+  # NFS is host:/export and iSCSI host/target: only the host part is case-insensitive.
+  defp lower_host(source, "netfs") do
+    case String.split(source, ":", parts: 2) do
+      [host, rest] -> String.downcase(host) <> ":" <> rest
+      _ -> source
+    end
+  end
+
+  defp lower_host(source, "iscsi") do
+    case String.split(source, "/", parts: 2) do
+      [host, rest] -> String.downcase(host) <> "/" <> rest
+      _ -> String.downcase(source)
+    end
+  end
+
+  defp lower_host(source, _type), do: source
 
   @doc "Where a volume of a pool is on its host."
   @spec volume_path(map(), String.t()) :: String.t()

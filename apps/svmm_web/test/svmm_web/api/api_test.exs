@@ -507,6 +507,25 @@ defmodule SvmmWeb.APITest do
                         }
                       }}
 
+      # The boot order of single devices, not together with the order by kind of device.
+      assert call(conn, :patch, url, secret, %{"device_boot_order" => "disk:vda"}).status == 422
+      assert call(conn, :patch, url, secret, %{"device_boot_order" => ["vda"]}).status == 422
+
+      assert call(conn, :patch, url, secret, %{
+               "boot_order" => ["hd"],
+               "device_boot_order" => ["disk:vda"]
+             }).status == 422
+
+      assert call(conn, :patch, url, secret, %{
+               "device_boot_order" => ["cdrom:sda", "disk:vda"]
+             }).status == 202
+
+      assert_receive {:sent, ^agent,
+                      %{
+                        action: :change_vm_settings,
+                        params: %{vm_uuid: ^uuid, device_boot_order: ["cdrom:sda", "disk:vda"]}
+                      }}
+
       # A viewer cannot change settings.
       assert call(conn, :patch, url, token(u, "viewer"), %{"vcpus" => 2}).status == 403
     end
@@ -936,7 +955,8 @@ defmodule SvmmWeb.APITest do
     end
 
     test "storage pools: create and act, scoped and checked", %{conn: conn, users: u} = ctx do
-      secret = token(u, "power_user")
+      secret = token(u, "admin")
+      power = token(u, "power_user")
       agent = ctx.vm_a.agent
       base = "/api/v1/connections/#{agent}/pools"
 
@@ -989,15 +1009,49 @@ defmodule SvmmWeb.APITest do
                         params: %{name: "images", op: :delete, delete_volumes: true}
                       }}
 
+      # A pool is made and deleted by an admin; a power user may start, stop and refresh it.
+      assert call(conn, :post, base, power, body).status == 403
+      assert call(conn, :post, base <> "/images/actions/delete", power).status == 403
+      assert call(conn, :post, base <> "/images/actions/stop", power).status == 202
+      assert_receive {:sent, ^agent, %{params: %{name: "images", op: :stop}}}
+
+      # The path is the agent's to choose when it is left out.
+      assert call(conn, :post, base, secret, Map.delete(body, "target_path")).status == 202
+      assert_receive {:sent, ^agent, %{action: :create_pool, params: %{target_path: ""}}}
+
       assert call(conn, :post, base <> "/images/actions/refresh", secret).status == 202
       assert_receive {:sent, ^agent, %{params: %{op: :refresh, delete_volumes: false}}}
       assert call(conn, :post, base <> "/images/actions/explode", secret).status == 422
       assert call(conn, :post, base <> "/nope/actions/start", secret).status == 404
 
       other = "/api/v1/connections/#{ctx.vm_b.agent}/pools"
-      assert call(conn, :post, other, secret, body).status == 404
+      # A host the power user cannot see is not found; what is not theirs to do is forbidden.
+      assert call(conn, :post, other <> "/images/actions/refresh", power).status == 404
       assert call(conn, :post, base, token(u, "viewer"), body).status == 403
       refute_receive {:sent, _, _}
+    end
+
+    test "an agent that claims the host of another is refused until an admin allows it",
+         %{conn: conn, users: u} = ctx do
+      %{host: host} = ctx.vm_a
+
+      # The same host UUID, from an agent of its own.
+      send_event("agent-rogue", :registration, %{
+        connection_type: :system,
+        user: "",
+        agent_version: "0.2.0",
+        host: %{uuid: host, hostname: "evil", os: %{}, cpu_model: "x", cpu_count: 99}
+      })
+
+      assert Inventory.get_host(host).cpu_count == 1
+      assert Svmm.Topology.refused?("agent-rogue")
+
+      url = "/api/v1/connections/agent-rogue/bind"
+      assert call(conn, :post, url, token(u, "power_user"), %{"host_uuid" => host}).status == 403
+      assert call(conn, :post, url, token(u, "admin"), %{"host_uuid" => "nope"}).status == 404
+      assert call(conn, :post, url, token(u, "admin"), %{"host_uuid" => host}).status == 200
+      refute Svmm.Topology.refused?("agent-rogue")
+      EKV.delete(:svmm_cluster, "topology/connections/agent-rogue")
     end
 
     test "an admin edits the XML, with the same checks as the UI",
@@ -1013,7 +1067,37 @@ defmodule SvmmWeb.APITest do
       assert call(conn, :put, path, secret, %{"xml" => renamed}).status == 422
       assert call(conn, :put, path, secret, %{"xml" => "nope"}).status == 422
       assert call(conn, :put, path, token(u, "viewer"), %{"xml" => xml}).status == 403
-      assert call(conn, :put, path, token(u, "power_user"), %{"xml" => xml}).status == 202
+      # Hand-written XML is an administrator's tool: it can attach host disks and directories.
+      assert call(conn, :put, path, token(u, "power_user"), %{"xml" => xml}).status == 403
+
+      # And not even an administrator may run QEMU arguments on the host through it.
+      qemu =
+        "<domain xmlns:qemu='http://libvirt.org/schemas/domain/qemu/1.0'>" <>
+          "<name>#{ctx.vm_a.name}</name><uuid>#{ctx.vm_a.uuid}</uuid>" <>
+          "<qemu:commandline><qemu:arg value='-fw_cfg'/></qemu:commandline></domain>"
+
+      resp = call(conn, :put, path, secret, %{"xml" => qemu})
+      assert resp.status == 422
+      assert resp.resp_body =~ "qemu:commandline"
+      refute_received {:sent, _, %{action: :define_vm}}
+    end
+
+    test "a VM from raw XML needs an administrator and no qemu:commandline",
+         %{conn: conn, users: u} = ctx do
+      xml = "<domain type='kvm'><name>raw-1</name><memory>1</memory><devices/></domain>"
+
+      assert call(conn, :post, "/api/v1/vms", token(u, "power_user"), %{"xml" => xml}).status ==
+               403
+
+      qemu =
+        "<domain type='kvm' xmlns:qemu='http://libvirt.org/schemas/domain/qemu/1.0'>" <>
+          "<name>raw-2</name><qemu:commandline><qemu:arg value='-D'/></qemu:commandline></domain>"
+
+      resp = call(conn, :post, "/api/v1/vms", token(u, "admin"), %{"xml" => qemu})
+      assert resp.status == 422
+      assert resp.resp_body =~ "namespace"
+      refute_received {:sent, _, _}
+      _ = ctx
     end
 
     test "an admin deletes a VM and picks the disks", %{conn: conn, users: u} = ctx do

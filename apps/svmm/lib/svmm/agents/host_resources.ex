@@ -12,6 +12,12 @@ defmodule Svmm.Agents.HostResources do
 
   @table __MODULE__
 
+  # One agent can report this much, and no more is kept: every open Networks page reads all of it.
+  @max_networks 256
+  @max_pools 256
+  @max_devices 1024
+  @max_interfaces 512
+
   @type t :: %{
           networks: [map()],
           pools: [map()],
@@ -28,10 +34,10 @@ defmodule Svmm.Agents.HostResources do
   @spec put(String.t(), map(), DateTime.t()) :: :ok
   def put(agent_id, %{networks: networks, pools: pools} = report, now \\ DateTime.utc_now()) do
     entry = %{
-      networks: networks,
-      pools: pools,
-      devices: Map.get(report, :devices, []),
-      interfaces: Map.get(report, :interfaces, []),
+      networks: Enum.take(networks, @max_networks),
+      pools: Enum.take(pools, @max_pools),
+      devices: report |> Map.get(:devices, []) |> Enum.take(@max_devices),
+      interfaces: report |> Map.get(:interfaces, []) |> Enum.take(@max_interfaces),
       topology: Map.get(report, :topology),
       reported_at: now
     }

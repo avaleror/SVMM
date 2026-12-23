@@ -47,6 +47,12 @@ defmodule Svmm.VmActions do
         }) ::
           :ok | {:error, String.t()}
   def check_edit(xml, vm) do
+    with :ok <- Svmm.Xml.check_raw(xml) do
+      check_identity(xml, vm)
+    end
+  end
+
+  defp check_identity(xml, vm) do
     case Svmm.VmDevices.identity(xml) do
       :error ->
         {:error, "That is not valid XML."}

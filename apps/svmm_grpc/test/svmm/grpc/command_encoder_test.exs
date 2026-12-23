@@ -52,6 +52,24 @@ defmodule Svmm.Grpc.CommandEncoderTest do
     assert cmd.name == nil and cmd.boot_order == nil and cmd.firmware == nil
   end
 
+  test "change_vm_settings sends the boot order of single devices" do
+    assert {:ok, ev} =
+             encode(:change_vm_settings, %{
+               vm_uuid: "u",
+               device_boot_order: ["cdrom:sda", "interface:52:54:00:aa:bb:cc", "disk:vda"]
+             })
+
+    assert {:ok, cmd} = Events.parse_change_vm_settings(ev)
+
+    assert Enum.map(cmd.device_boot_order.devices, &{&1.kind, &1.id}) == [
+             {:KIND_DISK, "sda"},
+             {:KIND_INTERFACE, "52:54:00:aa:bb:cc"},
+             {:KIND_DISK, "vda"}
+           ]
+
+    assert cmd.boot_order == nil
+  end
+
   test "change_vm_settings sends the tuning, empty to remove it" do
     alias Svmm.Agents.VmTuning
 

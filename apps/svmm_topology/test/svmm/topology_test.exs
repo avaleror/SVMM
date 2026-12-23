@@ -74,6 +74,93 @@ defmodule Svmm.TopologyTest do
     end
   end
 
+  describe "a host belongs to the agent that registered it" do
+    test "another system agent claiming the host changes nothing and is refused" do
+      :ok = Topology.register("a1", registration("h1", :system, %{cpu_count: 16}), @now)
+
+      assert {:error, :host_claimed} =
+               Topology.register("rogue", registration("h1", :system, %{cpu_count: 99}), @now)
+
+      # The host keeps what the first agent said, and the rogue connection has no host.
+      assert Topology.get_host("h1").cpu_count == 16
+      assert %{host_uuid: nil, refused_uuid: "h1"} = Topology.get_connection("rogue")
+      assert Topology.refused?("rogue")
+      refute Topology.refused?("a1")
+
+      assert [%{agent_id: "a1"}] =
+               Enum.filter(Topology.list_connections(), &(&1.host_uuid == "h1"))
+    end
+
+    test "the first agent can register again, and so can a session agent of the machine" do
+      :ok = Topology.register("a1", registration("h1"), @now)
+      assert :ok = Topology.register("a1", registration("h1"), @now)
+      assert :ok = Topology.register("s1", registration("h1", :session), @now)
+      # Another user's session agent is another connection, not another claim.
+      assert {:error, :host_claimed} = Topology.register("s2", registration("h1", :session), @now)
+    end
+
+    test "an administrator can allow the refused agent, which then registers" do
+      :ok = Topology.register("a1", registration("h1"), @now)
+      {:error, :host_claimed} = Topology.register("a2", registration("h1"), @now)
+
+      assert :ok = Topology.bind("a2", "h1")
+      refute Topology.refused?("a2")
+      assert :ok = Topology.register("a2", registration("h1"), @now)
+      assert %{host_uuid: "h1"} = Topology.get_connection("a2")
+      assert {:error, :not_found} = Topology.bind("nobody", "h1")
+    end
+
+    test "a host with no connection left can be taken by a new agent" do
+      :ok = Topology.register("a1", registration("h1"), @now)
+      EKV.delete(:topology_test, "topology/connections/a1")
+      assert :ok = Topology.register("a9", registration("h1"), @now)
+    end
+  end
+
+  describe "a certificate stays with the host it first registered" do
+    test "the same agent with another host UUID is refused and keeps its host" do
+      :ok = Topology.register("a1", registration("h1", :system, %{cpu_count: 16}), @now)
+
+      assert {:error, :identity_changed} =
+               Topology.register("a1", registration("h2", :system, %{cpu_count: 99}), @now)
+
+      # Nothing was taken from it: not the old host, not a new one.
+      assert Topology.get_host("h2") == nil
+      assert Topology.get_host("h1").cpu_count == 16
+      assert %{host_uuid: "h1", refused_uuid: "h2"} = Topology.get_connection("a1")
+      assert Topology.refused?("a1")
+    end
+
+    test "the host may change its name and its hardware, the UUID stays" do
+      :ok =
+        Topology.register(
+          "a1",
+          registration("h1", :system, %{hostname: "old", cpu_count: 8}),
+          @now
+        )
+
+      assert :ok =
+               Topology.register(
+                 "a1",
+                 registration("h1", :system, %{hostname: "new", cpu_count: 16}),
+                 @now
+               )
+
+      assert %{hostname: "new", cpu_count: 16} = Topology.get_host("h1")
+      refute Topology.refused?("a1")
+    end
+
+    test "an administrator can allow the new UUID, and the agent then registers with it" do
+      :ok = Topology.register("a1", registration("h1"), @now)
+      {:error, :identity_changed} = Topology.register("a1", registration("h2"), @now)
+
+      assert :ok = Topology.bind("a1", "h2")
+      assert :ok = Topology.register("a1", registration("h2"), @now)
+      assert %{host_uuid: "h2"} = Topology.get_connection("a1")
+      refute Topology.refused?("a1")
+    end
+  end
+
   describe "system connection priority" do
     defp richer,
       do: %{capabilities: %{libvirt_version: "10.10.2", domain: %{uefi: true}}, cpu_count: 16}
@@ -113,7 +200,7 @@ defmodule Svmm.TopologyTest do
       :ok = Topology.register("sys", registration("hr", :system, poorer()), @now)
       assert %{cpu_count: 4} = Topology.get_host("hr")
 
-      :ok = Topology.register("sys", registration("hs", :system, richer()), @now)
+      :ok = Topology.register("sys2", registration("hs", :system, richer()), @now)
       :ok = Topology.register("ses", registration("ht", :session, poorer()), @now)
       assert %{cpu_count: 4} = Topology.get_host("ht")
     end

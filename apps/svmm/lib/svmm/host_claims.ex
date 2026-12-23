@@ -84,7 +84,7 @@ defmodule Svmm.HostClaims do
     if String.contains?(xml, ["<!DOCTYPE", "<!ENTITY"]) do
       empty()
     else
-      {doc, _rest} = :xmerl_scan.string(String.to_charlist(xml), quiet: true)
+      {doc, _rest} = Svmm.Xml.scan(xml)
       claim_of(doc)
     end
   catch

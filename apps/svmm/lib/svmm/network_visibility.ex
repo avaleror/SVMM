@@ -35,6 +35,7 @@ defmodule Svmm.NetworkVisibility do
 
   @type fabric :: %{
           name: String.t(),
+          cluster_id: String.t() | nil,
           bridge: String.t(),
           forward_mode: String.t() | nil,
           subnet: String.t() | nil,
@@ -76,12 +77,20 @@ defmodule Svmm.NetworkVisibility do
         {host, conn.agent_id, net}
       end
 
+    # A network is a name within a cluster: hosts of two clusters that call a network the same
+    # have nothing to do with each other.
     grouped_by_net_name =
-      Enum.group_by(all_host_nets, fn {_host, _agent, net} -> net.name end)
+      Enum.group_by(all_host_nets, fn {host, _agent, net} -> {host.cluster_id, net.name} end)
 
     # For each network name, find attached VMs
-    for {name, host_net_pairs} <- grouped_by_net_name do
+    for {{cluster_id, name}, host_net_pairs} <- grouped_by_net_name do
       first_net = elem(hd(host_net_pairs), 2)
+      host_uuids = host_net_pairs |> Enum.map(fn {host, _a, _n} -> host.uuid end) |> MapSet.new()
+      modes = for {_host, _agent, net} <- host_net_pairs, do: net.forward_mode
+
+      # It reaches the physical network only where every host says so: one host that reports
+      # `bridge` for a name does not make the NAT copies of the others one network.
+      spans? = Enum.all?(modes, &(&1 in @spanning_modes))
 
       host_presences =
         Enum.map(host_net_pairs, fn {host, conn_agent, net} ->
@@ -103,6 +112,7 @@ defmodule Svmm.NetworkVisibility do
 
       attached_vms =
         for vm <- vms,
+            MapSet.member?(host_uuids, vm.host_uuid),
             iface <- devices_interfaces(vm),
             matches_network?(iface, name, first_net.bridge) do
           ips = VmAddresses.ips(vm.agent_id, vm.uuid, now)
@@ -122,12 +132,12 @@ defmodule Svmm.NetworkVisibility do
 
       %{
         name: name,
+        cluster_id: cluster_id,
         bridge: first_net.bridge,
         forward_mode: first_net.forward_mode,
         subnet: first_net.address,
-        spans_hosts?: first_net.forward_mode in @spanning_modes,
-        local_copies?:
-          length(host_presences) > 1 and first_net.forward_mode not in @spanning_modes,
+        spans_hosts?: spans?,
+        local_copies?: length(host_presences) > 1 and not spans?,
         hosts: host_presences,
         vms: attached_vms
       }

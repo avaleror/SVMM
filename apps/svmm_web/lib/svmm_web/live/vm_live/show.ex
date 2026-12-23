@@ -51,7 +51,12 @@ defmodule SvmmWeb.VmLive.Show do
          |> assign(:operate?, Svmm.Auth.Policy.allowed?(socket.assigns.principal, :operate))
          |> assign(:manage?, Svmm.Auth.Policy.allowed?(socket.assigns.principal, :manage))
          |> assign(confirm_clone?: false, clone_form: nil, clone_command: nil, clone_uuid: nil)
-         |> assign(editing_settings?: false, settings_form: nil)
+         |> assign(
+           editing_settings?: false,
+           settings_form: nil,
+           boot_choices: [],
+           device_slots: 0
+         )
          |> assign(
            :nic_form,
            to_form(
@@ -129,6 +134,7 @@ defmodule SvmmWeb.VmLive.Show do
   end
 
   @boot_slots 3
+  @device_slots 6
 
   defp settings_of(vm) do
     case Svmm.VmSettings.parse(vm.xml) do
@@ -148,6 +154,7 @@ defmodule SvmmWeb.VmLive.Show do
 
         s ->
           boot = Enum.take(s.boot.order, @boot_slots)
+          by_device = Enum.take(s.boot.by_device, @device_slots)
 
           %{
             "name" => vm.name,
@@ -158,11 +165,22 @@ defmodule SvmmWeb.VmLive.Show do
           }
           |> Map.merge(tuning_values(vm))
           |> Map.merge(
-            Map.new(1..@boot_slots, fn i -> {"boot#{i}", Enum.at(boot, i - 1, "")} end)
+            Map.new(1..@boot_slots, fn i ->
+              {"boot#{i}", if(by_device == [], do: Enum.at(boot, i - 1, ""), else: "")}
+            end)
           )
+          |> Map.merge(
+            Map.new(1..@device_slots, fn i -> {"bootdev#{i}", Enum.at(by_device, i - 1, "")} end)
+          )
+          |> Map.put("boot_by_device", to_string(by_device != []))
       end
 
-    assign(socket, editing_settings?: true, settings_form: to_form(values, as: :settings))
+    assign(socket,
+      editing_settings?: true,
+      settings_form: to_form(values, as: :settings),
+      boot_choices: boot_choices(s),
+      device_slots: min(@device_slots, length(boot_choices(s)) - 1)
+    )
   end
 
   # The tuning of the VM as the form's fields.
@@ -247,7 +265,7 @@ defmodule SvmmWeb.VmLive.Show do
         :secure_boot,
         form["secure_boot"] == "true"
       )
-      |> put_if(boot != [] and boot != s.boot.order, :boot_order, boot)
+      |> Map.merge(boot_changes(s, form, boot))
 
     with {:ok, tuning} <-
            tuning_change(vm, form, to_int(form["vcpus"]), mib(form["memory_mib"])) do
@@ -255,6 +273,23 @@ defmodule SvmmWeb.VmLive.Show do
       if changes == %{}, do: {:error, {:conflict, "Nothing was changed."}}, else: {:ok, changes}
     end
   end
+
+  # The boot order of single devices wins over the one by kind of device, which libvirt does not
+  # allow next to it.
+  defp boot_changes(s, form, boot) do
+    devices =
+      for i <- 1..@device_slots, dev = Map.get(form, "bootdev#{i}", ""), dev != "", do: dev
+
+    cond do
+      devices != [] and devices != s.boot.by_device -> %{device_boot_order: devices}
+      s.boot.by_device == [] and boot != [] and boot != s.boot.order -> %{boot_order: boot}
+      true -> %{}
+    end
+  end
+
+  defp boot_choices(nil), do: []
+
+  defp boot_choices(s), do: [{"(none)", ""} | Enum.map(s.boot.devices, &{&1.label, &1.id})]
 
   defp put_if(map, true, key, value), do: Map.put(map, key, value)
   defp put_if(map, _false, _key, _value), do: map
@@ -1664,7 +1699,7 @@ defmodule SvmmWeb.VmLive.Show do
               options={[{"Off", "false"}, {"On", "true"}]}
             />
           </div>
-          <fieldset class="mt-3">
+          <fieldset :if={@settings_form[:boot_by_device].value != "true"} class="mt-3">
             <legend class="font-medium">Boot order</legend>
             <div class="grid gap-3 sm:grid-cols-3">
               <.input
@@ -1680,6 +1715,27 @@ defmodule SvmmWeb.VmLive.Show do
                   {"Network", "network"},
                   {"Floppy", "fd"}
                 ]}
+              />
+            </div>
+          </fieldset>
+          <fieldset :if={length(@boot_choices) > 1} class="mt-3">
+            <legend class="font-medium">Boot order by device</legend>
+            <p class="text-sm text-base-content/60">
+              Boots from these disks and network interfaces in this order. It replaces the order
+              above; leave it empty to keep the order as it is. The devices you do not list are
+              tried after the listed ones, so the VM still starts when a listed device is gone.
+              <span :if={@settings_form[:boot_by_device].value == "true"}>
+                This VM's order is set on its devices.
+              </span>
+            </p>
+            <div class="grid gap-3 sm:grid-cols-3">
+              <.input
+                :for={i <- 1..@device_slots}
+                field={@settings_form[String.to_atom("bootdev#{i}")]}
+                id={"settings-bootdev#{i}"}
+                type="select"
+                label={"#{i}."}
+                options={@boot_choices}
               />
             </div>
           </fieldset>
