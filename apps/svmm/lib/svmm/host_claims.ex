@@ -24,21 +24,28 @@ defmodule Svmm.HostClaims do
   A claim is a map:
 
       %{vcpu_cpus: MapSet.t(cpu), other_cpus: MapSet.t(cpu), hugepages: %{size_kib => bytes},
-        devices: MapSet.t(pci_address)}
+        devices: MapSet.t(pci_address), unreadable?: boolean}
+
+  `unreadable?` is true when the definition (or a cpuset, a page size or a PCI address in it) could
+  not be read: what it holds is then **unknown**, not nothing. A host with such a VM is not
+  given CPUs, huge pages or devices (`conflicts/3`), and such a claim is never granted.
   """
+
+  alias Svmm.{CpuSet, Xml}
 
   @type claim :: %{
           vcpu_cpus: MapSet.t(non_neg_integer()),
           other_cpus: MapSet.t(non_neg_integer()),
           hugepages: %{pos_integer() => non_neg_integer()},
-          devices: MapSet.t(String.t())
+          devices: MapSet.t(String.t()),
+          unreadable?: boolean()
         }
 
   @typedoc "A claim of someone else on the host: a VM, or a create still in flight."
   @type holder :: %{name: String.t(), claim: claim()}
 
   @typedoc "Why a claim does not fit: what kind of resource, and a sentence for the operator."
-  @type conflict :: {:cpus | :hugepages | :devices, String.t()}
+  @type conflict :: {:cpus | :hugepages | :devices | :unreadable, String.t()}
 
   @doc "A claim of nothing."
   @spec empty() :: claim()
@@ -47,8 +54,13 @@ defmodule Svmm.HostClaims do
       vcpu_cpus: MapSet.new(),
       other_cpus: MapSet.new(),
       hugepages: %{},
-      devices: MapSet.new()
+      devices: MapSet.new(),
+      unreadable?: false
     }
+
+  @doc "A claim of something that could not be read: nothing is known about what it holds."
+  @spec unreadable() :: claim()
+  def unreadable, do: %{empty() | unreadable?: true}
 
   @doc "True when the claim holds nothing."
   @spec empty?(claim()) :: boolean()
@@ -62,55 +74,76 @@ defmodule Svmm.HostClaims do
   def from_request(tuning, memory_bytes, devices \\ []) do
     t = tuning || %{}
 
+    {vcpu_cpus, bad_vcpu?} = t |> Map.get(:vcpu_pins, []) |> Enum.map(& &1.host_cpus) |> cpus()
+
+    {other_cpus, bad_other?} =
+      [Map.get(t, :emulator_cpus, "") | Enum.map(Map.get(t, :iothread_pins, []), & &1.host_cpus)]
+      |> cpus()
+
     %{
-      vcpu_cpus: t |> Map.get(:vcpu_pins, []) |> Enum.map(& &1.host_cpus) |> cpus(),
-      other_cpus:
-        [
-          Map.get(t, :emulator_cpus, "")
-          | Enum.map(Map.get(t, :iothread_pins, []), & &1.host_cpus)
-        ]
-        |> cpus(),
+      vcpu_cpus: vcpu_cpus,
+      other_cpus: other_cpus,
       hugepages: hugepages(Map.get(t, :hugepage_kib, 0), memory_bytes),
-      devices: MapSet.new(devices, &String.downcase/1)
+      devices: MapSet.new(devices, &String.downcase/1),
+      unreadable?: bad_vcpu? or bad_other?
     }
   end
 
   @doc """
-  The claim of a domain XML (what a VM defined from it holds). An XML that does not parse holds
-  nothing; libvirt would not have it either.
+  The claim of a domain XML (what a VM defined from it holds). No XML (`nil`, `""`) holds nothing.
+  An XML that cannot be read (not well formed, too big, with a DTD, a cpuset or an address that
+  does not parse) is `unreadable/0`: it may hold anything, so it is never taken for a VM that holds
+  nothing. A definition libvirt would refuse cannot be on a host, but what SVMM cannot read it also
+  cannot check, and the answer to that is "no", not "all clear".
   """
   @spec from_xml(String.t() | nil) :: claim()
-  def from_xml(xml) when is_binary(xml) do
-    if String.contains?(xml, ["<!DOCTYPE", "<!ENTITY"]) do
-      empty()
-    else
-      {doc, _rest} = Svmm.Xml.scan(xml)
-      claim_of(doc)
+  def from_xml(xml) when xml in [nil, ""], do: empty()
+
+  def from_xml(xml) do
+    case Xml.parse(xml) do
+      {:ok, doc} -> claim_of(doc)
+      {:error, _} -> unreadable()
     end
-  catch
-    _kind, _reason -> empty()
   end
 
-  def from_xml(_xml), do: empty()
-
   defp claim_of(doc) do
-    page = List.first(nodes(doc, ~c"/domain/memoryBacking/hugepages/page"))
+    {vcpu_cpus, bad_vcpu?} =
+      doc |> nodes("/domain/cputune/vcpupin") |> Enum.map(&attr(&1, "cpuset")) |> cpus()
+
+    {other_cpus, bad_other?} =
+      (nodes(doc, "/domain/cputune/emulatorpin") ++ nodes(doc, "/domain/cputune/iothreadpin"))
+      |> Enum.map(&attr(&1, "cpuset"))
+      |> cpus()
+
+    {hugepages, bad_pages?} = pages(doc)
+
+    {devices, bad_devices?} =
+      doc |> nodes("/domain/devices/hostdev[@type='pci']") |> pci_addresses()
 
     %{
-      vcpu_cpus:
-        doc |> nodes(~c"/domain/cputune/vcpupin") |> Enum.map(&attr(&1, ~c"cpuset")) |> cpus(),
-      other_cpus:
-        (nodes(doc, ~c"/domain/cputune/emulatorpin") ++
-           nodes(doc, ~c"/domain/cputune/iothreadpin"))
-        |> Enum.map(&attr(&1, ~c"cpuset"))
-        |> cpus(),
-      hugepages:
-        if(page,
-          do: hugepages(kib(attr(page, ~c"size"), attr(page, ~c"unit")), memory_bytes(doc)),
-          else: %{}
-        ),
-      devices: doc |> nodes(~c"/domain/devices/hostdev[@type='pci']") |> pci_addresses()
+      vcpu_cpus: vcpu_cpus,
+      other_cpus: other_cpus,
+      hugepages: hugepages,
+      devices: devices,
+      unreadable?: bad_vcpu? or bad_other? or bad_pages? or bad_devices?
     }
+  end
+
+  # The huge pages of the domain: its whole memory in pages of the size given. A page element
+  # whose size or whose memory does not read is unknown, not "no huge pages".
+  defp pages(doc) do
+    case nodes(doc, "/domain/memoryBacking/hugepages/page") do
+      [] ->
+        {%{}, false}
+
+      [page | _] ->
+        size = kib(attr(page, "size"), attr(page, "unit"))
+        memory = memory_bytes(doc)
+
+        if size > 0 and memory > 0,
+          do: {hugepages(size, memory), false},
+          else: {%{}, true}
+    end
   end
 
   @doc """
@@ -145,7 +178,8 @@ defmodule Svmm.HostClaims do
         vcpu_cpus: MapSet.union(acc.vcpu_cpus, c.vcpu_cpus),
         other_cpus: MapSet.union(acc.other_cpus, c.other_cpus),
         hugepages: Map.merge(acc.hugepages, c.hugepages, fn _k, a, b -> a + b end),
-        devices: MapSet.union(acc.devices, c.devices)
+        devices: MapSet.union(acc.devices, c.devices),
+        unreadable?: acc.unreadable? or c.unreadable?
       }
     end)
   end
@@ -156,8 +190,36 @@ defmodule Svmm.HostClaims do
   """
   @spec conflicts(map(), [holder()], claim()) :: [conflict()]
   def conflicts(host, holders, claim) do
-    cpu_conflicts(holders, claim) ++
+    unreadable_conflicts(holders, claim) ++
+      cpu_conflicts(holders, claim) ++
       hugepage_conflicts(host, holders, claim) ++ device_conflicts(holders, claim)
+  end
+
+  # What cannot be read cannot be shown to fit. A claim that holds nothing needs no check, so a
+  # VM that asks for no CPUs, pages or devices is never held back by another VM's bad XML.
+  defp unreadable_conflicts(holders, claim) do
+    cond do
+      claim.unreadable? ->
+        [
+          {:unreadable,
+           "What this VM asks for (CPU pins, huge pages, devices) could not be read."}
+        ]
+
+      not asks?(claim) ->
+        []
+
+      true ->
+        for %{name: name, claim: %{unreadable?: true}} <- holders do
+          {:unreadable,
+           "The definition of #{name} could not be read, so SVMM cannot tell which host " <>
+             "CPUs, huge pages and devices it holds."}
+        end
+    end
+  end
+
+  defp asks?(claim) do
+    MapSet.size(claim.vcpu_cpus) + MapSet.size(claim.other_cpus) + map_size(claim.hugepages) +
+      MapSet.size(claim.devices) > 0
   end
 
   defp cpu_conflicts(holders, claim) do
@@ -249,43 +311,19 @@ defmodule Svmm.HostClaims do
   # --- parsing ---
 
   # libvirt cpusets, with the exclusions libvirt allows ("0-7,^3") since an XML made outside SVMM
-  # may use them. A set that does not parse holds nothing.
+  # may use them. `{cpus, bad?}`: a set that does not read (`Svmm.CpuSet`, which is bounded in time)
+  # is `bad?`, not an empty set; a missing or empty one has nothing to claim.
   defp cpus(sets) do
-    sets
-    |> Enum.flat_map(&cpuset/1)
-    |> MapSet.new()
-  end
+    Enum.reduce(sets, {MapSet.new(), false}, fn
+      set, acc when set in [nil, ""] ->
+        acc
 
-  defp cpuset(s) when is_binary(s) and s != "" do
-    {plus, minus} =
-      s
-      |> String.split(",", trim: true)
-      |> Enum.map(&String.trim/1)
-      |> Enum.reduce({[], []}, fn
-        "^" <> part, {p, m} -> {p, m ++ range(part)}
-        part, {p, m} -> {p ++ range(part), m}
-      end)
-
-    plus -- minus
-  end
-
-  defp cpuset(_), do: []
-
-  defp range(part) do
-    case String.split(part, "-") do
-      [a] -> span(a, a)
-      [a, b] -> span(a, b)
-      _ -> []
-    end
-  end
-
-  defp span(a, b) do
-    with {from, ""} when from >= 0 <- Integer.parse(a),
-         {to, ""} when to >= from and to - from <= 4096 <- Integer.parse(b) do
-      Enum.to_list(from..to)
-    else
-      _ -> []
-    end
+      set, {cpus, bad?} ->
+        case CpuSet.parse(set, exclusions: true) do
+          {:ok, list} -> {MapSet.union(cpus, MapSet.new(list)), bad?}
+          :error -> {cpus, true}
+        end
+    end)
   end
 
   defp hugepages(size_kib, memory_bytes)
@@ -295,8 +333,8 @@ defmodule Svmm.HostClaims do
   defp hugepages(_size_kib, _memory_bytes), do: %{}
 
   defp memory_bytes(doc) do
-    case nodes(doc, ~c"/domain/memory") do
-      [m | _] -> kib(text(m), attr(m, ~c"unit")) * 1024
+    case nodes(doc, "/domain/memory") do
+      [m | _] -> kib(text(m), attr(m, "unit")) * 1024
       [] -> 0
     end
   end
@@ -314,9 +352,25 @@ defmodule Svmm.HostClaims do
   defp unit_kib(u) when u in ["GiB", "G", "g"], do: 1024 * 1024
   defp unit_kib(_kib), do: 1
 
+  # `{addresses, bad?}`: a hostdev without a readable address is `bad?`, not "no device".
   defp pci_addresses(hostdevs) do
-    for hd <- hostdevs, a <- nodes(hd, ~c"source/address"), into: MapSet.new() do
-      [d, b, s, f] = Enum.map([~c"domain", ~c"bus", ~c"slot", ~c"function"], &hex(attr(a, &1)))
+    addresses =
+      for hd <- hostdevs, do: Enum.map(nodes(hd, "source/address"), &pci_address/1)
+
+    bad? =
+      Enum.any?(hostdevs, &(nodes(&1, "source/address") == [])) or
+        :error in List.flatten(addresses)
+
+    {addresses |> List.flatten() |> Enum.reject(&(&1 == :error)) |> MapSet.new(), bad?}
+  end
+
+  defp pci_address(a) do
+    parts = Enum.map(["domain", "bus", "slot", "function"], &hex(attr(a, &1)))
+
+    if :error in parts do
+      :error
+    else
+      [d, b, s, f] = parts
       :io_lib.format(~c"~4.16.0b:~2.16.0b:~2.16.0b.~.16b", [d, b, s, f]) |> to_string()
     end
   end
@@ -326,27 +380,15 @@ defmodule Svmm.HostClaims do
   defp hex(h) when is_binary(h) do
     case Integer.parse(h, 16) do
       {n, ""} -> n
-      _ -> 0
+      _ -> :error
     end
   end
 
-  defp hex(_), do: 0
+  defp hex(_), do: :error
 
-  defp nodes(doc, path), do: :xmerl_xpath.string(path, doc)
-
-  defp attr(node, name) do
-    case :xmerl_xpath.string(~c"@" ++ name, node) do
-      [{:xmlAttribute, _, _, _, _, _, _, _, value, _} | _] -> to_string(value)
-      _ -> nil
-    end
-  end
-
-  defp text(node) do
-    node
-    |> then(&:xmerl_xpath.string(~c"text()", &1))
-    |> Enum.map_join(fn {:xmlText, _, _, _, value, _} -> to_string(value) end)
-    |> String.trim()
-  end
+  defp nodes(doc, path), do: Xml.all(doc, path)
+  defp attr(node, name), do: Xml.attr(node, name)
+  defp text(node), do: Xml.string_value(node) |> String.trim()
 
   # --- text ---
 

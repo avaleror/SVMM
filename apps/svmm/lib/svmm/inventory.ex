@@ -281,7 +281,11 @@ defmodule Svmm.Inventory do
   defp vm_view(vm, ctx) do
     conn = Enum.find(ctx.connections, &(&1.agent_id == vm.agent_id))
     host = conn && Map.get(ctx.hosts, conn.host_uuid)
-    alive? = conn != nil and connection_view(conn, ctx).alive?
+    # An agent that was refused (a host claim, a changed identity) is not one to send work to.
+    alive? =
+      conn != nil and not is_binary(Map.get(conn, :refused_uuid)) and
+        connection_view(conn, ctx).alive?
+
     cluster_id = host && host.cluster_id
     state = VmStates.get(vm.agent_id, vm.uuid)
 

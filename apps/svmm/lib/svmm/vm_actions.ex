@@ -64,15 +64,36 @@ defmodule Svmm.VmActions do
         {:error, "The UUID must stay #{vm.uuid}."}
 
       {:ok, _} ->
-        case Svmm.VmDevices.vnc_exposed(xml) do
-          nil ->
-            :ok
+        vnc_check(xml)
+    end
+  end
 
-          address ->
-            {:error,
-             "The VNC display listens on #{address}: its console could not be opened. " <>
-               "Set listen to 127.0.0.1 (or use a unix socket)."}
-        end
+  @doc """
+  Whether the VNC display of a hand-written definition is safe to accept: `:ok`, or
+  `{:error, message}` when it listens on a non-local address, or when the XML cannot be read (an
+  unreadable definition is not a safe one).
+  """
+  @spec vnc_check(term()) :: :ok | {:error, String.t()}
+  def vnc_check(xml) do
+    case vnc_error(xml) do
+      nil -> :ok
+      message -> {:error, message}
+    end
+  end
+
+  @doc "The message `vnc_check/1` gives, or `nil` when the VNC display is safe."
+  @spec vnc_error(term()) :: String.t() | nil
+  def vnc_error(xml) do
+    case Svmm.VmDevices.vnc_check(xml) do
+      :ok ->
+        nil
+
+      {:exposed, address} ->
+        "The VNC display listens on #{address}: its console could not be opened. " <>
+          "Set listen to 127.0.0.1 (or use a unix socket)."
+
+      :unreadable ->
+        "The VNC display could not be checked: that XML could not be read."
     end
   end
 

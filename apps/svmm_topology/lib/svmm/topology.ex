@@ -278,11 +278,16 @@ defmodule Svmm.Topology do
     {:error, :identity_changed}
   end
 
-  # A host UUID belongs to the agent that registered it first. Another agent of the same kind (a
-  # second system agent, or a session agent of the same user) claiming it, with a certificate of its
-  # own, would take over the host's record (hardware, capabilities) and be chosen to place VMs on it,
-  # so it is refused until an administrator says it is the same host. A system and a session agent
-  # of one machine, or session agents of two users, are normal: they only add a connection.
+  # A host UUID belongs to the agent that registered it first. Another agent claiming it, with a
+  # certificate of its own, would take over the host's record (hardware, capabilities) and be chosen
+  # to place VMs on it, so it is refused until an administrator says it is the same host.
+  #
+  # The connection type is what the agent says about itself, so it cannot be what lets it in: only
+  # a plain `:session` is a reason to coexist (a session agent of a user next to the system agent
+  # of one machine, or next to a session agent of another user), and even that agent only adds a
+  # connection: it never writes the host (`session_yields?/4`), and `SvmmScheduler.Placement` sends
+  # a create to a system connection first. Anything else (`:system`,
+  # `:unknown`, a type that does not exist) is treated as a system agent.
   defp claim_conflict?(agent_id, uuid, payload) do
     case get_connection(agent_id) do
       %{host_uuid: ^uuid} ->
@@ -290,16 +295,21 @@ defmodule Svmm.Topology do
 
       _ ->
         get_host(uuid) != nil and
-          Enum.any?(list_connections(), &same_kind_elsewhere?(&1, agent_id, uuid, payload))
+          Enum.any?(list_connections(), &conflicts_with?(&1, agent_id, uuid, payload))
     end
   end
 
-  defp same_kind_elsewhere?(conn, agent_id, uuid, payload) do
-    type = Map.get(payload, :connection_type, :system)
-
-    conn.host_uuid == uuid and conn.agent_id != agent_id and conn.connection_type == type and
-      (type == :system or conn.user == Map.get(payload, :user, ""))
+  defp conflicts_with?(conn, agent_id, uuid, payload) do
+    conn.host_uuid == uuid and conn.agent_id != agent_id and not coexists?(conn, payload)
   end
+
+  # Two session agents are told apart by their user; a session next to a full agent, and a full
+  # agent next to a session one, are not in each other's way.
+  defp coexists?(%{connection_type: :session} = conn, payload),
+    do: Map.get(payload, :connection_type) != :session or conn.user != Map.get(payload, :user, "")
+
+  defp coexists?(_conn, %{connection_type: :session}), do: true
+  defp coexists?(_conn, _payload), do: false
 
   defp refuse_claim(agent_id, uuid, payload) do
     previous = get_connection(agent_id)
@@ -361,12 +371,16 @@ defmodule Svmm.Topology do
     :ok
   end
 
-  # True when this is a session registration and another, system connection already
-  # describes the host.
+  # True when this is a session registration that must not write the host: another, system
+  # connection already describes it, or the host is known and this agent is new to it (it only
+  # adds its connection; the one that was there first keeps the record).
   defp session_yields?(%{connection_type: :session}, agent_id, uuid, %{}) do
-    Enum.any?(list_connections(), fn conn ->
-      conn.host_uuid == uuid and conn.connection_type == :system and conn.agent_id != agent_id
-    end)
+    bound? = match?(%{host_uuid: ^uuid}, get_connection(agent_id))
+
+    not bound? or
+      Enum.any?(list_connections(), fn conn ->
+        conn.host_uuid == uuid and conn.connection_type == :system and conn.agent_id != agent_id
+      end)
   end
 
   defp session_yields?(_payload, _agent_id, _uuid, _previous), do: false

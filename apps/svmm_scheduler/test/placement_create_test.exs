@@ -202,6 +202,17 @@ defmodule SvmmScheduler.PlacementCreateTest do
     assert {:ok, %{agent_id: "a-session"}} = Placement.choose_host(@gib, [h], [])
   end
 
+  test "a refused connection is never the agent that creates a VM" do
+    refused = Map.put(conn("a-refused"), :refused_uuid, "other")
+    h = host("h", 8, [refused, conn("z-system")])
+    assert {:ok, %{agent_id: "z-system"}} = Placement.choose_host(@gib, [h], [])
+
+    h = host("h", 8, [refused])
+    assert {:error, :no_host_available} = Placement.choose_host(@gib, [h], [])
+
+    assert {:error, :host_offline} = Placement.choose_host(@gib, [h], [], host_uuid: "h")
+  end
+
   test "the Default cluster is never chosen automatically, only by naming the host" do
     default = Svmm.Topology.default_cluster_id()
 

@@ -49,11 +49,78 @@ defmodule Svmm.HostClaimsTest do
              }
     end
 
-    test "a VM that pins nothing holds nothing, and junk holds nothing" do
+    test "a VM that pins nothing holds nothing, and no XML holds nothing" do
       assert HostClaims.empty?(HostClaims.from_xml("<domain><name>x</name></domain>"))
-      assert HostClaims.empty?(HostClaims.from_xml("<domain><nope"))
-      assert HostClaims.empty?(HostClaims.from_xml(~s(<!DOCTYPE x><domain/>)))
       assert HostClaims.empty?(HostClaims.from_xml(nil))
+      assert HostClaims.empty?(HostClaims.from_xml(""))
+    end
+
+    test "what cannot be read is unknown, not nothing" do
+      unreadable = [
+        "<domain><nope",
+        ~s(<!DOCTYPE x><domain/>),
+        "<domain>" <> String.duplicate("<a>", 200) <> String.duplicate("</a>", 200) <> "</domain>",
+        # a cpuset, a page size and an address that do not read
+        "<domain><cputune><vcpupin vcpu='0' cpuset='x-y'/></cputune></domain>",
+        "<domain><cputune><emulatorpin cpuset='0-99999'/></cputune></domain>",
+        "<domain><memory unit='KiB'>1048576</memory><memoryBacking><hugepages><page size='big'/></hugepages></memoryBacking></domain>",
+        "<domain><devices><hostdev type='pci'><source><address bus='0x01'/></source></hostdev></devices></domain>",
+        "<domain><devices><hostdev type='pci'/></devices></domain>"
+      ]
+
+      for xml <- unreadable do
+        claim = HostClaims.from_xml(xml)
+        assert claim.unreadable?, xml
+        refute HostClaims.empty?(claim), xml
+      end
+    end
+
+    test "an unreadable VM stops a host from giving CPUs, pages and devices, and nothing else" do
+      held = [%{name: "VM broken", claim: HostClaims.from_xml("<domain><nope")}]
+
+      assert [{:unreadable, text}] =
+               HostClaims.conflicts(
+                 host(0),
+                 held,
+                 HostClaims.from_request(%{emulator_cpus: "3"}, @gib)
+               )
+
+      assert text =~ "VM broken"
+
+      assert [{:unreadable, _}] =
+               HostClaims.conflicts(
+                 host(0),
+                 held,
+                 HostClaims.from_request(nil, @gib, ["0000:01:00.0"])
+               )
+
+      # A VM that wants none of them is not held back by it.
+      assert HostClaims.conflicts(host(0), held, HostClaims.empty()) == []
+
+      # A claim that cannot be read is not granted either.
+      assert [{:unreadable, _}] =
+               HostClaims.conflicts(host(0), [], HostClaims.from_xml("<domain><nope"))
+
+      assert HostClaims.union(held).unreadable?
+    end
+
+    test "a cpuset with exclusions is read, and a very long one is read quickly" do
+      xml = "<domain><cputune><vcpupin vcpu='0' cpuset='0-7,^3'/></cputune></domain>"
+      assert HostClaims.summary(HostClaims.from_xml(xml)).vcpu_cpus == "0-2,4-7"
+
+      wide = Enum.map_join(1..500, ",", fn _ -> "0-8000" end)
+      xml = "<domain><cputune><vcpupin vcpu='0' cpuset='#{wide}'/></cputune></domain>"
+      {micros, claim} = :timer.tc(fn -> HostClaims.from_xml(xml) end)
+      refute claim.unreadable?
+      assert MapSet.size(claim.vcpu_cpus) == 8001
+      assert micros < 500_000
+
+      # Over the length a cpuset may have: refused, and as quickly.
+      long = String.duplicate("0-8000,", 100_000)
+      xml = "<domain><cputune><vcpupin vcpu='0' cpuset='#{long}'/></cputune></domain>"
+      {micros, claim} = :timer.tc(fn -> HostClaims.from_xml(xml) end)
+      assert claim.unreadable?
+      assert micros < 500_000
     end
 
     test "huge pages without a unit are KiB, and memory in bytes is converted" do

@@ -105,6 +105,42 @@ defmodule Svmm.VmDevicesTest do
     assert {:error, :invalid_xml} = VmDevices.parse(bomb)
   end
 
+  describe "vnc_check/1" do
+    test "an XML that cannot be read is not a safe one" do
+      assert VmDevices.vnc_check("<domain><devices><graphics type='vnc' listen='0.0.0.0'/>") ==
+               :unreadable
+
+      assert VmDevices.vnc_check("not xml") == :unreadable
+      assert VmDevices.vnc_check(nil) == :unreadable
+      assert VmDevices.vnc_check(~s(<!DOCTYPE x><domain/>)) == :unreadable
+    end
+
+    test "says safe, or the address" do
+      assert VmDevices.vnc_check("<domain/>") == :ok
+
+      assert VmDevices.vnc_check(
+               "<domain><devices><graphics type='vnc' listen='127.0.0.1'/></devices></domain>"
+             ) == :ok
+
+      assert VmDevices.vnc_check(
+               "<domain><devices><graphics type='vnc' listen='0.0.0.0'/></devices></domain>"
+             ) ==
+               {:exposed, "0.0.0.0"}
+    end
+
+    test "the definitions an operator sends are checked with it" do
+      assert {:error, "The VNC display could not be checked" <> _} =
+               Svmm.VmActions.vnc_check("<domain>")
+
+      assert {:error, "The VNC display listens on 0.0.0.0" <> _} =
+               Svmm.VmActions.vnc_check(
+                 "<domain><devices><graphics type='vnc' listen='0.0.0.0'/></devices></domain>"
+               )
+
+      assert :ok = Svmm.VmActions.vnc_check("<domain/>")
+    end
+  end
+
   describe "vnc_exposed/1" do
     defp vnc(attrs, inner \\ ""),
       do: "<domain><devices><graphics type='vnc' #{attrs}>#{inner}</graphics></devices></domain>"

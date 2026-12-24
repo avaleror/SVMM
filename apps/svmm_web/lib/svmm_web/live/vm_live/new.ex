@@ -293,13 +293,8 @@ defmodule SvmmWeb.VmLive.New do
       message = raw_xml_error(xml) ->
         {:error, [xml: message]}
 
-      address = Svmm.VmDevices.vnc_exposed(xml) ->
-        {:error,
-         [
-           xml:
-             "The VNC display listens on #{address}: its console could not be opened. " <>
-               "Set listen to 127.0.0.1 (or use a unix socket)."
-         ]}
+      message = Svmm.VmActions.vnc_error(xml) ->
+        {:error, [xml: message]}
 
       true ->
         {:ok, {:xml, xml}}

@@ -99,6 +99,37 @@ defmodule Svmm.TopologyTest do
       assert {:error, :host_claimed} = Topology.register("s2", registration("h1", :session), @now)
     end
 
+    test "what the agent says about its connection type does not let it take a host" do
+      :ok = Topology.register("a1", registration("h1", :system, %{cpu_count: 16}), @now)
+
+      for type <- [:unknown, :bogus, nil] do
+        assert {:error, :host_claimed} =
+                 Topology.register("rogue", registration("h1", type, %{cpu_count: 99}), @now)
+
+        assert Topology.refused?("rogue")
+        assert Topology.get_host("h1").cpu_count == 16
+      end
+
+      # Nor does the type of the holder: a host held by an agent of an unknown kind is not open.
+      :ok = Topology.register("a2", registration("h2", :unknown), @now)
+      assert {:error, :host_claimed} = Topology.register("rogue", registration("h2"), @now)
+    end
+
+    test "a session agent that is new to a known host adds a connection and writes nothing" do
+      :ok = Topology.register("a1", registration("h1", :system, %{cpu_count: 16}), @now)
+
+      other = Map.put(registration("h1", :session, %{cpu_count: 99}), :user, "bob")
+      assert :ok = Topology.register("ses", other, @now)
+      assert %{host_uuid: "h1", connection_type: :session} = Topology.get_connection("ses")
+      assert Topology.get_host("h1").cpu_count == 16
+
+      # A host held by a session agent of one user is not rewritten by another user's agent either.
+      :ok = Topology.register("s1", registration("h3", :session, %{cpu_count: 8}), @now)
+      other = Map.put(registration("h3", :session, %{cpu_count: 99}), :user, "bob")
+      assert :ok = Topology.register("s2", other, @now)
+      assert Topology.get_host("h3").cpu_count == 8
+    end
+
     test "an administrator can allow the refused agent, which then registers" do
       :ok = Topology.register("a1", registration("h1"), @now)
       {:error, :host_claimed} = Topology.register("a2", registration("h1"), @now)

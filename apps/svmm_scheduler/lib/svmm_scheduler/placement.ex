@@ -507,12 +507,16 @@ defmodule SvmmScheduler.Placement do
         &(&1.agent_id == agent_id and &1.alive? and &1.libvirt_status == :ok)
       )
 
-  # The live connections with libvirt working, the system ones first.
+  # The live connections with libvirt working, the system ones first. A refused connection (it
+  # claimed a host that is another agent's, or came with another host's identity) is never one.
   defp usable_connections(host) do
     host.connections
+    |> Enum.reject(&refused?/1)
     |> Enum.filter(&(&1.alive? and &1.libvirt_status == :ok))
     |> Enum.sort_by(&{&1.connection_type != :system, &1.agent_id})
   end
+
+  defp refused?(conn), do: is_binary(Map.get(conn, :refused_uuid))
 
   defp used_memory(vms, reserved) do
     Enum.reduce(vms, reserved, fn vm, acc ->

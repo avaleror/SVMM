@@ -419,8 +419,8 @@ defmodule SvmmWeb.API.VmController do
       message = raw_xml_error(xml) ->
         {:error, {:invalid, %{xml: message}}}
 
-      address = VmDevices.vnc_exposed(xml) ->
-        {:error, {:invalid, %{xml: "VNC listens on #{address}: use 127.0.0.1"}}}
+      message = VmActions.vnc_error(xml) ->
+        {:error, {:invalid, %{xml: message}}}
 
       true ->
         {:ok, {:xml, xml}}

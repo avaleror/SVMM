@@ -5,9 +5,9 @@ defmodule Svmm.VmSettings do
   NUMA tuning, clock, features and what to do on power off, reboot and crash.
 
   Everything is in the XML the agent already reports (the live definition, and the saved one
-  when it differs), so no extra agent message is needed. Parsing uses OTP's `:xmerl` like
-  `Svmm.VmDevices`: documents with a DTD or entities are refused before parsing and a document
-  that does not parse gives `{:error, :invalid_xml}`.
+  when it differs), so no extra agent message is needed. Parsing is done by `Svmm.Xml`, like
+  `Svmm.VmDevices`: a document with a DTD or entities, or one that is too big, is refused and a
+  document that does not parse gives `{:error, :invalid_xml}`.
 
   `parse/1` gives a nested map for the API; `rows/1` the same as a flat list of
   `{key, label, text}` for the page and for `pending/2`, which says what a restart will change.
@@ -19,18 +19,12 @@ defmodule Svmm.VmSettings do
 
   @doc "The settings of a domain XML, or `{:error, :invalid_xml}`."
   @spec parse(String.t() | nil) :: {:ok, map()} | {:error, :invalid_xml}
-  def parse(xml) when is_binary(xml) do
-    if String.contains?(xml, ["<!DOCTYPE", "<!ENTITY"]) do
-      {:error, :invalid_xml}
-    else
-      {doc, _rest} = Svmm.Xml.scan(xml)
-      {:ok, settings(doc)}
+  def parse(xml) do
+    case Svmm.Xml.parse(xml) do
+      {:ok, doc} -> {:ok, settings(doc)}
+      {:error, _} -> {:error, :invalid_xml}
     end
-  catch
-    _kind, _reason -> {:error, :invalid_xml}
   end
-
-  def parse(_xml), do: {:error, :invalid_xml}
 
   @doc """
   What a restart will change: the settings of `live_xml` (what runs) that differ from the saved
@@ -60,64 +54,58 @@ defmodule Svmm.VmSettings do
   say, are not carried.
   """
   @spec tuning(String.t() | nil) :: {:ok, map()} | {:error, :invalid_xml}
-  def tuning(xml) when is_binary(xml) do
-    if String.contains?(xml, ["<!DOCTYPE", "<!ENTITY"]) do
-      {:error, :invalid_xml}
-    else
-      {doc, _rest} = Svmm.Xml.scan(xml)
-      {:ok, tuning_of(doc)}
+  def tuning(xml) do
+    case Svmm.Xml.parse(xml) do
+      {:ok, doc} -> {:ok, tuning_of(doc)}
+      {:error, _} -> {:error, :invalid_xml}
     end
-  catch
-    _kind, _reason -> {:error, :invalid_xml}
   end
-
-  def tuning(_xml), do: {:error, :invalid_xml}
 
   defp tuning_of(doc) do
     %{
-      sockets: integer(text(doc, ~c"/domain/cpu/topology/@sockets")),
-      cores: integer(text(doc, ~c"/domain/cpu/topology/@cores")),
-      threads: integer(text(doc, ~c"/domain/cpu/topology/@threads")),
+      sockets: integer(text(doc, "/domain/cpu/topology/@sockets")),
+      cores: integer(text(doc, "/domain/cpu/topology/@cores")),
+      threads: integer(text(doc, "/domain/cpu/topology/@threads")),
       vcpu_pins:
         for(
-          p <- nodes(doc, ~c"/domain/cputune/vcpupin"),
-          do: %{vcpu: integer(text(p, ~c"@vcpu")), host_cpus: text(p, ~c"@cpuset")}
+          p <- nodes(doc, "/domain/cputune/vcpupin"),
+          do: %{vcpu: integer(text(p, "@vcpu")), host_cpus: text(p, "@cpuset")}
         )
         |> Enum.sort_by(& &1.vcpu),
-      emulator_cpus: text(doc, ~c"/domain/cputune/emulatorpin/@cpuset"),
-      iothreads: integer(text(doc, ~c"/domain/iothreads")),
+      emulator_cpus: text(doc, "/domain/cputune/emulatorpin/@cpuset"),
+      iothreads: integer(text(doc, "/domain/iothreads")),
       iothread_pins:
         for(
-          p <- nodes(doc, ~c"/domain/cputune/iothreadpin"),
-          do: %{iothread: integer(text(p, ~c"@iothread")), host_cpus: text(p, ~c"@cpuset")}
+          p <- nodes(doc, "/domain/cputune/iothreadpin"),
+          do: %{iothread: integer(text(p, "@iothread")), host_cpus: text(p, "@cpuset")}
         )
         |> Enum.sort_by(& &1.iothread),
       numa_cells: numa_cells(doc),
       hugepage_kib:
-        case nodes(doc, ~c"/domain/memoryBacking/hugepages/page") do
-          [page | _] -> kib(page, ~c"@size", ~c"@unit")
+        case nodes(doc, "/domain/memoryBacking/hugepages/page") do
+          [page | _] -> kib(page, "@size", "@unit")
           [] -> 0
         end,
-      locked_memory: nodes(doc, ~c"/domain/memoryBacking/locked") != [],
-      no_balloon: text(doc, ~c"/domain/devices/memballoon/@model") == "none",
-      cpu_cache_passthrough: text(doc, ~c"/domain/cpu/cache/@mode") == "passthrough",
-      vhostmd: nodes(doc, ~c"/domain/devices/channel/target[@name='org.github.vhostmd.1']") != []
+      locked_memory: nodes(doc, "/domain/memoryBacking/locked") != [],
+      no_balloon: text(doc, "/domain/devices/memballoon/@model") == "none",
+      cpu_cache_passthrough: text(doc, "/domain/cpu/cache/@mode") == "passthrough",
+      vhostmd: nodes(doc, "/domain/devices/channel/target[@name='org.github.vhostmd.1']") != []
     }
   end
 
   defp numa_cells(doc) do
     bound =
-      for m <- nodes(doc, ~c"/domain/numatune/memnode"), into: %{} do
-        {integer(text(m, ~c"@cellid")), text(m, ~c"@nodeset")}
+      for m <- nodes(doc, "/domain/numatune/memnode"), into: %{} do
+        {integer(text(m, "@cellid")), text(m, "@nodeset")}
       end
 
-    for cell <- nodes(doc, ~c"/domain/cpu/numa/cell") do
-      id = integer(text(cell, ~c"@id"))
+    for cell <- nodes(doc, "/domain/cpu/numa/cell") do
+      id = integer(text(cell, "@id"))
 
       %{
         id: id,
-        vcpus: text(cell, ~c"@cpus"),
-        memory_bytes: kib(cell, ~c"@memory", ~c"@unit") * 1024,
+        vcpus: text(cell, "@cpus"),
+        memory_bytes: kib(cell, "@memory", "@unit") * 1024,
         host_node:
           case Integer.parse(Map.get(bound, id, "")) do
             {n, ""} -> n
@@ -163,8 +151,8 @@ defmodule Svmm.VmSettings do
 
   defp settings(doc) do
     %{
-      arch: text(doc, ~c"/domain/os/type/@arch"),
-      machine: text(doc, ~c"/domain/os/type/@machine"),
+      arch: text(doc, "/domain/os/type/@arch"),
+      machine: text(doc, "/domain/os/type/@machine"),
       memory: memory(doc),
       vcpus: vcpus_of(doc),
       cpu: cpu(doc),
@@ -174,120 +162,120 @@ defmodule Svmm.VmSettings do
       watchdog: watchdog_of(doc),
       vsock: vsock_of(doc),
       memballoon: memballoon(doc),
-      iothreads: integer(text(doc, ~c"/domain/iothreads")),
+      iothreads: integer(text(doc, "/domain/iothreads")),
       cputune: cputune_of(doc),
       numatune: numatune_of(doc),
       clock: clock_of(doc),
-      features: for(el <- nodes(doc, ~c"/domain/features/*"), do: text(el, ~c"name(.)")),
+      features: for(el <- nodes(doc, "/domain/features/*"), do: text(el, "name(.)")),
       events: %{
-        on_poweroff: text(doc, ~c"/domain/on_poweroff"),
-        on_reboot: text(doc, ~c"/domain/on_reboot"),
-        on_crash: text(doc, ~c"/domain/on_crash")
+        on_poweroff: text(doc, "/domain/on_poweroff"),
+        on_reboot: text(doc, "/domain/on_reboot"),
+        on_crash: text(doc, "/domain/on_crash")
       }
     }
   end
 
   defp memory(doc) do
-    max = kib(doc, ~c"/domain/maxMemory")
-    configured = kib(doc, ~c"/domain/memory")
-    current = kib(doc, ~c"/domain/currentMemory")
+    max = kib(doc, "/domain/maxMemory")
+    configured = kib(doc, "/domain/memory")
+    current = kib(doc, "/domain/currentMemory")
 
     %{
       # With memory hot-plug the ceiling is `maxMemory`, otherwise the configured size.
       max_kib: if(max > 0, do: max, else: configured),
       current_kib: if(current > 0, do: current, else: configured),
       hugepages:
-        for page <- nodes(doc, ~c"/domain/memoryBacking/hugepages/page") do
-          %{size_kib: kib(page, ~c"@size", ~c"@unit"), nodeset: text(page, ~c"@nodeset")}
+        for page <- nodes(doc, "/domain/memoryBacking/hugepages/page") do
+          %{size_kib: kib(page, "@size", "@unit"), nodeset: text(page, "@nodeset")}
         end ++
-          if(nodes(doc, ~c"/domain/memoryBacking/hugepages[not(page)]") != [],
+          if(nodes(doc, "/domain/memoryBacking/hugepages[not(page)]") != [],
             do: [%{size_kib: 0, nodeset: ""}],
             else: []
           ),
-      backing_source: text(doc, ~c"/domain/memoryBacking/source/@type"),
-      access: text(doc, ~c"/domain/memoryBacking/access/@mode")
+      backing_source: text(doc, "/domain/memoryBacking/source/@type"),
+      access: text(doc, "/domain/memoryBacking/access/@mode")
     }
   end
 
   defp vcpus_of(doc) do
-    max = integer(text(doc, ~c"/domain/vcpu"))
-    current = integer(text(doc, ~c"/domain/vcpu/@current"))
+    max = integer(text(doc, "/domain/vcpu"))
+    current = integer(text(doc, "/domain/vcpu/@current"))
 
     %{
       max: max,
       count: if(current > 0, do: current, else: max),
-      sockets: integer(text(doc, ~c"/domain/cpu/topology/@sockets")),
-      cores: integer(text(doc, ~c"/domain/cpu/topology/@cores")),
-      threads: integer(text(doc, ~c"/domain/cpu/topology/@threads"))
+      sockets: integer(text(doc, "/domain/cpu/topology/@sockets")),
+      cores: integer(text(doc, "/domain/cpu/topology/@cores")),
+      threads: integer(text(doc, "/domain/cpu/topology/@threads"))
     }
   end
 
   defp cpu(doc) do
     %{
-      mode: text(doc, ~c"/domain/cpu/@mode"),
-      model: text(doc, ~c"/domain/cpu/model"),
-      check: text(doc, ~c"/domain/cpu/@check"),
-      migratable: text(doc, ~c"/domain/cpu/@migratable"),
-      vendor: text(doc, ~c"/domain/cpu/vendor"),
+      mode: text(doc, "/domain/cpu/@mode"),
+      model: text(doc, "/domain/cpu/model"),
+      check: text(doc, "/domain/cpu/@check"),
+      migratable: text(doc, "/domain/cpu/@migratable"),
+      vendor: text(doc, "/domain/cpu/vendor"),
       features:
-        for f <- nodes(doc, ~c"/domain/cpu/feature") do
-          %{policy: text(f, ~c"@policy", "require"), name: text(f, ~c"@name")}
+        for f <- nodes(doc, "/domain/cpu/feature") do
+          %{policy: text(f, "@policy", "require"), name: text(f, "@name")}
         end
     }
   end
 
   defp firmware_of(doc) do
-    loader = text(doc, ~c"/domain/os/loader")
-    firmware = text(doc, ~c"/domain/os/@firmware")
+    loader = text(doc, "/domain/os/loader")
+    firmware = text(doc, "/domain/os/@firmware")
 
     %{
       type:
-        if(firmware in ["efi"] or loader != "" or nodes(doc, ~c"/domain/os/nvram") != [],
+        if(firmware in ["efi"] or loader != "" or nodes(doc, "/domain/os/nvram") != [],
           do: "uefi",
           else: "bios"
         ),
       secure_boot: secure_boot(doc),
       loader: loader,
-      nvram: text(doc, ~c"/domain/os/nvram")
+      nvram: text(doc, "/domain/os/nvram")
     }
   end
 
   defp secure_boot(doc) do
-    text(doc, ~c"/domain/os/loader/@secure") == "yes" or
-      text(doc, ~c"/domain/os/firmware/feature[@name='secure-boot']/@enabled") == "yes" or
-      nodes(doc, ~c"/domain/os/firmware/feature[@name='secure-boot'][@enabled='yes']") != []
+    text(doc, "/domain/os/loader/@secure") == "yes" or
+      text(doc, "/domain/os/firmware/feature[@name='secure-boot']/@enabled") == "yes" or
+      nodes(doc, "/domain/os/firmware/feature[@name='secure-boot'][@enabled='yes']") != []
   end
 
   defp boot(doc) do
     ordered =
       doc
-      |> nodes(~c"/domain/devices/*[boot/@order]")
-      |> Enum.map(fn el -> {integer(text(el, ~c"boot/@order")), boot_name(el)} end)
+      |> nodes("/domain/devices/*[boot/@order]")
+      |> Enum.map(fn el -> {integer(text(el, "boot/@order")), boot_name(el)} end)
       |> Enum.sort()
       |> Enum.map(&elem(&1, 1))
 
-    legacy = for el <- nodes(doc, ~c"/domain/os/boot"), do: text(el, ~c"@dev")
+    legacy = for el <- nodes(doc, "/domain/os/boot"), do: text(el, "@dev")
 
     %{
       order: if(ordered == [], do: legacy, else: ordered),
       by_device: ordered,
       devices: boot_choices(doc),
-      menu: text(doc, ~c"/domain/os/bootmenu/@enable") == "yes"
+      menu: text(doc, "/domain/os/bootmenu/@enable") == "yes"
     }
   end
 
   # The disks and interfaces a VM can boot from: `%{id: "disk:vda", label: "Disk vda (a.qcow2)"}`.
   defp boot_choices(doc) do
     disks =
-      for el <- nodes(doc, ~c"/domain/devices/disk"), text(el, ~c"target/@dev") != "" do
-        kind = text(el, ~c"@device", "disk")
-        dev = text(el, ~c"target/@dev")
+      for el <- nodes(doc, "/domain/devices/disk"), text(el, "target/@dev") != "" do
+        kind = text(el, "@device", "disk")
+        dev = text(el, "target/@dev")
         %{id: "#{kind}:#{dev}", label: "#{disk_kind(kind)} #{dev}#{source_hint(el)}"}
       end
 
     nics =
-      for el <- nodes(doc, ~c"/domain/devices/interface"), text(el, ~c"mac/@address") != "" do
-        mac = text(el, ~c"mac/@address")
+      for el <- nodes(doc, "/domain/devices/interface"), text(el, "mac/@address") != "" do
+        mac = text(el, "mac/@address")
         %{id: "interface:#{mac}", label: "Network interface #{mac}"}
       end
 
@@ -299,57 +287,57 @@ defmodule Svmm.VmSettings do
   defp disk_kind(_), do: "Disk"
 
   defp source_hint(el) do
-    case text(el, ~c"source/@file", text(el, ~c"source/@dev")) do
+    case text(el, "source/@file", text(el, "source/@dev")) do
       "" -> ""
       path -> " (" <> Path.basename(path) <> ")"
     end
   end
 
   defp boot_name(el) do
-    case text(el, ~c"name(.)") do
-      "disk" -> "#{text(el, ~c"@device", "disk")}:#{text(el, ~c"target/@dev")}"
-      "interface" -> "interface:#{text(el, ~c"mac/@address")}"
+    case text(el, "name(.)") do
+      "disk" -> "#{text(el, "@device", "disk")}:#{text(el, "target/@dev")}"
+      "interface" -> "interface:#{text(el, "mac/@address")}"
       other -> other
     end
   end
 
   defp tpm_of(doc) do
-    case nodes(doc, ~c"/domain/devices/tpm") do
+    case nodes(doc, "/domain/devices/tpm") do
       [] ->
         nil
 
       [el | _] ->
         %{
-          model: text(el, ~c"@model"),
-          version: text(el, ~c"backend/@version"),
-          backend: text(el, ~c"backend/@type")
+          model: text(el, "@model"),
+          version: text(el, "backend/@version"),
+          backend: text(el, "backend/@type")
         }
     end
   end
 
   defp watchdog_of(doc) do
-    case nodes(doc, ~c"/domain/devices/watchdog") do
+    case nodes(doc, "/domain/devices/watchdog") do
       [] -> nil
-      [el | _] -> %{model: text(el, ~c"@model"), action: text(el, ~c"@action")}
+      [el | _] -> %{model: text(el, "@model"), action: text(el, "@action")}
     end
   end
 
   defp vsock_of(doc) do
-    case nodes(doc, ~c"/domain/devices/vsock") do
+    case nodes(doc, "/domain/devices/vsock") do
       [] -> nil
-      [el | _] -> %{cid: text(el, ~c"cid/@address"), model: text(el, ~c"@model")}
+      [el | _] -> %{cid: text(el, "cid/@address"), model: text(el, "@model")}
     end
   end
 
   defp memballoon(doc) do
-    case nodes(doc, ~c"/domain/devices/memballoon") do
+    case nodes(doc, "/domain/devices/memballoon") do
       [] -> nil
-      [el | _] -> %{model: text(el, ~c"@model")}
+      [el | _] -> %{model: text(el, "@model")}
     end
   end
 
   defp cputune_of(doc) do
-    case nodes(doc, ~c"/domain/cputune") do
+    case nodes(doc, "/domain/cputune") do
       [] ->
         nil
 
@@ -357,38 +345,38 @@ defmodule Svmm.VmSettings do
         %{
           vcpupin:
             for(
-              p <- nodes(el, ~c"vcpupin"),
-              do: %{vcpu: text(p, ~c"@vcpu"), cpuset: text(p, ~c"@cpuset")}
+              p <- nodes(el, "vcpupin"),
+              do: %{vcpu: text(p, "@vcpu"), cpuset: text(p, "@cpuset")}
             ),
-          emulatorpin: text(el, ~c"emulatorpin/@cpuset"),
+          emulatorpin: text(el, "emulatorpin/@cpuset"),
           iothreadpin:
             for(
-              p <- nodes(el, ~c"iothreadpin"),
-              do: %{iothread: text(p, ~c"@iothread"), cpuset: text(p, ~c"@cpuset")}
+              p <- nodes(el, "iothreadpin"),
+              do: %{iothread: text(p, "@iothread"), cpuset: text(p, "@cpuset")}
             ),
-          shares: text(el, ~c"shares"),
-          period: text(el, ~c"period"),
-          quota: text(el, ~c"quota")
+          shares: text(el, "shares"),
+          period: text(el, "period"),
+          quota: text(el, "quota")
         }
     end
   end
 
   defp numatune_of(doc) do
-    case nodes(doc, ~c"/domain/numatune") do
+    case nodes(doc, "/domain/numatune") do
       [] ->
         nil
 
       [el | _] ->
         %{
-          mode: text(el, ~c"memory/@mode"),
-          nodeset: text(el, ~c"memory/@nodeset"),
+          mode: text(el, "memory/@mode"),
+          nodeset: text(el, "memory/@nodeset"),
           memnodes:
             for(
-              m <- nodes(el, ~c"memnode"),
+              m <- nodes(el, "memnode"),
               do: %{
-                cellid: text(m, ~c"@cellid"),
-                mode: text(m, ~c"@mode"),
-                nodeset: text(m, ~c"@nodeset")
+                cellid: text(m, "@cellid"),
+                mode: text(m, "@mode"),
+                nodeset: text(m, "@nodeset")
               }
             )
         }
@@ -397,13 +385,13 @@ defmodule Svmm.VmSettings do
 
   defp clock_of(doc) do
     %{
-      offset: text(doc, ~c"/domain/clock/@offset"),
+      offset: text(doc, "/domain/clock/@offset"),
       timers:
-        for t <- nodes(doc, ~c"/domain/clock/timer") do
+        for t <- nodes(doc, "/domain/clock/timer") do
           %{
-            name: text(t, ~c"@name"),
-            tickpolicy: text(t, ~c"@tickpolicy"),
-            present: text(t, ~c"@present")
+            name: text(t, "@name"),
+            tickpolicy: text(t, "@tickpolicy"),
+            present: text(t, "@present")
           }
         end
     }
@@ -478,7 +466,7 @@ defmodule Svmm.VmSettings do
   # --- XML helpers (the same style as `Svmm.VmDevices`) ---
 
   defp kib(el, path, unit_path \\ nil) do
-    unit_path = unit_path || path ++ ~c"/@unit"
+    unit_path = unit_path || path <> "/@unit"
 
     case integer(text(el, path)) do
       0 -> 0
@@ -500,13 +488,6 @@ defmodule Svmm.VmSettings do
     end
   end
 
-  defp nodes(el, path), do: :xmerl_xpath.string(path, el)
-
-  defp text(el, path, default \\ "") do
-    case :xmerl_xpath.string(~c"string(" ++ path ++ ~c")", el) do
-      {:xmlObj, :string, []} -> default
-      {:xmlObj, :string, value} -> value |> List.to_string() |> String.trim()
-      _ -> default
-    end
-  end
+  defp nodes(el, path), do: Svmm.Xml.all(el, path)
+  defp text(el, path, default \\ ""), do: Svmm.Xml.text(el, path, default)
 end

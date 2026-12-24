@@ -169,6 +169,30 @@ defmodule SvmmWeb.VmStorageDevicesLiveTest do
     refute_receive {:sent, _, _}, 50
   end
 
+  test "an operator cannot share a host directory or attach a disk by path",
+       %{conn: conn} = ctx do
+    {:ok, cluster} = Svmm.Topology.create_cluster("ops-#{System.unique_integer([:positive])}")
+    host = Svmm.Inventory.get_vm(ctx.agent, ctx.uuid).host_uuid
+    :ok = Svmm.Topology.assign_host(host, cluster.id)
+    %{conn: conn} = log_in_as(conn, ["power_user"], [cluster.id])
+    view = open(conn, ctx)
+
+    html =
+      view
+      |> form("#vm-shares-add-form", %{"share" => %{"source_dir" => "/etc", "target" => "etc"}})
+      |> render_submit()
+
+    assert html =~ "for administrators"
+
+    html =
+      view
+      |> form("#vm-disk-add-form", %{"disk" => %{"path" => "/images/b.qcow2"}})
+      |> render_submit()
+
+    assert html =~ "for administrators"
+    refute_receive {:sent, _, _}, 50
+  end
+
   test "the answer is reported", %{conn: conn} = ctx do
     view = open(conn, ctx)
     agent = ctx.agent

@@ -19,7 +19,8 @@ defmodule SvmmWeb.API.DiskController do
   @doc """
   Adds a disk. Exactly one source: `volume` (with `pool`), `path` (an image) or `size_bytes` (a new
   image in `pool`, with `format`). Optional: `target`, `bus`, `cache`, `discard`, `io`,
-  `readonly`, `shareable`. Answers 202.
+  `readonly`, `shareable`. Answers 202. A `path` can name any file of the host (as raw XML can),
+  so it is for administrators; a volume of a pool or a new image is for operators.
   """
   def create(conn, %{"agent_id" => agent_id, "uuid" => uuid} = params) do
     change(conn, agent_id, uuid, "vm.disk_add", :add, params, params["target"])
@@ -38,7 +39,7 @@ defmodule SvmmWeb.API.DiskController do
   defp change(conn, agent_id, uuid, action, op, params, target) do
     conn = audit(conn, action, uuid, %{target: target})
 
-    with :ok <- authorize(conn, :operate),
+    with :ok <- authorize(conn, permission(op, params)),
          {:ok, vm} <- fetch_vm(conn, agent_id, uuid),
          :ok <- known_disk(vm, op, target),
          {:ok, command} <- command(params, op, target),
@@ -51,6 +52,10 @@ defmodule SvmmWeb.API.DiskController do
       accepted(conn, sent)
     end
   end
+
+  # A disk by path points at any file the agent can read.
+  defp permission(:add, %{"path" => path}) when is_binary(path) and path != "", do: :admin
+  defp permission(_op, _params), do: :operate
 
   defp command(params, op, target) do
     base = %{op: op, target: target || ""}

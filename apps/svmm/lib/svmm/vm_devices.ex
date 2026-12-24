@@ -3,12 +3,13 @@ defmodule Svmm.VmDevices do
   The disks and network interfaces of a VM, read from its libvirt domain XML.
 
   Everything the page shows about a VM's devices is in the XML the agent already
-  reports, so no extra agent message is needed. Parsing is done with OTP's `:xmerl`
-  (nothing to install). The XML may have been written by an operator (`define_vm`), so
-  documents with a DTD or entities are refused before parsing, which closes the entity
-  expansion attacks, and anything that does not parse gives `{:error, :invalid_xml}`
-  instead of raising.
+  reports, so no extra agent message is needed. Parsing is done by `Svmm.Xml` (no atoms are made,
+  and a document with a DTD or entities, or one that is too big or too deeply nested, is refused).
+  The XML may have been written by an operator (`define_vm`), so anything that does not parse
+  gives `{:error, :invalid_xml}` instead of raising.
   """
+
+  alias Svmm.Xml
 
   @type disk :: %{
           device: String.t(),
@@ -42,15 +43,7 @@ defmodule Svmm.VmDevices do
   @spec parse(String.t() | nil) ::
           {:ok, %{disks: [disk()], interfaces: [interface()], filesystems: [filesystem()]}}
           | {:error, :invalid_xml}
-  def parse(xml) when is_binary(xml) do
-    if String.contains?(xml, ["<!DOCTYPE", "<!ENTITY"]) do
-      {:error, :invalid_xml}
-    else
-      scan(xml)
-    end
-  end
-
-  def parse(_xml), do: {:error, :invalid_xml}
+  def parse(xml), do: scan(xml)
 
   @doc """
   The address a VNC display of the domain listens on when it is not local, or `nil`.
@@ -59,30 +52,46 @@ defmodule Svmm.VmDevices do
   (anything else is open to the network without SVMM's login), so a domain that fails this
   can be flagged before anybody presses Console. A domain that does not say where it listens
   (libvirt picks it when the VM starts) gives `nil`: only the running XML tells.
+
+  This is for showing a warning. Where the answer decides something (a definition to accept) use
+  `vnc_check/1`, which does not take a document it cannot read for a safe one.
   """
   @spec vnc_exposed(String.t() | nil) :: String.t() | nil
-  def vnc_exposed(xml) when is_binary(xml) do
-    if String.contains?(xml, ["<!DOCTYPE", "<!ENTITY"]) do
-      nil
-    else
-      {doc, _rest} = Svmm.Xml.scan(xml)
-
-      doc
-      |> nodes(~c"/domain/devices/graphics[@type='vnc']")
-      |> Enum.find_value(&exposed_address/1)
+  def vnc_exposed(xml) do
+    case vnc_check(xml) do
+      {:exposed, address} -> address
+      _ -> nil
     end
-  catch
-    _kind, _reason -> nil
   end
 
-  def vnc_exposed(_xml), do: nil
+  @doc """
+  Whether the VNC display of the domain XML is safe: `:ok`, `{:exposed, address}` when it
+  listens on a non-local address, or `:unreadable` when the XML cannot be read (then nothing is
+  known about it, so it is not `:ok`).
+  """
+  @spec vnc_check(String.t() | nil) :: :ok | {:exposed, String.t()} | :unreadable
+  def vnc_check(xml) do
+    case Xml.parse(xml) do
+      {:ok, doc} ->
+        doc
+        |> nodes("/domain/devices/graphics[@type='vnc']")
+        |> Enum.find_value(:ok, &exposed/1)
+
+      {:error, _} ->
+        :unreadable
+    end
+  end
+
+  defp exposed(el) do
+    if address = exposed_address(el), do: {:exposed, address}
+  end
 
   defp exposed_address(el) do
-    socket? = text(el, ~c"@socket") != "" or nodes(el, ~c"listen[@type='socket']") != []
+    socket? = text(el, "@socket") != "" or nodes(el, "listen[@type='socket']") != []
 
     address =
-      case text(el, ~c"@listen") do
-        "" -> text(el, ~c"listen[@type='address']/@address")
+      case text(el, "@listen") do
+        "" -> text(el, "listen[@type='address']/@address")
         address -> address
       end
 
@@ -104,18 +113,12 @@ defmodule Svmm.VmDevices do
   does not parse. Used to check that an edit still describes the same VM.
   """
   @spec identity(String.t() | nil) :: {:ok, %{name: String.t(), uuid: String.t()}} | :error
-  def identity(xml) when is_binary(xml) do
-    if String.contains?(xml, ["<!DOCTYPE", "<!ENTITY"]) do
-      :error
-    else
-      {doc, _rest} = Svmm.Xml.scan(xml)
-      {:ok, %{name: text(doc, ~c"/domain/name"), uuid: text(doc, ~c"/domain/uuid")}}
+  def identity(xml) do
+    case Xml.parse(xml) do
+      {:ok, doc} -> {:ok, %{name: text(doc, "/domain/name"), uuid: text(doc, "/domain/uuid")}}
+      {:error, _} -> :error
     end
-  catch
-    _kind, _reason -> :error
   end
-
-  def identity(_xml), do: :error
 
   @doc """
   What the create form can say about a domain XML: name, memory in MiB, vCPUs, whether it has
@@ -123,37 +126,32 @@ defmodule Svmm.VmDevices do
   parse. Values the XML does not state come back empty (`""`, `0` or `false`).
   """
   @spec overview(String.t() | nil) :: {:ok, map()} | :error
-  def overview(xml) when is_binary(xml) do
-    if String.contains?(xml, ["<!DOCTYPE", "<!ENTITY"]) do
-      :error
-    else
-      {doc, _rest} = Svmm.Xml.scan(xml)
-      {:ok, %{disks: disks, interfaces: interfaces}} = scan(xml)
-
-      {:ok,
-       %{
-         name: text(doc, ~c"/domain/name"),
-         memory_mib: memory_mib(doc),
-         vcpus: integer(text(doc, ~c"/domain/vcpu")),
-         vnc?: nodes(doc, ~c"/domain/devices/graphics[@type='vnc']") != [],
-         serial?:
-           nodes(doc, ~c"/domain/devices/serial") != [] or
-             nodes(doc, ~c"/domain/devices/console") != [],
-         disks: disks,
-         interfaces: interfaces
-       }}
+  def overview(xml) do
+    case Xml.parse(xml) do
+      {:ok, doc} -> {:ok, overview_of(doc)}
+      {:error, _} -> :error
     end
-  catch
-    _kind, _reason -> :error
   end
 
-  def overview(_xml), do: :error
+  defp overview_of(doc) do
+    %{
+      name: text(doc, "/domain/name"),
+      memory_mib: memory_mib(doc),
+      vcpus: integer(text(doc, "/domain/vcpu")),
+      vnc?: nodes(doc, "/domain/devices/graphics[@type='vnc']") != [],
+      serial?:
+        nodes(doc, "/domain/devices/serial") != [] or
+          nodes(doc, "/domain/devices/console") != [],
+      disks: doc |> nodes("/domain/devices/disk") |> Enum.map(&disk/1),
+      interfaces: doc |> nodes("/domain/devices/interface") |> Enum.map(&interface/1)
+    }
+  end
 
   defp memory_mib(doc) do
     kib =
-      case integer(text(doc, ~c"/domain/memory")) do
+      case integer(text(doc, "/domain/memory")) do
         0 -> 0
-        n -> round(n * unit_kib(text(doc, ~c"/domain/memory/@unit", "KiB")))
+        n -> round(n * unit_kib(text(doc, "/domain/memory/@unit", "KiB")))
       end
 
     div(kib, 1024)
@@ -174,47 +172,49 @@ defmodule Svmm.VmDevices do
   end
 
   defp scan(xml) do
-    {doc, _rest} = Svmm.Xml.scan(xml)
+    case Xml.parse(xml) do
+      {:ok, doc} ->
+        {:ok,
+         %{
+           disks: doc |> nodes("/domain/devices/disk") |> Enum.map(&disk/1),
+           interfaces: doc |> nodes("/domain/devices/interface") |> Enum.map(&interface/1),
+           filesystems: doc |> nodes("/domain/devices/filesystem") |> Enum.map(&filesystem/1)
+         }}
 
-    {:ok,
-     %{
-       disks: doc |> nodes(~c"/domain/devices/disk") |> Enum.map(&disk/1),
-       interfaces: doc |> nodes(~c"/domain/devices/interface") |> Enum.map(&interface/1),
-       filesystems: doc |> nodes(~c"/domain/devices/filesystem") |> Enum.map(&filesystem/1)
-     }}
-  catch
-    _kind, _reason -> {:error, :invalid_xml}
+      {:error, _} ->
+        {:error, :invalid_xml}
+    end
   end
 
   defp disk(el) do
-    type = text(el, ~c"@type")
+    type = text(el, "@type")
 
     %{
-      device: text(el, ~c"@device", "disk"),
-      target: text(el, ~c"target/@dev"),
-      bus: text(el, ~c"target/@bus"),
-      format: text(el, ~c"driver/@type"),
+      device: text(el, "@device", "disk"),
+      target: text(el, "target/@dev"),
+      bus: text(el, "target/@bus"),
+      format: text(el, "driver/@type"),
       source: disk_source(el, type),
       type: type,
-      cache: text(el, ~c"driver/@cache"),
-      discard: text(el, ~c"driver/@discard"),
-      io: text(el, ~c"driver/@io"),
-      readonly?: nodes(el, ~c"readonly") != [],
-      shareable?: nodes(el, ~c"shareable") != []
+      cache: text(el, "driver/@cache"),
+      discard: text(el, "driver/@discard"),
+      io: text(el, "driver/@io"),
+      readonly?: nodes(el, "readonly") != [],
+      shareable?: nodes(el, "shareable") != []
     }
   end
 
   # What the disk points at depends on the disk type.
-  defp disk_source(el, "file"), do: text(el, ~c"source/@file")
-  defp disk_source(el, "block"), do: text(el, ~c"source/@dev")
-  defp disk_source(el, "dir"), do: text(el, ~c"source/@dir")
+  defp disk_source(el, "file"), do: text(el, "source/@file")
+  defp disk_source(el, "block"), do: text(el, "source/@dev")
+  defp disk_source(el, "dir"), do: text(el, "source/@dir")
 
   defp disk_source(el, "volume"),
-    do: text(el, ~c"source/@pool") <> "/" <> text(el, ~c"source/@volume")
+    do: text(el, "source/@pool") <> "/" <> text(el, "source/@volume")
 
   defp disk_source(el, "network") do
-    protocol = text(el, ~c"source/@protocol")
-    name = text(el, ~c"source/@name")
+    protocol = text(el, "source/@protocol")
+    name = text(el, "source/@name")
     if protocol == "", do: name, else: protocol <> "://" <> name
   end
 
@@ -222,38 +222,31 @@ defmodule Svmm.VmDevices do
 
   defp filesystem(el) do
     %{
-      driver: text(el, ~c"driver/@type", "path"),
-      source: text(el, ~c"source/@dir"),
-      target: text(el, ~c"target/@dir"),
-      readonly?: nodes(el, ~c"readonly") != []
+      driver: text(el, "driver/@type", "path"),
+      source: text(el, "source/@dir"),
+      target: text(el, "target/@dir"),
+      readonly?: nodes(el, "readonly") != []
     }
   end
 
   defp interface(el) do
-    type = text(el, ~c"@type")
+    type = text(el, "@type")
 
     %{
       type: type,
-      mac: text(el, ~c"mac/@address"),
-      model: text(el, ~c"model/@type"),
+      mac: text(el, "mac/@address"),
+      model: text(el, "model/@type"),
       source: interface_source(el, type),
-      target: text(el, ~c"target/@dev"),
-      link: text(el, ~c"link/@state", "up")
+      target: text(el, "target/@dev"),
+      link: text(el, "link/@state", "up")
     }
   end
 
-  defp interface_source(el, "network"), do: text(el, ~c"source/@network")
-  defp interface_source(el, "bridge"), do: text(el, ~c"source/@bridge")
-  defp interface_source(el, "direct"), do: text(el, ~c"source/@dev")
+  defp interface_source(el, "network"), do: text(el, "source/@network")
+  defp interface_source(el, "bridge"), do: text(el, "source/@bridge")
+  defp interface_source(el, "direct"), do: text(el, "source/@dev")
   defp interface_source(_el, _type), do: ""
 
-  defp nodes(el, path), do: :xmerl_xpath.string(path, el)
-
-  defp text(el, path, default \\ "") do
-    case :xmerl_xpath.string(~c"string(" ++ path ++ ~c")", el) do
-      {:xmlObj, :string, []} -> default
-      {:xmlObj, :string, value} -> List.to_string(value)
-      _ -> default
-    end
-  end
+  defp nodes(el, path), do: Xml.all(el, path)
+  defp text(el, path, default \\ ""), do: Xml.text(el, path, default)
 end

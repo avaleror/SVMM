@@ -453,6 +453,20 @@ defmodule SvmmWeb.VmLive.Show do
     do: Map.new(params, fn {k, v} -> {k, if(v == "default", do: "", else: v)} end)
 
   # `existing` is the device the request is about (nil to add one): it must be one of the VM's.
+  defp submit_disk_add(socket, %{path: path} = params) do
+    if path != "" and not admin?(socket) do
+      {:noreply, put_flash(socket, :error, admin_only("Attaching a disk by path"))}
+    else
+      submit_device(socket, :change_disk, "Disk", normalize_default(params))
+    end
+  end
+
+  # A disk by path and a shared directory can name any file or directory of the host: the same
+  # reach as raw XML, which needs an administrator.
+  defp admin?(socket), do: Svmm.Auth.Policy.allowed?(socket.assigns.principal, :admin)
+
+  defp admin_only(what), do: "#{what} is for administrators: it can name any path of the host."
+
   defp submit_device(socket, action, label, params, existing \\ nil) do
     %{agent_id: agent_id, uuid: uuid, vm: vm, devices: devices} = socket.assigns
 
@@ -720,7 +734,7 @@ defmodule SvmmWeb.VmLive.Show do
         end
       )
 
-    submit_device(socket, :change_disk, "Disk", normalize_default(params))
+    submit_disk_add(socket, params)
   end
 
   def handle_event("disk_edit", %{"disk" => %{"target" => target} = d}, socket) do
@@ -752,7 +766,11 @@ defmodule SvmmWeb.VmLive.Show do
       readonly: s["readonly"] == "true"
     }
 
-    submit_device(socket, :change_filesystem, "Shared directory", params)
+    if admin?(socket) do
+      submit_device(socket, :change_filesystem, "Shared directory", params)
+    else
+      {:noreply, put_flash(socket, :error, admin_only("Sharing a host directory"))}
+    end
   end
 
   def handle_event("share_remove", %{"target" => target}, socket) do

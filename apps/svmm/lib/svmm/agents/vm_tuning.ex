@@ -212,29 +212,10 @@ defmodule Svmm.Agents.VmTuning do
   syntax (`^3`) is refused, as the agent does: a pin should say what it wants.
   """
   @spec cpuset(term()) :: [non_neg_integer()] | :error
-  def cpuset(s) when is_binary(s) do
-    sets =
-      for part <- String.split(String.trim(s), ",") do
-        case String.split(String.trim(part), "-") do
-          [a] -> range(a, a)
-          [a, b] -> range(a, b)
-          _ -> :error
-        end
-      end
-
-    if :error in sets,
-      do: :error,
-      else: sets |> List.flatten() |> Enum.uniq() |> Enum.sort()
-  end
-
-  def cpuset(_), do: :error
-
-  defp range(a, b) do
-    with {from, ""} when from >= 0 <- Integer.parse(a),
-         {to, ""} when to >= from and to - from <= 4096 <- Integer.parse(b) do
-      Enum.to_list(from..to)
-    else
-      _ -> :error
+  def cpuset(s) do
+    case Svmm.CpuSet.parse(s) do
+      {:ok, cpus} -> cpus
+      :error -> :error
     end
   end
 

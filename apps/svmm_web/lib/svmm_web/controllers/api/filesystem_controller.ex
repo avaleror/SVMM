@@ -13,9 +13,13 @@ defmodule SvmmWeb.API.FilesystemController do
     end
   end
 
-  @doc "Shares a host directory: `{\"source_dir\", \"target\" (the mount tag), \"readonly\"}`. A shut-off VM only. Answers 202."
+  @doc """
+  Shares a host directory: `{"source_dir", "target" (the mount tag), "readonly"}`. A shut-off VM
+  only. Administrators only: any directory of the host can be named, which is what raw XML can do
+  too (and raw XML needs an administrator). Answers 202.
+  """
   def create(conn, %{"agent_id" => agent_id, "uuid" => uuid} = params) do
-    change(conn, agent_id, uuid, "vm.filesystem_add", :add, params["target"], %{
+    change(conn, :admin, agent_id, uuid, "vm.filesystem_add", :add, params["target"], %{
       source_dir: params["source_dir"] || "",
       readonly: params["readonly"] == true
     })
@@ -23,13 +27,13 @@ defmodule SvmmWeb.API.FilesystemController do
 
   @doc "Stops sharing the directory mounted with the tag `target`."
   def delete(conn, %{"agent_id" => agent_id, "uuid" => uuid, "target" => target}) do
-    change(conn, agent_id, uuid, "vm.filesystem_remove", :remove, target, %{})
+    change(conn, :operate, agent_id, uuid, "vm.filesystem_remove", :remove, target, %{})
   end
 
-  defp change(conn, agent_id, uuid, action, op, target, extra) do
+  defp change(conn, permission, agent_id, uuid, action, op, target, extra) do
     conn = audit(conn, action, uuid, %{target: target})
 
-    with :ok <- authorize(conn, :operate),
+    with :ok <- authorize(conn, permission),
          {:ok, vm} <- fetch_vm(conn, agent_id, uuid),
          :ok <- known_share(vm, op, target),
          {:ok, sent} <-

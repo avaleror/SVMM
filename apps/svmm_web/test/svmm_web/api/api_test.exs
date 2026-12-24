@@ -771,7 +771,26 @@ defmodule SvmmWeb.APITest do
       assert call(conn, :delete, vm <> "/disks/vdz", secret).status == 404
       assert call(conn, :post, vm <> "/disks", secret, %{}).status == 422
 
+      # A host directory, like a disk by path, can be any path of the host: administrators only.
       assert call(conn, :post, vm <> "/filesystems", secret, %{
+               "source_dir" => "/srv/x",
+               "target" => "x"
+             }).status == 403
+
+      assert call(conn, :post, vm <> "/disks", secret, %{"path" => "/var/lib/x.img"}).status ==
+               403
+
+      refute_receive {:sent, _, _}
+
+      admin = token(u, "admin")
+
+      assert call(conn, :post, vm <> "/disks", admin, %{"path" => "/var/lib/x.img"}).status ==
+               202
+
+      assert_receive {:sent, _,
+                      %{action: :change_disk, params: %{op: :add, path: "/var/lib/x.img"}}}
+
+      assert call(conn, :post, vm <> "/filesystems", admin, %{
                "source_dir" => "/srv/x",
                "target" => "x"
              }).status == 202
@@ -784,7 +803,7 @@ defmodule SvmmWeb.APITest do
 
       assert call(conn, :delete, vm <> "/filesystems/nope", secret).status == 404
 
-      assert call(conn, :post, vm <> "/filesystems", secret, %{
+      assert call(conn, :post, vm <> "/filesystems", admin, %{
                "source_dir" => "rel",
                "target" => "x"
              }).status == 422

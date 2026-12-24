@@ -1673,8 +1673,8 @@ sizes are only read for active pools. The server keeps it per agent connection i
 first, because a session connection sees different ones.
 
 **VM disks and interfaces.** Nothing new travels: `Svmm.VmDevices.parse/1` reads the disks and network
-interfaces from the raw domain XML already stored with the VM (`:xmerl`, documents with a DOCTYPE or
-ENTITY are refused). The VM page shows them, or says the XML could not be read.
+interfaces from the raw domain XML already stored with the VM (`Svmm.Xml`: OTP's SAX parser into a tree of strings, so no atoms; documents with a DOCTYPE or ENTITY, too
+big, too deep or with too many elements are refused). The VM page shows them, or says the XML could not be read.
 
 * Not done: volumes per pool, disk usage, managing storage pools (networks: see 21.11).
 
