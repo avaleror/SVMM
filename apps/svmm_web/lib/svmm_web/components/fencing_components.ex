@@ -73,7 +73,7 @@ defmodule SvmmWeb.FencingComponents do
             id={"#{@id}-system"}
             value={@form[:system].value}
             autocomplete="off"
-            placeholder="only if there are several"
+            placeholder="if several"
             title="The id of this host's computer system, when the controller manages several servers"
             class="mt-1 block w-44 rounded-md border border-base-300 bg-base-100 px-2 py-1 font-mono"
           />
