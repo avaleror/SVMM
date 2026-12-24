@@ -2,6 +2,8 @@ defmodule SvmmWeb.InventoryComponents do
   @moduledoc "Small building blocks shared by the inventory pages."
   use Phoenix.Component
 
+  import SvmmWeb.CoreComponents, only: [icon: 1]
+
   alias SvmmWeb.Format
 
   attr :title, :string, required: true
@@ -13,7 +15,7 @@ defmodule SvmmWeb.InventoryComponents do
     <div class="mb-6 flex flex-wrap items-end justify-between gap-4">
       <div>
         <h1 class="text-2xl font-semibold tracking-tight">{@title}</h1>
-        <p :if={@subtitle} class="mt-1 text-sm text-base-content/60">{@subtitle}</p>
+        <p :if={@subtitle} class="mt-1 text-sm text-base-content/65">{@subtitle}</p>
       </div>
       <div class="flex items-center gap-2">{render_slot(@actions)}</div>
     </div>
@@ -28,9 +30,9 @@ defmodule SvmmWeb.InventoryComponents do
   def stat(assigns) do
     ~H"""
     <div id={@id} class="rounded-xl border border-base-300 bg-base-100 p-4">
-      <div class="text-xs font-medium uppercase tracking-wide text-base-content/50">{@label}</div>
+      <div class="text-xs font-medium uppercase tracking-wide text-base-content/65">{@label}</div>
       <div class="mt-1 text-2xl font-semibold tabular-nums">{@value}</div>
-      <div :if={@hint} class="mt-0.5 text-xs text-base-content/50">{@hint}</div>
+      <div :if={@hint} class="mt-0.5 text-xs text-base-content/65">{@hint}</div>
     </div>
     """
   end
@@ -50,18 +52,22 @@ defmodule SvmmWeb.InventoryComponents do
     <span
       class={[
         "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium",
-        @alive && !@announced && "bg-success/15 text-success",
-        @announced && "bg-warning/15 text-warning",
-        !@alive && !@announced && "bg-base-300/60 text-base-content/60",
+        @alive && !@announced && "bg-success/10 text-success",
+        @announced && "bg-warning/10 text-warning",
+        !@alive && !@announced && "bg-base-300/60 text-base-content/65",
         @class
       ]}
       data-alive={to_string(@alive)}
       data-goodbye={@goodbye && to_string(@goodbye.reason)}
     >
-      <span class={[
-        "size-1.5 rounded-full",
-        (@announced && "bg-warning") || (@alive && "bg-success") || "bg-base-content/40"
-      ]} />
+      <%!-- A shape as well as a colour, so the state does not depend on colour alone. --%>
+      <.icon
+        name={
+          (@announced && "hero-exclamation-triangle-micro") ||
+            (@alive && "hero-check-circle-micro") || "hero-minus-circle-micro"
+        }
+        class="size-3.5"
+      />
       {@announced || if(@alive, do: "alive", else: "offline")}
     </span>
     """
@@ -88,7 +94,7 @@ defmodule SvmmWeb.InventoryComponents do
     ~H"""
     <div id={@id} class="min-w-48">
       <div class="mb-1 flex justify-between text-xs">
-        <span class="text-base-content/60">{@label}</span>
+        <span class="text-base-content/65">{@label}</span>
         <span class="tabular-nums" data-role="detail">{@detail || "waiting"}</span>
       </div>
       <div
@@ -115,9 +121,10 @@ defmodule SvmmWeb.InventoryComponents do
   def state_badge(assigns) do
     ~H"""
     <span class={[
-      "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
+      "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium",
       state_class(@state)
     ]}>
+      <.icon name={state_icon(@state)} class="size-3.5" />
       {Format.state_label(@state)}
     </span>
     """
@@ -129,7 +136,7 @@ defmodule SvmmWeb.InventoryComponents do
   def connection_badge(assigns) do
     ~H"""
     <span class="inline-flex items-center rounded-md border border-base-300 px-1.5 py-0.5 text-xs">
-      {Format.connection_label(@type)}<span :if={@user not in [nil, ""]} class="text-base-content/50">&nbsp;({@user})</span>
+      {Format.connection_label(@type)}<span :if={@user not in [nil, ""]} class="text-base-content/65">&nbsp;({@user})</span>
     </span>
     """
   end
@@ -141,17 +148,25 @@ defmodule SvmmWeb.InventoryComponents do
     ~H"""
     <div
       id={@id}
-      class="rounded-xl border border-dashed border-base-300 px-6 py-10 text-center text-sm text-base-content/60"
+      class="rounded-xl border border-dashed border-base-300 px-6 py-10 text-center text-sm text-base-content/65"
     >
       {@message}
     </div>
     """
   end
 
-  defp state_class(:running), do: "bg-success/15 text-success"
-  defp state_class(:paused), do: "bg-warning/20 text-warning"
-  defp state_class(:blocked), do: "bg-warning/20 text-warning"
-  defp state_class(:crashed), do: "bg-error/15 text-error"
-  defp state_class(:unknown_host_offline), do: "bg-base-300/60 text-base-content/50 italic"
+  # A shape per state next to the label: colour alone must not carry the meaning.
+  defp state_icon(:running), do: "hero-play-micro"
+  defp state_icon(:paused), do: "hero-pause-micro"
+  defp state_icon(:blocked), do: "hero-no-symbol-micro"
+  defp state_icon(:crashed), do: "hero-x-circle-micro"
+  defp state_icon(:unknown_host_offline), do: "hero-question-mark-circle-micro"
+  defp state_icon(_), do: "hero-stop-micro"
+
+  defp state_class(:running), do: "bg-success/10 text-success"
+  defp state_class(:paused), do: "bg-warning/10 text-warning"
+  defp state_class(:blocked), do: "bg-warning/10 text-warning"
+  defp state_class(:crashed), do: "bg-error/10 text-error"
+  defp state_class(:unknown_host_offline), do: "bg-base-300/60 text-base-content/65 italic"
   defp state_class(_), do: "bg-base-300/60 text-base-content/70"
 end

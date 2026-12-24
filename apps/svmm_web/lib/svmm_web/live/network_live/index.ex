@@ -249,7 +249,7 @@ defmodule SvmmWeb.NetworkLive.Index do
             class={[
               "flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition",
               @view_mode == :matrix && "bg-base-100 text-base-content shadow-xs",
-              @view_mode != :matrix && "text-base-content/60 hover:text-base-content"
+              @view_mode != :matrix && "text-base-content/65 hover:text-base-content"
             ]}
           >
             <.icon name="hero-table-cells" class="size-4" /> Matrix View
@@ -262,7 +262,7 @@ defmodule SvmmWeb.NetworkLive.Index do
             class={[
               "flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition",
               @view_mode == :graph && "bg-base-100 text-base-content shadow-xs",
-              @view_mode != :graph && "text-base-content/60 hover:text-base-content"
+              @view_mode != :graph && "text-base-content/65 hover:text-base-content"
             ]}
           >
             <.icon name="hero-share" class="size-4" /> Reachability Graph
@@ -275,7 +275,7 @@ defmodule SvmmWeb.NetworkLive.Index do
             class={[
               "flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition",
               @view_mode == :networks && "bg-base-100 text-base-content shadow-xs",
-              @view_mode != :networks && "text-base-content/60 hover:text-base-content"
+              @view_mode != :networks && "text-base-content/65 hover:text-base-content"
             ]}
           >
             <.icon name="hero-server-stack" class="size-4" /> Virtual networks
@@ -292,7 +292,7 @@ defmodule SvmmWeb.NetworkLive.Index do
         <p class="mb-2 font-medium">Can they reach each other?</p>
         <div class="flex flex-wrap items-end gap-3">
           <label class="flex flex-col gap-1">
-            <span class="text-xs text-base-content/60">From</span>
+            <span class="text-xs text-base-content/65">From</span>
             <select
               id="reach-a"
               name="reach[a]"
@@ -308,7 +308,7 @@ defmodule SvmmWeb.NetworkLive.Index do
             </select>
           </label>
           <label class="flex flex-col gap-1">
-            <span class="text-xs text-base-content/60">To</span>
+            <span class="text-xs text-base-content/65">To</span>
             <select
               id="reach-b"
               name="reach[b]"
@@ -364,7 +364,7 @@ defmodule SvmmWeb.NetworkLive.Index do
               </span>
               <span
                 :if={fabric.forward_mode}
-                class="text-xs uppercase tracking-wider text-base-content/60 font-medium"
+                class="text-xs uppercase tracking-wider text-base-content/65 font-medium"
               >
                 {fabric.forward_mode}
               </span>
@@ -372,14 +372,14 @@ defmodule SvmmWeb.NetworkLive.Index do
                 {fabric.subnet}
               </span>
             </div>
-            <div class="text-xs text-base-content/60">
+            <div class="text-xs text-base-content/65">
               {length(fabric.hosts)} host(s) &middot; {length(fabric.vms)} VM(s)
             </div>
           </div>
 
           <!-- Hosts spanning this network -->
           <div class="px-4 py-2 bg-base-100 border-b border-base-300 text-xs flex flex-wrap gap-2 items-center">
-            <span class="text-base-content/50 uppercase font-semibold">Hosts:</span>
+            <span class="text-base-content/65 uppercase font-semibold">Hosts:</span>
             <span
               :for={h <- fabric.hosts}
               id={"host-badge-#{fabric.id}-#{h.host_uuid}"}
@@ -400,7 +400,7 @@ defmodule SvmmWeb.NetworkLive.Index do
             id={"outbound-#{fabric.id}"}
             class="flex flex-wrap items-center gap-2 border-b border-base-300 px-4 py-2 text-xs"
           >
-            <span class="uppercase font-semibold text-base-content/50">Internet:</span>
+            <span class="uppercase font-semibold text-base-content/65">Internet:</span>
             <span
               :for={h <- fabric.hosts}
               id={"outbound-#{fabric.id}-#{h.host_uuid}"}
@@ -410,7 +410,7 @@ defmodule SvmmWeb.NetworkLive.Index do
                 h.outbound.verdict == :yes && "border-success/30 bg-success/10 text-success",
                 h.outbound.verdict == :maybe && "border-warning/30 bg-warning/10 text-warning",
                 h.outbound.verdict == :no && "border-error/30 bg-error/10 text-error",
-                h.outbound.verdict == :unknown && "border-base-300 text-base-content/60"
+                h.outbound.verdict == :unknown && "border-base-300 text-base-content/65"
               ]}
             >
               <span :if={length(fabric.hosts) > 1} class="font-medium">{h.hostname}:</span>
@@ -430,7 +430,7 @@ defmodule SvmmWeb.NetworkLive.Index do
           <!-- Attached VMs & IP visibility -->
           <div class="overflow-x-auto">
             <table class="w-full text-sm">
-              <thead class="bg-base-200/30 text-left text-xs uppercase text-base-content/60 border-b border-base-300">
+              <thead class="bg-base-200/30 text-left text-xs uppercase text-base-content/65 border-b border-base-300">
                 <tr>
                   <th class="px-4 py-2.5">Virtual Machine</th>
                   <th class="px-4 py-2.5">MAC Address</th>
@@ -441,7 +441,7 @@ defmodule SvmmWeb.NetworkLive.Index do
               </thead>
               <tbody class="divide-y divide-base-300">
                 <tr :if={fabric.vms == []}>
-                  <td colspan="5" class="px-4 py-4 text-center text-xs text-base-content/50">
+                  <td colspan="5" class="px-4 py-4 text-center text-xs text-base-content/65">
                     No virtual machines connected to this network.
                   </td>
                 </tr>
@@ -470,7 +470,7 @@ defmodule SvmmWeb.NetworkLive.Index do
                     {vm.mac}
                   </td>
                   <td class="px-4 py-2.5 font-mono text-xs">
-                    <span :if={vm.ips == []} class="text-base-content/40">No IP reported</span>
+                    <span :if={vm.ips == []} class="text-base-content/65">No IP reported</span>
                     <span
                       :for={ip <- vm.ips}
                       class="mr-2 inline-block rounded bg-base-200 px-1.5 py-0.5"
@@ -520,7 +520,7 @@ defmodule SvmmWeb.NetworkLive.Index do
             <span>Fabric: {fabric.name} ({fabric.bridge})<span :if={fabric.private?}> on {hd(
               fabric.hosts
             ).hostname}</span></span>
-            <span :if={fabric.subnet} class="text-xs font-mono text-base-content/60">[{fabric.subnet}]</span>
+            <span :if={fabric.subnet} class="text-xs font-mono text-base-content/65">[{fabric.subnet}]</span>
           </h3>
 
           <p
@@ -539,7 +539,7 @@ defmodule SvmmWeb.NetworkLive.Index do
               h.outbound.verdict == :yes && "text-success",
               h.outbound.verdict == :maybe && "text-warning",
               h.outbound.verdict == :no && "text-error",
-              h.outbound.verdict == :unknown && "text-base-content/60"
+              h.outbound.verdict == :unknown && "text-base-content/65"
             ]}
           >
             Internet<span :if={length(fabric.hosts) > 1}> from {h.hostname}</span>: {h.outbound.text}
@@ -690,7 +690,7 @@ defmodule SvmmWeb.NetworkLive.Index do
             <.link navigate={~p"/hosts/#{host.uuid}"} class="font-semibold hover:underline">
               {host.hostname}
             </.link>
-            <span class="font-mono text-xs text-base-content/60">
+            <span class="font-mono text-xs text-base-content/65">
               {Enum.join(host.uplink_ips, ", ")}
             </span>
             <span :if={!host.alive?} class="text-xs text-warning">offline</span>

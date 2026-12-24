@@ -71,7 +71,7 @@ defmodule SvmmWeb.HostLive.Index do
 
       <form id="host-filters" phx-change="filter" class="mb-4 flex flex-wrap items-end gap-3">
         <div>
-          <label for="f_q" class="block text-xs font-medium text-base-content/60">Search</label>
+          <label for="f_q" class="block text-xs font-medium text-base-content/65">Search</label>
           <input
             type="search"
             id="f_q"
@@ -83,7 +83,7 @@ defmodule SvmmWeb.HostLive.Index do
           />
         </div>
         <div>
-          <label for="f_cluster" class="block text-xs font-medium text-base-content/60">Cluster</label>
+          <label for="f_cluster" class="block text-xs font-medium text-base-content/65">Cluster</label>
           <select
             id="f_cluster"
             name="filters[cluster]"
@@ -99,7 +99,7 @@ defmodule SvmmWeb.HostLive.Index do
           </select>
         </div>
         <div>
-          <label for="f_state" class="block text-xs font-medium text-base-content/60">State</label>
+          <label for="f_state" class="block text-xs font-medium text-base-content/65">State</label>
           <select
             id="f_state"
             name="filters[state]"
@@ -125,7 +125,7 @@ defmodule SvmmWeb.HostLive.Index do
 
       <div :if={@shown > 0} class="overflow-x-auto rounded-xl border border-base-300">
         <table class="w-full text-sm" id="hosts-table">
-          <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/60">
+          <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/65">
             <tr>
               <th class="px-4 py-2">Host</th>
               <th class="px-4 py-2">Cluster</th>
@@ -147,7 +147,7 @@ defmodule SvmmWeb.HostLive.Index do
                 <.link navigate={~p"/hosts/#{host.uuid}"} class="font-medium hover:underline">
                   {Format.host_name(host)}
                 </.link>
-                <div class="font-mono text-xs text-base-content/50">{host.uuid}</div>
+                <div class="font-mono text-xs text-base-content/65">{host.uuid}</div>
               </td>
               <td class="px-4 py-2">{host.cluster_name}</td>
               <td class="px-4 py-2">
@@ -166,7 +166,7 @@ defmodule SvmmWeb.HostLive.Index do
                   id={"#{dom_id}-connections"}
                   class="mt-1 text-xs"
                 >
-                  <summary class="cursor-pointer text-base-content/60 hover:underline">
+                  <summary class="cursor-pointer text-base-content/65 hover:underline">
                     {length(host.connections)} {if length(host.connections) == 1,
                       do: "connection",
                       else: "connections"}
@@ -174,7 +174,7 @@ defmodule SvmmWeb.HostLive.Index do
                   <ul class="mt-1 space-y-1">
                     <li :for={conn <- host.connections} id={"#{dom_id}-conn-#{conn.agent_id}"}>
                       <span class="font-mono">{conn.agent_id}</span>
-                      <span class="text-base-content/60">
+                      <span class="text-base-content/65">
                         {conn.connection_type}{if conn.user not in [nil, ""], do: " (#{conn.user})"} · agent {Format.agent_version_note(
                           conn.agent_version
                         )} · libvirt {conn.libvirt_status} · seen {Format.ago(
@@ -200,13 +200,13 @@ defmodule SvmmWeb.HostLive.Index do
       <section :if={@hostless != []} class="mt-8" aria-labelledby="hostless-title">
         <h2
           id="hostless-title"
-          class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60"
+          class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/65"
         >
           Agents without a host
         </h2>
         <div class="overflow-x-auto rounded-xl border border-base-300">
           <table class="w-full text-sm" id="hostless-agents">
-            <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/60">
+            <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/65">
               <tr>
                 <th class="px-4 py-2">Agent</th>
                 <th class="px-4 py-2">State</th>
@@ -218,14 +218,14 @@ defmodule SvmmWeb.HostLive.Index do
               <tr :for={conn <- @hostless} id={"hostless-#{conn.agent_id}"}>
                 <td class="px-4 py-2 font-mono text-xs">
                   {conn.agent_id}
-                  <div class="text-base-content/50" title="Agent version">
+                  <div class="text-base-content/65" title="Agent version">
                     agent {Format.agent_version_note(conn.agent_version)}
                   </div>
                 </td>
                 <td class="px-4 py-2"><.alive_badge alive={conn.alive?} goodbye={conn.goodbye} /></td>
                 <td class="px-4 py-2 text-xs text-warning">
                   unavailable
-                  <div :if={conn.libvirt_error != ""} class="text-base-content/60">
+                  <div :if={conn.libvirt_error != ""} class="text-base-content/65">
                     {conn.libvirt_error}
                   </div>
                 </td>
@@ -234,7 +234,7 @@ defmodule SvmmWeb.HostLive.Index do
             </tbody>
           </table>
         </div>
-        <p class="mt-2 text-xs text-base-content/50">
+        <p class="mt-2 text-xs text-base-content/65">
           These agents are connected but libvirt does not work on their machine, so no host is known yet.
         </p>
       </section>

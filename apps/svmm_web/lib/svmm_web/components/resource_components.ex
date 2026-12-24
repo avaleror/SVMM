@@ -8,7 +8,7 @@ defmodule SvmmWeb.ResourceComponents do
   alias Phoenix.LiveView.JS
 
   import SvmmWeb.InventoryComponents, only: [empty_state: 1, usage_bar: 1]
-  import SvmmWeb.CoreComponents, only: [input: 1]
+  import SvmmWeb.CoreComponents, only: [icon: 1, input: 1]
 
   alias SvmmWeb.Format
 
@@ -25,7 +25,7 @@ defmodule SvmmWeb.ResourceComponents do
     <.empty_state :if={@networks == []} id={"#{@id}-empty"} message="No virtual networks." />
     <div :if={@networks != []} class="overflow-x-auto rounded-xl border border-base-300">
       <table class="w-full text-sm" id={@id}>
-        <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/60">
+        <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/65">
           <tr>
             <th class="px-4 py-2">Name</th>
             <th class="px-4 py-2">State</th>
@@ -48,7 +48,7 @@ defmodule SvmmWeb.ResourceComponents do
             <td class="px-4 py-2" id={"#{@id}-#{net.name}-autostart-state"}>
               <span class={[
                 "text-xs font-medium",
-                if(net.autostart, do: "text-success", else: "text-base-content/50")
+                if(net.autostart, do: "text-success", else: "text-base-content/65")
               ]}>
                 {if net.autostart, do: "On", else: "Off"}
               </span>
@@ -114,47 +114,47 @@ defmodule SvmmWeb.ResourceComponents do
             <td colspan="9" class="px-4 py-3">
               <dl class="grid gap-x-6 gap-y-1 text-xs sm:grid-cols-2">
                 <div>
-                  <dt class="inline text-base-content/60">UUID:</dt><dd class="inline font-mono">
+                  <dt class="inline text-base-content/65">UUID:</dt><dd class="inline font-mono">
                     {blank(net.uuid)}
                   </dd>
                 </div>
                 <div>
-                  <dt class="inline text-base-content/60">Defined:</dt><dd class="inline">
+                  <dt class="inline text-base-content/65">Defined:</dt><dd class="inline">
                     {if net.persistent, do: "persistent", else: "transient"}
                   </dd>
                 </div>
                 <div>
-                  <dt class="inline text-base-content/60">Autostart:</dt><dd class="inline">
+                  <dt class="inline text-base-content/65">Autostart:</dt><dd class="inline">
                     {if net.autostart, do: "yes", else: "no"}
                   </dd>
                 </div>
                 <div>
-                  <dt class="inline text-base-content/60">IPv4 address:</dt><dd class="inline font-mono">
+                  <dt class="inline text-base-content/65">IPv4 address:</dt><dd class="inline font-mono">
                     {blank(net.address)}
                   </dd>
                 </div>
                 <div>
-                  <dt class="inline text-base-content/60">DHCP:</dt><dd class="inline">
+                  <dt class="inline text-base-content/65">DHCP:</dt><dd class="inline">
                     {if net.dhcp, do: "enabled", else: "off"}
                   </dd>
                 </div>
                 <div :if={Map.get(net, :dhcp_start, "") != ""} id={"#{@id}-#{net.name}-range"}>
-                  <dt class="inline text-base-content/60">DHCP range:</dt><dd class="inline font-mono">
+                  <dt class="inline text-base-content/65">DHCP range:</dt><dd class="inline font-mono">
                     {net.dhcp_start} - {net.dhcp_end}
                   </dd>
                 </div>
                 <div :if={Map.get(net, :domain, "") != ""}>
-                  <dt class="inline text-base-content/60">Domain:</dt><dd class="inline">
+                  <dt class="inline text-base-content/65">Domain:</dt><dd class="inline">
                     {net.domain}
                   </dd>
                 </div>
                 <div :if={Map.get(net, :ipv6_address, "") != ""}>
-                  <dt class="inline text-base-content/60">IPv6 address:</dt><dd class="inline font-mono">
+                  <dt class="inline text-base-content/65">IPv6 address:</dt><dd class="inline font-mono">
                     {net.ipv6_address}
                   </dd>
                 </div>
                 <div>
-                  <dt class="inline text-base-content/60">VMs using it:</dt>
+                  <dt class="inline text-base-content/65">VMs using it:</dt>
                   <dd class="inline">
                     <span :if={users(@users, net.name).vms == []}>none</span>
                     <span :for={vm <- users(@users, net.name).vms}>
@@ -168,7 +168,7 @@ defmodule SvmmWeb.ResourceComponents do
                 id={"#{@id}-#{net.name}-static-hosts"}
                 class="mt-2 text-xs"
               >
-                <span class="text-base-content/60">Static DHCP entries:</span>
+                <span class="text-base-content/65">Static DHCP entries:</span>
                 <span :for={h <- net.static_hosts} class="ml-2 font-mono">
                   {h.name} {h.ip} {h.mac}
                 </span>
@@ -178,7 +178,7 @@ defmodule SvmmWeb.ResourceComponents do
                 id={"#{@id}-#{net.name}-leases"}
                 class="mt-2 text-xs"
               >
-                <span class="text-base-content/60">DHCP leases ({length(net.leases)}):</span>
+                <span class="text-base-content/65">DHCP leases ({length(net.leases)}):</span>
                 <span :for={l <- net.leases} class="ml-2 font-mono">
                   {l.ip} {l.mac}{if l.hostname not in [nil, ""], do: " " <> l.hostname}
                 </span>
@@ -449,7 +449,7 @@ defmodule SvmmWeb.ResourceComponents do
       class="mt-3 rounded-xl border border-base-300 p-3"
     >
       <summary class="cursor-pointer text-sm font-medium">Download an ISO or an image</summary>
-      <p class="mt-2 text-xs text-base-content/60">
+      <p class="mt-2 text-xs text-base-content/65">
         The host fetches the file itself (https only, never from a private address) into the pool you
         choose, checks its SHA-256 and that it really is the format you say, and refuses a qcow2
         that points to other files. On a shared pool (NFS) every host that mounts it sees the file.
@@ -567,7 +567,7 @@ defmodule SvmmWeb.ResourceComponents do
     <.empty_state :if={@pools == []} id={"#{@id}-empty"} message="No storage pools." />
     <div :if={@pools != []} class="overflow-x-auto rounded-xl border border-base-300">
       <table class="w-full text-sm" id={@id}>
-        <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/60">
+        <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/65">
           <tr>
             <th class="px-4 py-2">Name</th>
             <th class="px-4 py-2">State</th>
@@ -610,7 +610,7 @@ defmodule SvmmWeb.ResourceComponents do
                 percent={100 * pool.allocation_bytes / pool.capacity_bytes}
                 detail={"#{Format.bytes(pool.allocation_bytes)} of #{Format.bytes(pool.capacity_bytes)}"}
               />
-              <span :if={!pool.active or pool.capacity_bytes == 0} class="text-base-content/50">-</span>
+              <span :if={!pool.active or pool.capacity_bytes == 0} class="text-base-content/65">-</span>
             </td>
             <td class="px-4 py-2 text-right tabular-nums">
               {if pool.active, do: pool.volume_count, else: "-"}
@@ -701,37 +701,37 @@ defmodule SvmmWeb.ResourceComponents do
               </div>
               <dl class="grid gap-x-6 gap-y-1 text-xs sm:grid-cols-2">
                 <div>
-                  <dt class="inline text-base-content/60">UUID:</dt><dd class="inline font-mono">
+                  <dt class="inline text-base-content/65">UUID:</dt><dd class="inline font-mono">
                     {blank(pool.uuid)}
                   </dd>
                 </div>
                 <div>
-                  <dt class="inline text-base-content/60">Defined:</dt><dd class="inline">
+                  <dt class="inline text-base-content/65">Defined:</dt><dd class="inline">
                     {if pool.persistent, do: "persistent", else: "transient"}
                   </dd>
                 </div>
                 <div>
-                  <dt class="inline text-base-content/60">Autostart:</dt><dd class="inline">
+                  <dt class="inline text-base-content/65">Autostart:</dt><dd class="inline">
                     {if pool.autostart, do: "yes", else: "no"}
                   </dd>
                 </div>
                 <div>
-                  <dt class="inline text-base-content/60">Capacity:</dt><dd class="inline">
+                  <dt class="inline text-base-content/65">Capacity:</dt><dd class="inline">
                     {Format.bytes(pool.capacity_bytes)}
                   </dd>
                 </div>
                 <div>
-                  <dt class="inline text-base-content/60">Allocated:</dt><dd class="inline">
+                  <dt class="inline text-base-content/65">Allocated:</dt><dd class="inline">
                     {Format.bytes(pool.allocation_bytes)}
                   </dd>
                 </div>
                 <div>
-                  <dt class="inline text-base-content/60">Available:</dt><dd class="inline">
+                  <dt class="inline text-base-content/65">Available:</dt><dd class="inline">
                     {Format.bytes(max(pool.capacity_bytes - pool.allocation_bytes, 0))}
                   </dd>
                 </div>
                 <div class="sm:col-span-2">
-                  <dt class="inline text-base-content/60">VMs with a disk here:</dt>
+                  <dt class="inline text-base-content/65">VMs with a disk here:</dt>
                   <dd class="inline">
                     <span :if={Map.get(@users, pool.name, []) == []}>none</span>
                     <span :for={vm <- Map.get(@users, pool.name, [])}>
@@ -742,7 +742,7 @@ defmodule SvmmWeb.ResourceComponents do
               </dl>
               <div :if={@agent_id} id={"#{@id}-#{pool.name}-volumes"} class="mt-3 text-xs">
                 <div class="flex items-center gap-3">
-                  <span class="font-semibold uppercase tracking-wide text-base-content/60">Volumes</span>
+                  <span class="font-semibold uppercase tracking-wide text-base-content/65">Volumes</span>
                   <button
                     :if={pool.active}
                     type="button"
@@ -754,11 +754,11 @@ defmodule SvmmWeb.ResourceComponents do
                   >
                     {if Map.get(@volumes, pool.name), do: "Refresh", else: "Show volumes"}
                   </button>
-                  <span :if={!pool.active} class="text-base-content/60">The pool is not active.</span>
+                  <span :if={!pool.active} class="text-base-content/65">The pool is not active.</span>
                   <span
                     :if={Map.get(@volumes, pool.name)}
                     id={"#{@id}-#{pool.name}-volumes-age"}
-                    class="text-base-content/60"
+                    class="text-base-content/65"
                   >
                     as of {Format.ago(Map.get(@volumes, pool.name).reported_at, @now)}
                   </span>
@@ -767,7 +767,7 @@ defmodule SvmmWeb.ResourceComponents do
                 <p
                   :if={report && report.volumes == []}
                   id={"#{@id}-#{pool.name}-volumes-empty"}
-                  class="mt-1 text-base-content/60"
+                  class="mt-1 text-base-content/65"
                 >
                   No volumes in this pool.
                 </p>
@@ -783,7 +783,7 @@ defmodule SvmmWeb.ResourceComponents do
                   id={"#{@id}-#{pool.name}-volumes-table"}
                   class="mt-2 w-full"
                 >
-                  <thead class="text-left uppercase text-base-content/60">
+                  <thead class="text-left uppercase text-base-content/65">
                     <tr>
                       <th class="py-1 pr-3">Name</th>
                       <th class="py-1 pr-3">Format</th>
@@ -906,7 +906,7 @@ defmodule SvmmWeb.ResourceComponents do
                             class="rounded-md border border-primary/40 px-2 py-1 text-primary hover:bg-primary/10"
                           >Clone</button>
                         </.form>
-                        <p class="mt-1 text-base-content/60">
+                        <p class="mt-1 text-base-content/65">
                           A volume can only grow. A volume a running VM writes cannot be cloned.
                         </p>
                       </td>
@@ -980,7 +980,7 @@ defmodule SvmmWeb.ResourceComponents do
     <.empty_state :if={@disks == []} id={"#{@id}-empty"} message="No disks." />
     <div :if={@disks != []} class="overflow-x-auto rounded-xl border border-base-300">
       <table class="w-full text-sm" id={@id}>
-        <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/60">
+        <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/65">
           <tr>
             <th class="px-4 py-2">Target</th>
             <th class="px-4 py-2">Device</th>
@@ -993,7 +993,7 @@ defmodule SvmmWeb.ResourceComponents do
           <tr :for={disk <- @disks} id={"#{@id}-#{disk.target}"}>
             <td class="px-4 py-2 font-mono text-xs">{blank(disk.target)}</td>
             <td class="px-4 py-2">
-              {disk.device}<span :if={disk.readonly?} class="text-base-content/50"> (read-only)</span>
+              {disk.device}<span :if={disk.readonly?} class="text-base-content/65"> (read-only)</span>
             </td>
             <td class="px-4 py-2">{blank(disk.bus)}</td>
             <td class="px-4 py-2">{blank(disk.format)}</td>
@@ -1021,7 +1021,7 @@ defmodule SvmmWeb.ResourceComponents do
     <.empty_state :if={@interfaces == []} id={"#{@id}-empty"} message="No network interfaces." />
     <div :if={@interfaces != []} class="overflow-x-auto rounded-xl border border-base-300">
       <table class="w-full text-sm" id={@id}>
-        <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/60">
+        <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/65">
           <tr>
             <th class="px-4 py-2">Type</th>
             <th class="px-4 py-2">Connected to</th>
@@ -1118,7 +1118,7 @@ defmodule SvmmWeb.ResourceComponents do
                   >
                     Save
                   </button>
-                  <p class="basis-full text-xs text-base-content/60">
+                  <p class="basis-full text-xs text-base-content/65">
                     Changes the saved definition; they apply the next time the VM starts.
                   </p>
                 </.form>
@@ -1163,7 +1163,7 @@ defmodule SvmmWeb.ResourceComponents do
         >
           Add interface
         </button>
-        <p class="basis-full text-xs text-base-content/60">
+        <p class="basis-full text-xs text-base-content/65">
           Applies to the running VM and to its saved definition. A user-mode interface needs a
           session connection.
         </p>
@@ -1245,11 +1245,11 @@ defmodule SvmmWeb.ResourceComponents do
 
   defp guest_addresses(assigns) do
     ~H"""
-    <span :if={@addresses == []} class="text-base-content/50">-</span>
+    <span :if={@addresses == []} class="text-base-content/65">-</span>
     <div :for={a <- @addresses} class="font-mono">
       {a.ip}<span :if={a.prefix > 0}>/{a.prefix}</span>
       <span
-        class="ml-1 font-sans text-base-content/50"
+        class="ml-1 font-sans text-base-content/65"
         title={source_title(a.source)}
       >
         {source_label(a.source)}
@@ -1277,7 +1277,7 @@ defmodule SvmmWeb.ResourceComponents do
     <.empty_state :if={@interfaces == []} id={"#{@id}-empty"} message="No interfaces reported." />
     <div :if={@interfaces != []} class="overflow-x-auto rounded-xl border border-base-300">
       <table class="w-full text-sm" id={@id}>
-        <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/60">
+        <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/65">
           <tr>
             <th class="px-4 py-2">Name</th>
             <th class="px-4 py-2">Kind</th>
@@ -1296,7 +1296,7 @@ defmodule SvmmWeb.ResourceComponents do
             <td class="px-4 py-2 font-medium">{i.name}</td>
             <td class="px-4 py-2">{i.kind}</td>
             <td class="px-4 py-2">
-              <span class={if i.link_up, do: "text-success", else: "text-base-content/50"}>
+              <span class={if i.link_up, do: "text-success", else: "text-base-content/65"}>
                 {if i.link_up, do: "up", else: "down"}
               </span>
             </td>
@@ -1304,7 +1304,7 @@ defmodule SvmmWeb.ResourceComponents do
             <td class="px-4 py-2">{blank(positive_or_nil(i.mtu))}</td>
             <td class="px-4 py-2 font-mono text-xs">{blank(i.mac)}</td>
             <td class="px-4 py-2 font-mono text-xs">
-              <span :if={i.addresses == []} class="text-base-content/50">-</span>
+              <span :if={i.addresses == []} class="text-base-content/65">-</span>
               <div :for={a <- i.addresses}>{a}</div>
             </td>
             <td class="px-4 py-2">{blank(i.master)}</td>
@@ -1338,7 +1338,7 @@ defmodule SvmmWeb.ResourceComponents do
     <.empty_state :if={@devices == []} id={"#{@id}-empty"} message="No PCI devices reported." />
     <div :if={@devices != []} class="overflow-x-auto rounded-xl border border-base-300">
       <table class="w-full text-sm" id={@id}>
-        <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/60">
+        <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/65">
           <tr>
             <th class="px-4 py-2">Address</th>
             <th class="px-4 py-2">Device</th>
@@ -1353,7 +1353,7 @@ defmodule SvmmWeb.ResourceComponents do
             <td class="px-4 py-2 font-mono text-xs">{d.address}</td>
             <td class="px-4 py-2">
               {blank(d.product, d.product_id)}
-              <span class="block text-xs text-base-content/50">
+              <span class="block text-xs text-base-content/65">
                 {blank(d.vendor, d.vendor_id)} &middot; {d.vendor_id}:{d.product_id}
               </span>
             </td>
@@ -1366,9 +1366,9 @@ defmodule SvmmWeb.ResourceComponents do
             <td class="px-4 py-2" id={"#{@id}-#{dom_name(d.address)}-assignable"}>
               <span :if={Map.get(d, :assignable) == true} class="text-success">yes</span>
               <span :if={Map.get(d, :assignable) == false} class="text-warning">
-                no<span class="block text-xs text-base-content/60">{Map.get(d, :assignable_reason)}</span>
+                no<span class="block text-xs text-base-content/65">{Map.get(d, :assignable_reason)}</span>
               </span>
-              <span :if={Map.get(d, :assignable) == nil} class="text-base-content/50">unknown</span>
+              <span :if={Map.get(d, :assignable) == nil} class="text-base-content/65">unknown</span>
             </td>
           </tr>
         </tbody>
@@ -1389,20 +1389,20 @@ defmodule SvmmWeb.ResourceComponents do
     <div id={@id}>
       <dl class="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
         <div id={"#{@id}-cpu"}>
-          <dt class="inline text-base-content/60">CPU:</dt>
+          <dt class="inline text-base-content/65">CPU:</dt>
           <dd class="inline">
             {@topology.sockets} socket(s) &times; {@topology.cores_per_socket} core(s) &times; {@topology.threads_per_core} thread(s)
-            <span :if={@topology.cpu_mhz > 0} class="text-base-content/60">
+            <span :if={@topology.cpu_mhz > 0} class="text-base-content/65">
               at {@topology.cpu_mhz} MHz
             </span>
           </dd>
         </div>
         <div id={"#{@id}-memory"}>
-          <dt class="inline text-base-content/60">Memory:</dt>
+          <dt class="inline text-base-content/65">Memory:</dt>
           <dd class="inline">{Format.bytes(@topology.memory_bytes)}</dd>
         </div>
         <div :if={@topology.hugepages != []} id={"#{@id}-hugepages"}>
-          <dt class="inline text-base-content/60">Huge pages:</dt>
+          <dt class="inline text-base-content/65">Huge pages:</dt>
           <dd class="inline">{hugepages_text(@topology.hugepages)}</dd>
         </div>
       </dl>
@@ -1411,7 +1411,7 @@ defmodule SvmmWeb.ResourceComponents do
         class="mt-3 overflow-x-auto rounded-xl border border-base-300"
       >
         <table class="w-full text-sm" id={"#{@id}-numa"}>
-          <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/60">
+          <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/65">
             <tr>
               <th class="px-4 py-2">NUMA cell</th>
               <th class="px-4 py-2">CPUs</th>
@@ -1476,12 +1476,16 @@ defmodule SvmmWeb.ResourceComponents do
   defp active_badge(assigns) do
     ~H"""
     <span class={[
-      "text-xs font-medium",
-      if(@active, do: "text-success", else: "text-base-content/50")
+      "inline-flex items-center gap-1 text-xs font-medium",
+      if(@active, do: "text-success", else: "text-base-content/65")
     ]}>
+      <.icon
+        name={if @active, do: "hero-check-circle-micro", else: "hero-minus-circle-micro"}
+        class="size-3.5"
+      />
       {if @active, do: "active", else: "inactive"}
     </span>
-    <span :if={@autostart} class="ml-1 text-xs text-base-content/50">autostart</span>
+    <span :if={@autostart} class="ml-1 text-xs text-base-content/65">autostart</span>
     """
   end
 

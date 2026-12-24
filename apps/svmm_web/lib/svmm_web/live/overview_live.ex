@@ -89,14 +89,14 @@ defmodule SvmmWeb.OverviewLive do
       <section class="mt-8" aria-labelledby="attention-title">
         <h2
           id="attention-title"
-          class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60"
+          class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/65"
         >
           Needs attention
         </h2>
         <p
           :if={@attention == []}
           id="attention-none"
-          class="rounded-xl border border-base-300 px-4 py-3 text-sm text-base-content/60"
+          class="rounded-xl border border-base-300 px-4 py-3 text-sm text-base-content/65"
         >
           Everything reported is fine.
         </p>

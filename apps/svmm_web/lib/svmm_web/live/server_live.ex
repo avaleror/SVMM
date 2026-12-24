@@ -46,13 +46,13 @@ defmodule SvmmWeb.ServerLive do
       <section class="mt-8" aria-labelledby="nodes-title">
         <h2
           id="nodes-title"
-          class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60"
+          class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/65"
         >
           SVMM nodes
         </h2>
         <div class="overflow-x-auto rounded-xl border border-base-300">
           <table class="w-full text-sm" id="nodes">
-            <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/60">
+            <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/65">
               <tr>
                 <th class="px-4 py-2">Node</th>
                 <th class="px-4 py-2">IP address</th>
@@ -63,7 +63,7 @@ defmodule SvmmWeb.ServerLive do
               <tr :for={node <- @status.nodes} id={"node-#{node.name}"}>
                 <td class="px-4 py-2 font-mono">
                   {node.name}
-                  <span :if={node.self?} class="ml-1 text-xs text-base-content/50">(this node)</span>
+                  <span :if={node.self?} class="ml-1 text-xs text-base-content/65">(this node)</span>
                 </td>
                 <td class="px-4 py-2 font-mono">{node.ip || "-"}</td>
                 <td class="px-4 py-2">{node.role}</td>
@@ -71,7 +71,7 @@ defmodule SvmmWeb.ServerLive do
             </tbody>
           </table>
         </div>
-        <p class="mt-2 text-xs text-base-content/50">
+        <p class="mt-2 text-xs text-base-content/65">
           Only nodes currently connected to this one are listed.
         </p>
       </section>
@@ -80,7 +80,7 @@ defmodule SvmmWeb.ServerLive do
         <div aria-labelledby="health-title">
           <h2
             id="health-title"
-            class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60"
+            class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/65"
           >
             Health
           </h2>
@@ -97,7 +97,7 @@ defmodule SvmmWeb.ServerLive do
         <div aria-labelledby="inventory-title">
           <h2
             id="inventory-title"
-            class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60"
+            class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/65"
           >
             Topology
           </h2>
@@ -127,7 +127,7 @@ defmodule SvmmWeb.ServerLive do
               <span class="tabular-nums">{@topology.vms}</span>
             </li>
           </ul>
-          <p class="mt-2 text-xs text-base-content/50">
+          <p class="mt-2 text-xs text-base-content/65">
             Persisted: survives a restart. Alive/offline is runtime and starts empty after one.
           </p>
         </div>

@@ -657,7 +657,7 @@ defmodule SvmmWeb.HostLive.Show do
 
     ~H"""
     <Layouts.app flash={@flash} current_user={@current_user} active={:hosts}>
-      <.link navigate={~p"/hosts"} class="text-sm text-base-content/60 hover:underline">
+      <.link navigate={~p"/hosts"} class="text-sm text-base-content/65 hover:underline">
         &larr; Hosts
       </.link>
 
@@ -707,14 +707,14 @@ defmodule SvmmWeb.HostLive.Show do
       <section class="mb-8" aria-labelledby="host-vms-title">
         <h2
           id="host-vms-title"
-          class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60"
+          class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/65"
         >
           Virtual machines ({length(@vms)})
         </h2>
         <.empty_state :if={@vms == []} id="host-vms-empty" message="No VMs on this host." />
         <div :if={@vms != []} class="overflow-x-auto rounded-xl border border-base-300">
           <table class="w-full text-sm" id="host-vms">
-            <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/60">
+            <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/65">
               <tr>
                 <th class="px-4 py-2">Name</th>
                 <th class="px-4 py-2">State</th>
@@ -784,16 +784,16 @@ defmodule SvmmWeb.HostLive.Show do
 
       <section class="grid gap-6 lg:grid-cols-2">
         <div>
-          <h2 class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60">
+          <h2 class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/65">
             Hardware
           </h2>
           <dl class="divide-y divide-base-300 rounded-xl border border-base-300 text-sm" id="hardware">
             <div class="flex justify-between px-4 py-2">
-              <dt class="text-base-content/60">Operating system</dt>
+              <dt class="text-base-content/65">Operating system</dt>
               <dd>{os_label(@host.os)}</dd>
             </div>
             <div class="flex justify-between px-4 py-2">
-              <dt class="text-base-content/60">CPU</dt>
+              <dt class="text-base-content/65">CPU</dt>
               <dd id="hw-cpu">
                 <span :if={Map.get(@host, :cpu_vendor, "") != ""} id="hw-cpu-vendor">
                   {@host.cpu_vendor} &middot;
@@ -807,15 +807,15 @@ defmodule SvmmWeb.HostLive.Show do
               </dd>
             </div>
             <div class="flex justify-between px-4 py-2">
-              <dt class="text-base-content/60">Memory</dt>
+              <dt class="text-base-content/65">Memory</dt>
               <dd>{Format.bytes(@host.memory_bytes)}</dd>
             </div>
             <div class="flex justify-between px-4 py-2">
-              <dt class="text-base-content/60">Last seen</dt>
+              <dt class="text-base-content/65">Last seen</dt>
               <dd>{Format.ago(@host.last_seen, @now)}</dd>
             </div>
             <div class="flex items-center justify-between px-4 py-2">
-              <dt class="text-base-content/60">Cluster</dt>
+              <dt class="text-base-content/65">Cluster</dt>
               <dd>
                 <span :if={@principal.role != "admin"} id="host-cluster">{@host.cluster_name ||
                   "Unassigned"}</span>
@@ -837,12 +837,12 @@ defmodule SvmmWeb.HostLive.Show do
         </div>
 
         <div>
-          <h2 class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60">
+          <h2 class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/65">
             Connections
           </h2>
           <div class="overflow-x-auto rounded-xl border border-base-300">
             <table class="w-full text-sm" id="connections">
-              <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/60">
+              <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/65">
                 <tr>
                   <th class="px-4 py-2">Agent</th>
                   <th class="px-4 py-2">Type</th>
@@ -854,7 +854,7 @@ defmodule SvmmWeb.HostLive.Show do
                 <tr :for={conn <- @host.connections} id={"conn-#{conn.agent_id}"}>
                   <td class="px-4 py-2 font-mono text-xs">
                     {conn.agent_id}
-                    <div class="text-base-content/50" title="Agent version">
+                    <div class="text-base-content/65" title="Agent version">
                       agent {Format.agent_version_note(conn.agent_version)}
                     </div>
                   </td>
@@ -897,7 +897,7 @@ defmodule SvmmWeb.HostLive.Show do
         <section class="mt-4" aria-labelledby="capabilities-title">
           <h2
             id="capabilities-title"
-            class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60"
+            class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/65"
           >
             Capabilities
           </h2>
@@ -912,7 +912,7 @@ defmodule SvmmWeb.HostLive.Show do
             class="divide-y divide-base-300 rounded-xl border border-base-300 text-sm"
           >
             <div class="flex justify-between px-4 py-2">
-              <dt class="text-base-content/60">Hypervisor</dt>
+              <dt class="text-base-content/65">Hypervisor</dt>
               <dd id="cap-hypervisor">
                 {present(@host.capabilities[:hypervisor_type])} {@host.capabilities[
                   :hypervisor_version
@@ -920,11 +920,11 @@ defmodule SvmmWeb.HostLive.Show do
               </dd>
             </div>
             <div class="flex justify-between px-4 py-2">
-              <dt class="text-base-content/60">libvirt</dt>
+              <dt class="text-base-content/65">libvirt</dt>
               <dd id="cap-libvirt">{present(@host.capabilities[:libvirt_version])}</dd>
             </div>
             <div class="flex justify-between px-4 py-2">
-              <dt class="text-base-content/60">Hardware virtualization</dt>
+              <dt class="text-base-content/65">Hardware virtualization</dt>
               <dd id="cap-hardware-virt">
                 <span :if={@host.capabilities[:hardware_virtualization]} class="text-success">
                   available (KVM)
@@ -935,27 +935,27 @@ defmodule SvmmWeb.HostLive.Show do
               </dd>
             </div>
             <div class="flex justify-between px-4 py-2">
-              <dt class="text-base-content/60">Max vCPUs per VM</dt>
+              <dt class="text-base-content/65">Max vCPUs per VM</dt>
               <dd id="cap-max-vcpus">{present(positive(@host.capabilities[:max_vcpus]))}</dd>
             </div>
             <div class="flex justify-between px-4 py-2">
-              <dt class="text-base-content/60">Guest architectures</dt>
+              <dt class="text-base-content/65">Guest architectures</dt>
               <dd id="cap-archs">{names(@host.capabilities[:guest_architectures])}</dd>
             </div>
             <div class="flex justify-between px-4 py-2">
-              <dt class="text-base-content/60">TuneD profile</dt>
+              <dt class="text-base-content/65">TuneD profile</dt>
               <dd id="cap-tuned">{present(@host.capabilities[:tuned_profile])}</dd>
             </div>
             <div class="flex justify-between px-4 py-2">
-              <dt class="text-base-content/60">vhostmd (SAP host metrics)</dt>
+              <dt class="text-base-content/65">vhostmd (SAP host metrics)</dt>
               <dd id="cap-vhostmd">{vhostmd_text(@host)}</dd>
             </div>
             <div class="flex justify-between px-4 py-2">
-              <dt class="text-base-content/60">Tools found</dt>
+              <dt class="text-base-content/65">Tools found</dt>
               <dd id="cap-tools">{names(@host.capabilities[:available_tools])}</dd>
             </div>
             <div class="flex justify-between px-4 py-2">
-              <dt class="text-base-content/60">Disk image formats</dt>
+              <dt class="text-base-content/65">Disk image formats</dt>
               <dd id="cap-image-formats">{names(@host.capabilities[:image_formats])}</dd>
             </div>
           </dl>
@@ -964,7 +964,7 @@ defmodule SvmmWeb.HostLive.Show do
         <section class="mt-8" aria-labelledby="guest-title">
           <h2
             id="guest-title"
-            class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60"
+            class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/65"
           >
             What VMs can use here
           </h2>
@@ -979,41 +979,41 @@ defmodule SvmmWeb.HostLive.Show do
               class="divide-y divide-base-300 rounded-xl border border-base-300 text-sm"
             >
               <div class="flex justify-between px-4 py-2">
-                <dt class="text-base-content/60">Architecture / machine</dt>
+                <dt class="text-base-content/65">Architecture / machine</dt>
                 <dd id="guest-arch">
                   {@host.capabilities.domain.arch} / {present(@host.capabilities.domain.machine)}
                 </dd>
               </div>
               <div class="flex justify-between px-4 py-2">
-                <dt class="text-base-content/60">Max vCPUs of this machine type</dt>
+                <dt class="text-base-content/65">Max vCPUs of this machine type</dt>
                 <dd id="guest-max-vcpus">
                   {present(positive(@host.capabilities.domain.max_vcpus))}
                 </dd>
               </div>
               <div class="flex justify-between px-4 py-2">
-                <dt class="text-base-content/60">Disk buses</dt>
+                <dt class="text-base-content/65">Disk buses</dt>
                 <dd id="guest-buses">{names(@host.capabilities.domain.disk_bus_types)}</dd>
               </div>
               <div class="flex justify-between px-4 py-2">
-                <dt class="text-base-content/60">Disk kinds</dt>
+                <dt class="text-base-content/65">Disk kinds</dt>
                 <dd id="guest-disk-devices">
                   {names(@host.capabilities.domain[:disk_devices])}
                 </dd>
               </div>
               <div class="flex justify-between px-4 py-2">
-                <dt class="text-base-content/60">Disk controller models</dt>
+                <dt class="text-base-content/65">Disk controller models</dt>
                 <dd id="guest-disk-models">{names(@host.capabilities.domain[:disk_models])}</dd>
               </div>
               <div class="flex justify-between px-4 py-2">
-                <dt class="text-base-content/60">Shared directories</dt>
+                <dt class="text-base-content/65">Shared directories</dt>
                 <dd id="guest-shared-dirs">{shared_dirs(@host.capabilities)}</dd>
               </div>
               <div class="flex justify-between px-4 py-2">
-                <dt class="text-base-content/60">Host CPU model</dt>
+                <dt class="text-base-content/65">Host CPU model</dt>
                 <dd id="guest-cpu-model">{present(@host.capabilities.domain.cpu_host_model)}</dd>
               </div>
               <div class="flex justify-between px-4 py-2">
-                <dt class="text-base-content/60">CPU models</dt>
+                <dt class="text-base-content/65">CPU models</dt>
                 <dd id="guest-cpu-models">{length(@host.capabilities.domain.cpu_models)}</dd>
               </div>
             </dl>
@@ -1031,7 +1031,7 @@ defmodule SvmmWeb.HostLive.Show do
                   "text-xs font-medium",
                   gate(@host, feature) == :yes && "text-success",
                   gate(@host, feature) == :no && "text-warning",
-                  gate(@host, feature) == :unknown && "text-base-content/50"
+                  gate(@host, feature) == :unknown && "text-base-content/65"
                 ]}
                 title={if gate(@host, feature) == :no, do: Svmm.Capabilities.reason(feature)}
               >
@@ -1057,7 +1057,7 @@ defmodule SvmmWeb.HostLive.Show do
                                                                      do: "cell",
                                                                      else: "cells"}
             </span>
-            <span class="font-normal text-base-content/50">(CPU, memory and huge pages)</span>
+            <span class="font-normal text-base-content/65">(CPU, memory and huge pages)</span>
           </summary>
           <div class="mt-3">
             <.host_topology id="host-topology" topology={reported_topology(@host)} />
@@ -1076,7 +1076,7 @@ defmodule SvmmWeb.HostLive.Show do
           <div :for={conn <- reporting(@host)} id={"resources-#{conn.agent_id}"} class="mt-3">
             <h3
               :if={length(reporting(@host)) > 1}
-              class="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-base-content/60"
+              class="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-base-content/65"
             >
               <.connection_badge type={conn.connection_type} user={conn.user} />
             </h3>
@@ -1092,14 +1092,14 @@ defmodule SvmmWeb.HostLive.Show do
               agent_id={conn.agent_id}
               form={@network_form}
             />
-            <p class="mt-1 text-xs text-base-content/50">
+            <p class="mt-1 text-xs text-base-content/65">
               Reported {Format.ago(conn.resources.reported_at, @now)}.
             </p>
           </div>
           <p
             :if={reporting(@host) == []}
             id="resources-empty"
-            class="mt-2 text-sm text-base-content/60"
+            class="mt-2 text-sm text-base-content/65"
           >
             This host has not reported its virtual networks and storage pools yet.
           </p>
@@ -1117,7 +1117,7 @@ defmodule SvmmWeb.HostLive.Show do
           <div :for={conn <- reporting(@host)} id={"pool-resources-#{conn.agent_id}"} class="mt-3">
             <h3
               :if={length(reporting(@host)) > 1}
-              class="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-base-content/60"
+              class="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-base-content/65"
             >
               <.connection_badge type={conn.connection_type} user={conn.user} />
             </h3>
@@ -1159,7 +1159,7 @@ defmodule SvmmWeb.HostLive.Show do
             host network {if length(host_report(@host, :interfaces)) == 1,
               do: "interface",
               else: "interfaces"}
-            <span class="font-normal text-base-content/50">(bridges, bonds, VLANs, cards)</span>
+            <span class="font-normal text-base-content/65">(bridges, bonds, VLANs, cards)</span>
           </summary>
           <div class="mt-3">
             <.host_interfaces_table id="host-interfaces" interfaces={host_report(@host, :interfaces)} />
@@ -1174,7 +1174,7 @@ defmodule SvmmWeb.HostLive.Show do
           <summary class="cursor-pointer text-sm font-semibold">
             <span id="devices-count">{length(host_report(@host, :devices))}</span>
             PCI {if length(host_report(@host, :devices)) == 1, do: "device", else: "devices"}
-            <span class="font-normal text-base-content/50">(for passthrough)</span>
+            <span class="font-normal text-base-content/65">(for passthrough)</span>
           </summary>
           <div class="mt-3">
             <.node_devices_table id="host-devices" devices={host_report(@host, :devices)} />
@@ -1183,7 +1183,7 @@ defmodule SvmmWeb.HostLive.Show do
       </div>
 
       <section class="mt-8">
-        <h2 class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60">
+        <h2 class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/65">
           Network interfaces
         </h2>
         <.empty_state
@@ -1193,7 +1193,7 @@ defmodule SvmmWeb.HostLive.Show do
         />
         <div :if={@host.nics != []} class="overflow-x-auto rounded-xl border border-base-300">
           <table class="w-full text-sm" id="nics">
-            <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/60">
+            <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/65">
               <tr>
                 <th class="px-4 py-2">Name</th>
                 <th class="px-4 py-2">MAC</th>

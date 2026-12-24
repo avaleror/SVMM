@@ -251,7 +251,7 @@ defmodule SvmmWeb.ClusterLive.Show do
   def render(assigns) do
     ~H"""
     <Layouts.app flash={@flash} current_user={@current_user} active={:clusters}>
-      <.link navigate={~p"/clusters"} class="text-sm text-base-content/60 hover:underline">
+      <.link navigate={~p"/clusters"} class="text-sm text-base-content/65 hover:underline">
         &larr; Clusters
       </.link>
       <.page_header
@@ -272,7 +272,7 @@ defmodule SvmmWeb.ClusterLive.Show do
         <div class="mb-2 flex flex-wrap items-baseline justify-between gap-2">
           <h2
             id="cluster-hosts-title"
-            class="text-sm font-semibold uppercase tracking-wide text-base-content/60"
+            class="text-sm font-semibold uppercase tracking-wide text-base-content/65"
           >
             Hosts
           </h2>
@@ -291,7 +291,7 @@ defmodule SvmmWeb.ClusterLive.Show do
         />
         <div :if={@members != []} class="overflow-x-auto rounded-xl border border-base-300">
           <table class="w-full text-sm" id="cluster-hosts-table">
-            <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/60">
+            <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/65">
               <tr>
                 <th class="px-4 py-2">Host</th>
                 <th class="px-4 py-2">State</th>
@@ -380,7 +380,7 @@ defmodule SvmmWeb.ClusterLive.Show do
       <p id="checks-summary" class="mb-4 text-sm">
         <span class="font-medium text-error">{count(@findings, :error)} errors</span>
         &middot; <span class="font-medium text-warning">{count(@findings, :warning)} warnings</span>
-        &middot; <span class="text-base-content/60">{count(@findings, :info)} notes</span>
+        &middot; <span class="text-base-content/65">{count(@findings, :info)} notes</span>
       </p>
 
       <.empty_state
@@ -404,13 +404,13 @@ defmodule SvmmWeb.ClusterLive.Show do
             "mt-0.5 w-16 shrink-0 text-xs font-semibold uppercase",
             f.severity == :error && "text-error",
             f.severity == :warning && "text-warning",
-            f.severity == :info && "text-base-content/50"
+            f.severity == :info && "text-base-content/65"
           ]}>
             {f.severity}
           </span>
           <div class="min-w-0">
             <p>{f.message}</p>
-            <p :if={f.hosts != []} class="mt-1 text-xs text-base-content/60">
+            <p :if={f.hosts != []} class="mt-1 text-xs text-base-content/65">
               <.link
                 :for={uuid <- f.hosts}
                 navigate={~p"/hosts/#{uuid}"}
@@ -426,7 +426,7 @@ defmodule SvmmWeb.ClusterLive.Show do
       <section id="cluster-networks" class="mt-8" aria-labelledby="cluster-networks-title">
         <h2
           id="cluster-networks-title"
-          class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60"
+          class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/65"
         >
           Networks
         </h2>
@@ -440,7 +440,7 @@ defmodule SvmmWeb.ClusterLive.Show do
           class="overflow-x-auto rounded-xl border border-base-300"
         >
           <table class="w-full text-sm" id="cluster-networks-table">
-            <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/60">
+            <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/65">
               <tr>
                 <th class="px-4 py-2">Network</th>
                 <th :for={h <- @resources.hosts} class="px-4 py-2">
@@ -458,12 +458,12 @@ defmodule SvmmWeb.ClusterLive.Show do
                 >
                   <%= cond do %>
                     <% !h.reported? -> %>
-                      <span class="text-base-content/40">not reported</span>
+                      <span class="text-base-content/65">not reported</span>
                     <% net = n.hosts[h.uuid] -> %>
                       <span class={[!net.active && "text-warning"]}>
                         {if net.active, do: "active", else: "inactive"}
                       </span>
-                      <span class="block text-xs text-base-content/60">
+                      <span class="block text-xs text-base-content/65">
                         {Enum.join(
                           Enum.reject([net.forward_mode, net.address], &(&1 in [nil, ""])),
                           " "
@@ -482,7 +482,7 @@ defmodule SvmmWeb.ClusterLive.Show do
       <section id="cluster-pools" class="mt-8" aria-labelledby="cluster-pools-title">
         <h2
           id="cluster-pools-title"
-          class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60"
+          class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/65"
         >
           Storage pools
         </h2>
@@ -493,7 +493,7 @@ defmodule SvmmWeb.ClusterLive.Show do
         />
         <div :if={@resources.pools != []} class="overflow-x-auto rounded-xl border border-base-300">
           <table class="w-full text-sm" id="cluster-pools-table">
-            <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/60">
+            <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/65">
               <tr>
                 <th class="px-4 py-2">Pool</th>
                 <th :for={h <- @resources.hosts} class="px-4 py-2">
@@ -505,7 +505,7 @@ defmodule SvmmWeb.ClusterLive.Show do
               <tr :for={p <- @resources.pools} id={"cluster-pool-#{dom_id(p.name)}"}>
                 <td class="px-4 py-2 font-medium">
                   {p.name}
-                  <span :if={p.shared} class="ml-1 text-xs font-normal text-base-content/60">
+                  <span :if={p.shared} class="ml-1 text-xs font-normal text-base-content/65">
                     shared
                   </span>
                 </td>
@@ -516,16 +516,16 @@ defmodule SvmmWeb.ClusterLive.Show do
                 >
                   <%= cond do %>
                     <% !h.reported? -> %>
-                      <span class="text-base-content/40">not reported</span>
+                      <span class="text-base-content/65">not reported</span>
                     <% pool = p.hosts[h.uuid] -> %>
                       <span class={[!pool.active && "text-warning"]}>
                         {if pool.active, do: pool.type, else: "#{pool.type}, inactive"}
                       </span>
-                      <span class="block text-xs text-base-content/60">
+                      <span class="block text-xs text-base-content/65">
                         {pool_space(pool)}
                       </span>
                     <% true -> %>
-                      <span class="text-base-content/40">&ndash;</span>
+                      <span class="text-base-content/65">&ndash;</span>
                   <% end %>
                 </td>
               </tr>
@@ -539,7 +539,7 @@ defmodule SvmmWeb.ClusterLive.Show do
           class="mt-3 rounded-xl border border-base-300 p-3"
         >
           <summary class="cursor-pointer text-sm font-medium">Download an ISO or an image</summary>
-          <p class="mt-2 text-xs text-base-content/60">
+          <p class="mt-2 text-xs text-base-content/65">
             A shared pool (NFS) is listed once: every host that mounts it sees the file, so one connected
             host fetches it. A local pool is listed under its host. The host fetches the file itself
             (https only, never from a private address), checks its SHA-256 and that it really is the

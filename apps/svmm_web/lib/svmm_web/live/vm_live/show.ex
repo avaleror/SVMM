@@ -1298,7 +1298,7 @@ defmodule SvmmWeb.VmLive.Show do
 
     ~H"""
     <Layouts.app flash={@flash} current_user={@current_user} active={:vms}>
-      <.link navigate={~p"/vms"} class="text-sm text-base-content/60 hover:underline">&larr; VMs</.link>
+      <.link navigate={~p"/vms"} class="text-sm text-base-content/65 hover:underline">&larr; VMs</.link>
 
       <.page_header title={@vm.name} subtitle={@vm.uuid}>
         <:actions>
@@ -1477,7 +1477,7 @@ defmodule SvmmWeb.VmLive.Show do
             />
             <span>
               <span class="font-mono text-xs">{disk.path}</span>
-              <span class="text-base-content/60">({disk.target}, {disk.note})</span>
+              <span class="text-base-content/65">({disk.target}, {disk.note})</span>
             </span>
           </label>
         </fieldset>
@@ -1534,7 +1534,7 @@ defmodule SvmmWeb.VmLive.Show do
             class={[
               "whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition",
               @tab == key && "bg-base-200 text-base-content",
-              @tab != key && "text-base-content/60 hover:bg-base-200 hover:text-base-content"
+              @tab != key && "text-base-content/65 hover:bg-base-200 hover:text-base-content"
             ]}
           >
             {label}
@@ -1545,7 +1545,7 @@ defmodule SvmmWeb.VmLive.Show do
             <div class="mb-2 flex items-center justify-between">
               <h2
                 id="console-title"
-                class="text-sm font-semibold uppercase tracking-wide text-base-content/60"
+                class="text-sm font-semibold uppercase tracking-wide text-base-content/65"
               >
                 {if @console_kind == :serial, do: "Serial console", else: "Console"}
               </h2>
@@ -1658,7 +1658,7 @@ defmodule SvmmWeb.VmLive.Show do
             aria-label="Needs attention"
             class="mb-4"
           >
-            <p :if={@attention == []} id="attention-none" class="text-sm text-base-content/60">
+            <p :if={@attention == []} id="attention-none" class="text-sm text-base-content/65">
               Nothing needs attention.
             </p>
             <ul :if={@attention != []} class="space-y-2">
@@ -1684,7 +1684,7 @@ defmodule SvmmWeb.VmLive.Show do
             id="vm-summary"
           >
             <div class="bg-base-100 px-4 py-3">
-              <dt class="text-xs text-base-content/60">Host</dt>
+              <dt class="text-xs text-base-content/65">Host</dt>
               <dd>
                 <.link
                   :if={@vm.host_uuid}
@@ -1697,11 +1697,11 @@ defmodule SvmmWeb.VmLive.Show do
               </dd>
             </div>
             <div class="bg-base-100 px-4 py-3">
-              <dt class="text-xs text-base-content/60">Cluster</dt>
+              <dt class="text-xs text-base-content/65">Cluster</dt>
               <dd>{@vm.cluster_name}</dd>
             </div>
             <div id="vm-autostart" class="bg-base-100 px-4 py-3">
-              <dt class="text-xs text-base-content/60">Autostart</dt>
+              <dt class="text-xs text-base-content/65">Autostart</dt>
               <dd>
                 {tri_state(Map.get(@vm, :autostart))}
                 <button
@@ -1720,15 +1720,15 @@ defmodule SvmmWeb.VmLive.Show do
               </dd>
             </div>
             <div id="vm-persistent" class="bg-base-100 px-4 py-3">
-              <dt class="text-xs text-base-content/60">Definition</dt>
+              <dt class="text-xs text-base-content/65">Definition</dt>
               <dd>{persistence_text(Map.get(@vm, :persistent))}</dd>
             </div>
             <div id="vm-placement" class="bg-base-100 px-4 py-3">
-              <dt class="text-xs text-base-content/60">Placement</dt>
+              <dt class="text-xs text-base-content/65">Placement</dt>
               <dd>{placement_text(@vm.xml)}</dd>
             </div>
             <div id="vm-origin" class="bg-base-100 px-4 py-3">
-              <dt class="text-xs text-base-content/60">Origin</dt>
+              <dt class="text-xs text-base-content/65">Origin</dt>
               <dd>
                 {origin_text(@vm)}
                 <button
@@ -1754,18 +1754,18 @@ defmodule SvmmWeb.VmLive.Show do
                 </button>
                 <span
                   :if={@vm.origin == :external and @vm.cluster_id == nil}
-                  class="ml-2 text-xs text-base-content/60"
+                  class="ml-2 text-xs text-base-content/65"
                 >
                   (the host is in no cluster: put it in one to adopt the VM)
                 </span>
               </dd>
             </div>
             <div class="bg-base-100 px-4 py-3">
-              <dt class="text-xs text-base-content/60">Connection</dt>
+              <dt class="text-xs text-base-content/65">Connection</dt>
               <dd><.connection_badge type={@vm.connection_type} /></dd>
             </div>
             <div class="bg-base-100 px-4 py-3">
-              <dt class="text-xs text-base-content/60">vCPU / memory</dt>
+              <dt class="text-xs text-base-content/65">vCPU / memory</dt>
               <dd>{@vm.vcpus} / {Format.bytes(@vm.memory_bytes)}</dd>
             </div>
           </dl>
@@ -1790,18 +1790,18 @@ defmodule SvmmWeb.VmLive.Show do
             />
           </section>
 
-          <p :if={@tab == "summary" and !@vm.alive?} class="mt-3 text-sm text-base-content/60">
+          <p :if={@tab == "summary" and !@vm.alive?} class="mt-3 text-sm text-base-content/65">
             The host is offline. Power state is unknown; the XML on the Advanced page is the last one reported.
           </p>
 
           <section :if={@tab == "summary"} id="vm-overview" class="mt-6 grid gap-4 lg:grid-cols-2">
             <div id="overview-disks">
-              <h2 class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60">
+              <h2 class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/65">
                 Disks
               </h2>
               <p
                 :if={@devices == :error or overview_disks(@devices) == []}
-                class="text-sm text-base-content/60"
+                class="text-sm text-base-content/65"
               >
                 No disks.
               </p>
@@ -1816,12 +1816,12 @@ defmodule SvmmWeb.VmLive.Show do
               </ul>
             </div>
             <div id="overview-nics">
-              <h2 class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60">
+              <h2 class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/65">
                 Network
               </h2>
               <p
                 :if={@devices == :error or overview_nics(@devices) == []}
-                class="text-sm text-base-content/60"
+                class="text-sm text-base-content/65"
               >
                 No network interfaces.
               </p>
@@ -1836,7 +1836,7 @@ defmodule SvmmWeb.VmLive.Show do
               </ul>
             </div>
             <div id="overview-boot" class="lg:col-span-2 text-sm">
-              <span class="text-base-content/60">Boots from</span>
+              <span class="text-base-content/65">Boots from</span>
               {@boot_summary}
               <.link
                 :if={@manage? and @vm.alive? and not @removed?}
@@ -1852,7 +1852,7 @@ defmodule SvmmWeb.VmLive.Show do
           <section :if={@tab == "options"} class="mt-8" aria-labelledby="settings-title">
             <h2
               id="settings-title"
-              class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60"
+              class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/65"
             >
               Settings
               <button
@@ -1923,7 +1923,7 @@ defmodule SvmmWeb.VmLive.Show do
               </fieldset>
               <fieldset :if={length(@boot_choices) > 1} class="mt-3">
                 <legend class="font-medium">Boot order by device</legend>
-                <p class="text-sm text-base-content/60">
+                <p class="text-sm text-base-content/65">
                   Boots from these disks and network interfaces in this order. It replaces the order
                   above; leave it empty to keep the order as it is. The devices you do not list are
                   tried after the listed ones, so the VM still starts when a listed device is gone.
@@ -2078,7 +2078,7 @@ defmodule SvmmWeb.VmLive.Show do
                 </li>
               </ul>
             </div>
-            <p :if={@settings_rows == []} id="settings-empty" class="text-sm text-base-content/60">
+            <p :if={@settings_rows == []} id="settings-empty" class="text-sm text-base-content/65">
               The definition of this VM could not be read.
             </p>
             <div
@@ -2088,7 +2088,7 @@ defmodule SvmmWeb.VmLive.Show do
               <table class="w-full text-sm" id="vm-settings">
                 <tbody class="divide-y divide-base-300">
                   <tr :for={{key, label, value} <- @settings_rows} id={"setting-#{key}"}>
-                    <th class="w-1/3 px-4 py-2 text-left font-normal text-base-content/60">
+                    <th class="w-1/3 px-4 py-2 text-left font-normal text-base-content/65">
                       {label}
                     </th>
                     <td class="px-4 py-2">{blank_text(value)}</td>
@@ -2101,7 +2101,7 @@ defmodule SvmmWeb.VmLive.Show do
           <section :if={@tab == "snapshots"} class="mt-8" aria-labelledby="snapshots-title">
             <h2
               id="snapshots-title"
-              class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60"
+              class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/65"
             >
               Snapshots (<span id="snapshots-count">{length(@snapshots)}</span>)
             </h2>
@@ -2142,7 +2142,7 @@ defmodule SvmmWeb.VmLive.Show do
               <p
                 :if={@external_block && !@snapshot_block}
                 id="external-snapshots-blocked"
-                class="text-xs text-base-content/60 sm:col-span-2"
+                class="text-xs text-base-content/65 sm:col-span-2"
               >
                 External snapshots are not offered: {@external_block}
               </p>
@@ -2161,7 +2161,7 @@ defmodule SvmmWeb.VmLive.Show do
             <.empty_state :if={@snapshots == []} id="snapshots-empty" message="No snapshots." />
             <div :if={@snapshots != []} class="overflow-x-auto rounded-xl border border-base-300">
               <table class="w-full text-sm" id="vm-snapshots">
-                <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/60">
+                <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/65">
                   <tr>
                     <th class="px-4 py-2">Name</th>
                     <th class="px-4 py-2">Parent</th>
@@ -2181,7 +2181,7 @@ defmodule SvmmWeb.VmLive.Show do
                       >
                         current
                       </span>
-                      <span :if={s.description != ""} class="block text-xs text-base-content/60">
+                      <span :if={s.description != ""} class="block text-xs text-base-content/65">
                         {s.description}
                       </span>
                     </td>
@@ -2197,7 +2197,7 @@ defmodule SvmmWeb.VmLive.Show do
                       <span
                         :if={s.kind == "external"}
                         id={"snapshot-#{sid(s.name)}-external"}
-                        class="block text-xs text-base-content/60"
+                        class="block text-xs text-base-content/65"
                       >
                         external: revert and delete need the VM shut off
                       </span>
@@ -2273,17 +2273,17 @@ defmodule SvmmWeb.VmLive.Show do
           <section :if={@tab == "hardware"} class="mt-8" aria-labelledby="devices-title">
             <h2
               id="devices-title"
-              class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60"
+              class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/65"
             >
               Disks
             </h2>
-            <p :if={@devices == :error} id="devices-error" class="text-sm text-base-content/60">
+            <p :if={@devices == :error} id="devices-error" class="text-sm text-base-content/65">
               The VM's XML could not be read, so its devices are not listed.
             </p>
             <.disks_table :if={@devices != :error} id="vm-disks" disks={@devices.disks} />
 
             <div :if={@devices != :error and cdroms(@devices) != []} id="vm-cdroms" class="mt-4">
-              <h3 class="mb-2 text-xs font-semibold uppercase tracking-wide text-base-content/60">
+              <h3 class="mb-2 text-xs font-semibold uppercase tracking-wide text-base-content/65">
                 CD-ROM
               </h3>
               <div
@@ -2295,7 +2295,7 @@ defmodule SvmmWeb.VmLive.Show do
                   <span>
                     <span class="font-mono text-xs">{drive.target}</span>
                     <span :if={drive.source != ""} class="ml-2 font-mono text-xs">{drive.source}</span>
-                    <span :if={drive.source == ""} class="ml-2 text-base-content/60">empty</span>
+                    <span :if={drive.source == ""} class="ml-2 text-base-content/65">empty</span>
                   </span>
                   <button
                     :if={drive.source != "" and @vm.alive? and @operate?}
@@ -2338,7 +2338,7 @@ defmodule SvmmWeb.VmLive.Show do
               <datalist id="cdrom-images">
                 <option :for={path <- @iso_images} value={path} />
               </datalist>
-              <p class="text-xs text-base-content/60">
+              <p class="text-xs text-base-content/65">
                 Applies to the running VM and to its saved definition. Images listed come from the
                 storage pools you opened on the host page.
               </p>
@@ -2360,7 +2360,7 @@ defmodule SvmmWeb.VmLive.Show do
 
             <h2
               :if={@devices != :error}
-              class="mb-2 mt-6 text-sm font-semibold uppercase tracking-wide text-base-content/60"
+              class="mb-2 mt-6 text-sm font-semibold uppercase tracking-wide text-base-content/65"
             >
               Shared directories
             </h2>
@@ -2374,14 +2374,14 @@ defmodule SvmmWeb.VmLive.Show do
             <p
               :if={@devices != :error and not @device_opts.share?}
               id="vm-shares-reason"
-              class="mt-2 text-xs text-base-content/60"
+              class="mt-2 text-xs text-base-content/65"
             >
               {@device_opts.share_reason}
             </p>
 
             <h2
               :if={@devices != :error}
-              class="mb-2 mt-6 text-sm font-semibold uppercase tracking-wide text-base-content/60"
+              class="mb-2 mt-6 text-sm font-semibold uppercase tracking-wide text-base-content/65"
             >
               Network interfaces
             </h2>
@@ -2399,7 +2399,7 @@ defmodule SvmmWeb.VmLive.Show do
           <section :if={@tab == "summary"} class="mt-8" aria-labelledby="commands-title">
             <h2
               id="commands-title"
-              class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60"
+              class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/65"
             >
               Recent actions
             </h2>
@@ -2408,7 +2408,7 @@ defmodule SvmmWeb.VmLive.Show do
               phx-update="stream"
               class="divide-y divide-base-300 rounded-xl border border-base-300 text-sm"
             >
-              <li id="vm-commands-empty" class="hidden px-4 py-3 text-base-content/60 only:block">
+              <li id="vm-commands-empty" class="hidden px-4 py-3 text-base-content/65 only:block">
                 No actions sent to this VM yet.
               </li>
               <li
@@ -2428,7 +2428,7 @@ defmodule SvmmWeb.VmLive.Show do
                     progress={cmd.progress}
                   />
                 </div>
-                <div class="flex items-center gap-3 text-xs text-base-content/60">
+                <div class="flex items-center gap-3 text-xs text-base-content/65">
                   <span>{Format.ago(cmd.sent_at, @now)}</span>
                   <span class={[
                     "inline-flex rounded-full px-2 py-0.5 font-medium",
@@ -2445,11 +2445,11 @@ defmodule SvmmWeb.VmLive.Show do
             <div class="mb-2 flex items-center justify-between">
               <h2
                 id="xml-title"
-                class="text-sm font-semibold uppercase tracking-wide text-base-content/60"
+                class="text-sm font-semibold uppercase tracking-wide text-base-content/65"
               >
                 Raw XML
               </h2>
-              <div class="flex items-center gap-3 text-xs text-base-content/60">
+              <div class="flex items-center gap-3 text-xs text-base-content/65">
                 <span id="xml-updated">updated {Format.ago(@vm.updated_at, @now)}</span>
                 <button
                   :if={@vm.alive? and @operate? and !@editing?}
@@ -2486,7 +2486,7 @@ defmodule SvmmWeb.VmLive.Show do
                 spellcheck="false"
                 disabled={@edit_command != nil}
               />
-              <p class="text-xs text-base-content/60">
+              <p class="text-xs text-base-content/65">
                 This is the VM's saved definition. Libvirt applies a change the next time the VM starts.
                 Name and UUID must stay as they are.
               </p>
@@ -2514,7 +2514,7 @@ defmodule SvmmWeb.VmLive.Show do
               id="vm-xml"
               class="max-h-[40rem] overflow-auto rounded-xl border border-base-300 bg-base-200/40 p-4 font-mono text-xs leading-relaxed"
             ><code>{XmlHighlight.to_safe_html(@vm.xml)}</code></pre>
-            <p :if={@vm.xml in [nil, ""]} class="mt-2 text-sm text-base-content/60">
+            <p :if={@vm.xml in [nil, ""]} class="mt-2 text-sm text-base-content/65">
               The agent did not report any XML for this VM.
             </p>
           </section>
@@ -2565,7 +2565,7 @@ defmodule SvmmWeb.VmLive.Show do
                   </button>
                   <span
                     :if={@vm.effective_state != :shutoff}
-                    class="ml-2 text-xs text-base-content/60"
+                    class="ml-2 text-xs text-base-content/65"
                   >
                     Shut the VM off first.
                   </span>

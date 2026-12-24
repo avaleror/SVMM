@@ -52,7 +52,7 @@ defmodule SvmmWeb.CommandComponents do
       id={@id}
       class="mb-4 rounded-xl border border-info/40 bg-info/5 p-3"
     >
-      <h2 class="text-xs font-semibold uppercase tracking-wide text-base-content/60">
+      <h2 class="text-xs font-semibold uppercase tracking-wide text-base-content/65">
         Running now
       </h2>
       <ul class="mt-1 space-y-2 text-sm">

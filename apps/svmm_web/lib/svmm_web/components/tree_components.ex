@@ -25,7 +25,7 @@ defmodule SvmmWeb.TreeComponents do
       phx-hook=".TreeState"
       class="flex flex-col border-r border-base-300 bg-base-100/50 text-sm transition-all"
     >
-      <div class="flex items-center justify-between border-b border-base-300 px-3 py-2 text-xs font-semibold uppercase tracking-wider text-base-content/60">
+      <div class="flex items-center justify-between border-b border-base-300 px-3 py-2 text-xs font-semibold uppercase tracking-wider text-base-content/65">
         <span>Topology Tree</span>
         <button
           type="button"
@@ -42,7 +42,7 @@ defmodule SvmmWeb.TreeComponents do
 
       <div id="tree-body" class="flex-1 overflow-y-auto p-2 space-y-1">
         <%= if @clusters == [] and @unassigned_hosts == [] do %>
-          <div class="p-4 text-center text-xs text-base-content/50">
+          <div class="p-4 text-center text-xs text-base-content/65">
             No clusters or hosts yet.
           </div>
         <% else %>
@@ -65,7 +65,7 @@ defmodule SvmmWeb.TreeComponents do
             >
               <.icon
                 name="hero-chevron-right"
-                class="size-3 shrink-0 text-base-content/40 transition-transform group-open/cluster:rotate-90"
+                class="size-3 shrink-0 text-base-content/65 transition-transform group-open/cluster:rotate-90"
               />
               <.link
                 navigate={~p"/clusters/#{cluster.id}"}
@@ -74,7 +74,7 @@ defmodule SvmmWeb.TreeComponents do
                 <.icon name="hero-rectangle-group" class="size-4 shrink-0 text-primary/70" />
                 <span class="truncate">{cluster.name}</span>
               </.link>
-              <span class="text-xs text-base-content/40 tabular-nums">
+              <span class="text-xs text-base-content/65 tabular-nums">
                 {length(Map.get(cluster, :hosts, []))}
               </span>
             </summary>
@@ -100,7 +100,7 @@ defmodule SvmmWeb.TreeComponents do
                 >
                   <.icon
                     name="hero-chevron-right"
-                    class="size-3 shrink-0 text-base-content/40 transition-transform group-open/host:rotate-90"
+                    class="size-3 shrink-0 text-base-content/65 transition-transform group-open/host:rotate-90"
                   />
                   <.link
                     navigate={~p"/hosts/#{host.uuid}"}
@@ -111,7 +111,7 @@ defmodule SvmmWeb.TreeComponents do
                       host.alive? && "bg-success",
                       !host.alive? && "bg-base-content/30"
                     ]} />
-                    <.icon name="hero-server" class="size-3.5 shrink-0 text-base-content/50" />
+                    <.icon name="hero-server" class="size-3.5 shrink-0 text-base-content/65" />
                     <span class="truncate">{host.hostname || host.uuid}</span>
                   </.link>
                 </summary>
@@ -143,7 +143,7 @@ defmodule SvmmWeb.TreeComponents do
                         vm.effective_state == :paused && "bg-warning",
                         vm.effective_state in [:shutoff, :crashed] && "bg-base-content/30"
                       ]} />
-                      <.icon name="hero-cpu-chip" class="size-3 shrink-0 text-base-content/40" />
+                      <.icon name="hero-cpu-chip" class="size-3 shrink-0 text-base-content/65" />
                       <span class="truncate">{vm.name}</span>
                     </.link>
                   </div>
@@ -158,7 +158,7 @@ defmodule SvmmWeb.TreeComponents do
             id="tree-unassigned"
             class="mt-2 pt-2 border-t border-base-300 space-y-0.5"
           >
-            <div class="px-2 py-1 text-xs font-semibold text-base-content/50 uppercase">
+            <div class="px-2 py-1 text-xs font-semibold text-base-content/65 uppercase">
               Unassigned Hosts
             </div>
             <div class="ml-2 pl-2 border-l border-base-300/60 space-y-0.5">
@@ -182,7 +182,7 @@ defmodule SvmmWeb.TreeComponents do
                       host.alive? && "bg-success",
                       !host.alive? && "bg-base-content/30"
                     ]} />
-                    <.icon name="hero-server" class="size-3.5 shrink-0 text-base-content/50" />
+                    <.icon name="hero-server" class="size-3.5 shrink-0 text-base-content/65" />
                     <span class="truncate">{host.hostname || host.uuid}</span>
                   </.link>
                 </div>

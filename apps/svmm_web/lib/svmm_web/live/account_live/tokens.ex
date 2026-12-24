@@ -134,12 +134,12 @@ defmodule SvmmWeb.AccountLive.Tokens do
       <div
         :if={@tokens == []}
         id="tokens-empty"
-        class="rounded-xl border border-dashed border-base-300 px-6 py-10 text-center text-sm text-base-content/60"
+        class="rounded-xl border border-dashed border-base-300 px-6 py-10 text-center text-sm text-base-content/65"
       >
         You have no tokens.
       </div>
       <table :if={@tokens != []} id="tokens" class="w-full text-left text-sm">
-        <thead class="text-xs uppercase text-base-content/60">
+        <thead class="text-xs uppercase text-base-content/65">
           <tr>
             <th class="py-2">Name</th>
             <th>Role</th>
@@ -151,7 +151,7 @@ defmodule SvmmWeb.AccountLive.Tokens do
         <tbody>
           <tr :for={t <- @tokens} id={"token-#{t.id}"} class="border-t border-base-300">
             <td class="py-2">
-              {t.name} <span class="font-mono text-xs text-base-content/50">{t.id}</span>
+              {t.name} <span class="font-mono text-xs text-base-content/65">{t.id}</span>
             </td>
             <td>{t.role}</td>
             <td>{if t.expires_at, do: Calendar.strftime(t.expires_at, "%Y-%m-%d"), else: "never"}</td>

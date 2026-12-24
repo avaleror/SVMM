@@ -134,7 +134,7 @@ defmodule SvmmWeb.VmLive.Index do
 
       <form id="vm-filters" phx-change="filter" class="mb-4 flex flex-wrap items-end gap-3">
         <div>
-          <label for="f_q" class="block text-xs font-medium text-base-content/60">Search</label>
+          <label for="f_q" class="block text-xs font-medium text-base-content/65">Search</label>
           <input
             type="search"
             id="f_q"
@@ -146,7 +146,7 @@ defmodule SvmmWeb.VmLive.Index do
           />
         </div>
         <div>
-          <label for="f_cluster" class="block text-xs font-medium text-base-content/60">Cluster</label>
+          <label for="f_cluster" class="block text-xs font-medium text-base-content/65">Cluster</label>
           <select
             id="f_cluster"
             name="filters[cluster]"
@@ -162,7 +162,7 @@ defmodule SvmmWeb.VmLive.Index do
           </select>
         </div>
         <div>
-          <label for="f_host" class="block text-xs font-medium text-base-content/60">Host</label>
+          <label for="f_host" class="block text-xs font-medium text-base-content/65">Host</label>
           <select
             id="f_host"
             name="filters[host]"
@@ -175,7 +175,7 @@ defmodule SvmmWeb.VmLive.Index do
           </select>
         </div>
         <div>
-          <label for="f_state" class="block text-xs font-medium text-base-content/60">State</label>
+          <label for="f_state" class="block text-xs font-medium text-base-content/65">State</label>
           <select
             id="f_state"
             name="filters[state]"
@@ -187,7 +187,7 @@ defmodule SvmmWeb.VmLive.Index do
             </option>
           </select>
           <div>
-            <label for="f_origin" class="block text-xs font-medium text-base-content/60">Origin</label>
+            <label for="f_origin" class="block text-xs font-medium text-base-content/65">Origin</label>
             <select
               id="f_origin"
               name="filters[origin]"
@@ -216,7 +216,7 @@ defmodule SvmmWeb.VmLive.Index do
 
       <div :if={@shown > 0} class="overflow-x-auto rounded-xl border border-base-300">
         <table class="w-full text-sm" id="vms-table">
-          <thead class="bg-base-200/60 text-left text-xs text-base-content/60">
+          <thead class="bg-base-200/60 text-left text-xs text-base-content/65">
             <tr>
               <.sort_header col="name" label="Name" sort={@sort} />
               <th class="px-4 py-2 uppercase">UUID</th>
@@ -250,7 +250,7 @@ defmodule SvmmWeb.VmLive.Index do
                   external
                 </span>
               </td>
-              <td class="px-4 py-2 font-mono text-xs text-base-content/60">{vm.uuid}</td>
+              <td class="px-4 py-2 font-mono text-xs text-base-content/65">{vm.uuid}</td>
               <td class="px-4 py-2"><.state_badge state={vm.effective_state} /></td>
               <td class="px-4 py-2">
                 <.link
@@ -260,7 +260,7 @@ defmodule SvmmWeb.VmLive.Index do
                 >
                   {vm.host_name}
                 </.link>
-                <span :if={!vm.host_uuid} class="text-base-content/50">unknown</span>
+                <span :if={!vm.host_uuid} class="text-base-content/65">unknown</span>
               </td>
               <td class="px-4 py-2">{vm.cluster_name}</td>
               <td class="px-4 py-2 text-right tabular-nums">{vm.vcpus}</td>

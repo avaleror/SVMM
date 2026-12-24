@@ -21,10 +21,10 @@ defmodule SvmmWeb.FencingComponents do
       class="mt-8 rounded-xl border border-base-300 p-4"
       open={@settings == nil}
     >
-      <summary class="cursor-pointer text-sm font-semibold uppercase tracking-wide text-base-content/60">
+      <summary class="cursor-pointer text-sm font-semibold uppercase tracking-wide text-base-content/65">
         Fencing (power control through the BMC)
       </summary>
-      <p class="mt-2 text-xs text-base-content/60">
+      <p class="mt-2 text-xs text-base-content/65">
         Lets the server power this host off or on through its management controller, without the
         host's agent. Off and reset are hard: the host and its VMs stop at once. Use it for a host
         that no longer answers, before starting its VMs elsewhere.
@@ -144,7 +144,7 @@ defmodule SvmmWeb.FencingComponents do
         >
           {label}
         </button>
-        <span :if={@busy} id={"#{@id}-busy"} class="text-base-content/60">Asking the controller…</span>
+        <span :if={@busy} id={"#{@id}-busy"} class="text-base-content/65">Asking the controller…</span>
       </div>
 
       <p

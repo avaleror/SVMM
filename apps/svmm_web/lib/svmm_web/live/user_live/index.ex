@@ -172,7 +172,7 @@ defmodule SvmmWeb.UserLive.Index do
     ~H"""
     <fieldset id={@id} class="min-w-48">
       <legend class="text-xs font-medium">Clusters (viewer and power user)</legend>
-      <p :if={@clusters == []} class="text-xs text-base-content/60">No clusters yet.</p>
+      <p :if={@clusters == []} class="text-xs text-base-content/65">No clusters yet.</p>
       <label :for={c <- @clusters} class="flex items-center gap-2 text-sm">
         <input
           type="checkbox"
@@ -252,7 +252,7 @@ defmodule SvmmWeb.UserLive.Index do
 
       <div class="overflow-x-auto rounded-xl border border-base-300">
         <table id="users" class="w-full text-sm">
-          <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/60">
+          <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/65">
             <tr>
               <th class="px-4 py-2">User</th>
               <th class="px-4 py-2">Role</th>
@@ -268,15 +268,15 @@ defmodule SvmmWeb.UserLive.Index do
                   {u.username}
                   <span
                     :if={u.username == @current_user.username}
-                    class="text-xs text-base-content/50"
+                    class="text-xs text-base-content/65"
                   >
                     (you)
                   </span>
                 </td>
                 <td class="px-4 py-2">{u.role}</td>
                 <td class="px-4 py-2">
-                  <span :if={u.role == "admin"} class="text-base-content/60">all</span>
-                  <span :if={u.role != "admin" and u.clusters == []} class="text-base-content/60">none</span>
+                  <span :if={u.role == "admin"} class="text-base-content/65">all</span>
+                  <span :if={u.role != "admin" and u.clusters == []} class="text-base-content/65">none</span>
                   <span :if={u.role != "admin"}>
                     {@clusters
                     |> Enum.filter(&(&1.id in u.clusters))

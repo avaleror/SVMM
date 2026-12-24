@@ -110,16 +110,16 @@ defmodule SvmmWeb.SecurityLive do
       <section class="mb-8" aria-labelledby="refused-title" id="refused-agents">
         <h2
           id="refused-title"
-          class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/60"
+          class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/65"
         >
           Agents waiting for a decision
         </h2>
-        <p :if={@refused == []} class="text-sm text-base-content/60" id="refused-empty">
+        <p :if={@refused == []} class="text-sm text-base-content/65" id="refused-empty">
           None: every agent is the host it first said it was.
         </p>
         <div :if={@refused != []} class="overflow-x-auto rounded-xl border border-warning/50">
           <table class="w-full text-sm">
-            <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/60">
+            <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/65">
               <tr>
                 <th class="px-4 py-2">Agent (certificate)</th>
                 <th class="px-4 py-2">What happened</th>
@@ -170,7 +170,7 @@ defmodule SvmmWeb.SecurityLive do
 
       <div class="overflow-x-auto rounded-xl border border-base-300">
         <table class="w-full text-sm" id="audit-log">
-          <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/60">
+          <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/65">
             <tr>
               <th class="px-4 py-2">Time (UTC)</th>
               <th class="px-4 py-2">Who</th>
@@ -182,7 +182,7 @@ defmodule SvmmWeb.SecurityLive do
           </thead>
           <tbody class="divide-y divide-base-300">
             <tr :if={@entries == []}>
-              <td colspan="6" class="px-4 py-6 text-center text-base-content/60" id="audit-empty">
+              <td colspan="6" class="px-4 py-6 text-center text-base-content/65" id="audit-empty">
                 Nothing recorded for this filter.
               </td>
             </tr>
@@ -203,7 +203,7 @@ defmodule SvmmWeb.SecurityLive do
           </tbody>
         </table>
       </div>
-      <p class="mt-2 text-xs text-base-content/50">
+      <p class="mt-2 text-xs text-base-content/65">
         The newest {limit()} entries. The log is kept for {Application.get_env(
           :svmm,
           :audit_retention_days,

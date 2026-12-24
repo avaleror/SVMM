@@ -129,7 +129,7 @@ defmodule SvmmWeb.DeviceComponents do
           >
             Save
           </button>
-          <p class="basis-full text-xs text-base-content/60">
+          <p class="basis-full text-xs text-base-content/65">
             Changes the saved definition; they apply the next time the VM starts.
           </p>
         </.form>
@@ -188,7 +188,7 @@ defmodule SvmmWeb.DeviceComponents do
         >
           Add disk
         </button>
-        <p class="basis-full text-xs text-base-content/60">
+        <p class="basis-full text-xs text-base-content/65">
           Give a pool and a volume name (with a size to create it), or an image path alone.
           Applies to the running VM and its saved definition (a running VM only takes virtio, scsi and usb disks).
         </p>
@@ -208,7 +208,7 @@ defmodule SvmmWeb.DeviceComponents do
     <.empty_state :if={@filesystems == []} id={"#{@id}-empty"} message="No shared directories." />
     <div :if={@filesystems != []} class="overflow-x-auto rounded-xl border border-base-300">
       <table class="w-full text-sm" id={@id}>
-        <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/60">
+        <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/65">
           <tr>
             <th class="px-4 py-2">Host directory</th>
             <th class="px-4 py-2">Mount tag</th>
@@ -267,7 +267,7 @@ defmodule SvmmWeb.DeviceComponents do
         >
           Share
         </button>
-        <p class="basis-full text-xs text-base-content/60">
+        <p class="basis-full text-xs text-base-content/65">
           Shut the VM off first: a shared directory is added to the saved definition only. In the guest: <code>mount -t virtiofs &lt;tag&gt; /mnt</code>.
         </p>
       </.form>

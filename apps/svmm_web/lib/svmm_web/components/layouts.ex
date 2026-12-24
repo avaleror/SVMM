@@ -95,10 +95,17 @@ defmodule SvmmWeb.Layouts do
       assigns |> assign(:nav, nav) |> assign(:admin?, principal && principal.role == "admin")
 
     ~H"""
+    <a href="#main" class="skip-link">Skip to content</a>
     <header class="border-b border-base-300 bg-base-100">
       <div class="mx-auto flex max-w-7xl items-center gap-6 px-4 py-3 sm:px-6 lg:px-8">
-        <.link navigate={~p"/"} class="text-base font-semibold tracking-tight">SVMM</.link>
-        <span id="server-version" class="-ml-4 text-xs text-base-content/50" title="Server version">
+        <.link
+          navigate={~p"/"}
+          id="logo"
+          class="flex items-center gap-2 text-base font-semibold tracking-tight"
+        >
+          <img src={~p"/images/svmm-mini.svg"} alt="" class="size-7" width="28" height="28" /> SVMM
+        </.link>
+        <span id="server-version" class="-ml-4 text-xs text-base-content/65" title="Server version">
           v{Svmm.Version.server()}
         </span>
         <nav class="flex flex-1 items-center gap-1" aria-label="Main">
@@ -110,7 +117,7 @@ defmodule SvmmWeb.Layouts do
             class={[
               "rounded-md px-3 py-1.5 text-sm font-medium transition",
               @active == key && "bg-base-200 text-base-content",
-              @active != key && "text-base-content/60 hover:bg-base-200 hover:text-base-content"
+              @active != key && "text-base-content/65 hover:bg-base-200 hover:text-base-content"
             ]}
           >
             {label}
@@ -157,7 +164,7 @@ defmodule SvmmWeb.Layouts do
       </div>
     </header>
 
-    <main class="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+    <main id="main" class="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
       {render_slot(@inner_block)}
     </main>
 
@@ -228,6 +235,9 @@ defmodule SvmmWeb.Layouts do
         class="flex p-2 cursor-pointer w-1/3"
         phx-click={JS.dispatch("phx:set-theme")}
         data-phx-theme="system"
+        aria-label="System theme"
+        title="System theme"
+        type="button"
       >
         <.icon name="hero-computer-desktop-micro" class="size-4 opacity-75 hover:opacity-100" />
       </button>
@@ -236,6 +246,9 @@ defmodule SvmmWeb.Layouts do
         class="flex p-2 cursor-pointer w-1/3"
         phx-click={JS.dispatch("phx:set-theme")}
         data-phx-theme="light"
+        aria-label="Light theme"
+        title="Light theme"
+        type="button"
       >
         <.icon name="hero-sun-micro" class="size-4 opacity-75 hover:opacity-100" />
       </button>
@@ -244,6 +257,9 @@ defmodule SvmmWeb.Layouts do
         class="flex p-2 cursor-pointer w-1/3"
         phx-click={JS.dispatch("phx:set-theme")}
         data-phx-theme="dark"
+        aria-label="Dark theme"
+        title="Dark theme"
+        type="button"
       >
         <.icon name="hero-moon-micro" class="size-4 opacity-75 hover:opacity-100" />
       </button>

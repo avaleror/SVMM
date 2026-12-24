@@ -103,7 +103,7 @@ defmodule SvmmWeb.ClusterLive.Index do
 
       <div class="overflow-x-auto rounded-xl border border-base-300">
         <table class="w-full text-sm" id="clusters">
-          <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/60">
+          <thead class="bg-base-200/60 text-left text-xs uppercase text-base-content/65">
             <tr>
               <th class="px-4 py-2">Cluster</th>
               <th class="px-4 py-2">Hosts</th>
@@ -128,7 +128,7 @@ defmodule SvmmWeb.ClusterLive.Index do
                     class="rounded-md border border-base-300 bg-base-100 px-2 py-1 text-sm"
                   />
                   <button type="submit" class="text-sm text-primary">Save</button>
-                  <button type="button" phx-click="cancel_edit" class="text-sm text-base-content/60">
+                  <button type="button" phx-click="cancel_edit" class="text-sm text-base-content/65">
                     Cancel
                   </button>
                 </form>

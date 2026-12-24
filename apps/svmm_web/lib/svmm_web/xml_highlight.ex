@@ -21,7 +21,7 @@ defmodule SvmmWeb.XmlHighlight do
     {:safe, html}
   end
 
-  defp piece("<!--" <> _ = comment), do: span("text-base-content/50 italic", escape(comment))
+  defp piece("<!--" <> _ = comment), do: span("text-base-content/65 italic", escape(comment))
   defp piece("<" <> _ = tag), do: highlight_tag(tag)
   defp piece(text), do: escape(text)
 

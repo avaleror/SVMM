@@ -66,7 +66,7 @@ defmodule SvmmWeb.StorageLive.Index do
             class={[
               "flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition",
               @active_tab == :shared && "bg-base-100 text-base-content shadow-xs",
-              @active_tab != :shared && "text-base-content/60 hover:text-base-content"
+              @active_tab != :shared && "text-base-content/65 hover:text-base-content"
             ]}
           >
             <.icon name="hero-circle-stack" class="size-4" /> Shared Pools ({length(@shared_pools)})
@@ -79,7 +79,7 @@ defmodule SvmmWeb.StorageLive.Index do
             class={[
               "flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition",
               @active_tab == :local && "bg-base-100 text-base-content shadow-xs",
-              @active_tab != :local && "text-base-content/60 hover:text-base-content"
+              @active_tab != :local && "text-base-content/65 hover:text-base-content"
             ]}
           >
             <.icon name="hero-folder" class="size-4" /> Local Pools ({length(@local_pools)})
@@ -99,7 +99,7 @@ defmodule SvmmWeb.StorageLive.Index do
       >
         <div
           :if={@shared_pools == []}
-          class="p-6 rounded-xl border border-base-300 text-center text-sm text-base-content/60"
+          class="p-6 rounded-xl border border-base-300 text-center text-sm text-base-content/65"
         >
           No shared network storage pools configured (e.g. NFS / iSCSI).
         </div>
@@ -115,10 +115,10 @@ defmodule SvmmWeb.StorageLive.Index do
               <span class="rounded bg-primary/10 px-2 py-0.5 font-mono text-xs text-primary font-medium">
                 {pool.type}
               </span>
-              <span class="font-mono text-xs text-base-content/60">{pool.path}</span>
+              <span class="font-mono text-xs text-base-content/65">{pool.path}</span>
             </div>
             <div :if={pool.capacity_bytes} class="flex items-center gap-3 text-xs">
-              <span class="text-base-content/60">
+              <span class="text-base-content/65">
                 {Format.bytes(pool.capacity_bytes - (pool.available_bytes || 0))} used of {Format.bytes(
                   pool.capacity_bytes
                 )}
@@ -137,7 +137,7 @@ defmodule SvmmWeb.StorageLive.Index do
 
           <!-- Mounted Hosts -->
           <div class="px-4 py-2 bg-base-100 border-b border-base-300 text-xs flex flex-wrap gap-2 items-center">
-            <span class="text-base-content/50 uppercase font-semibold">Member Hosts:</span>
+            <span class="text-base-content/65 uppercase font-semibold">Member Hosts:</span>
             <span
               :for={h <- pool.hosts}
               class={[
@@ -156,7 +156,7 @@ defmodule SvmmWeb.StorageLive.Index do
           <!-- VMs using this pool -->
           <div class="overflow-x-auto">
             <table class="w-full text-sm">
-              <thead class="bg-base-200/30 text-left text-xs uppercase text-base-content/60 border-b border-base-300">
+              <thead class="bg-base-200/30 text-left text-xs uppercase text-base-content/65 border-b border-base-300">
                 <tr>
                   <th class="px-4 py-2.5">Virtual Machine</th>
                   <th class="px-4 py-2.5">Disk Image Path</th>
@@ -165,7 +165,7 @@ defmodule SvmmWeb.StorageLive.Index do
               </thead>
               <tbody class="divide-y divide-base-300">
                 <tr :if={pool.vms == []}>
-                  <td colspan="3" class="px-4 py-4 text-center text-xs text-base-content/50">
+                  <td colspan="3" class="px-4 py-4 text-center text-xs text-base-content/65">
                     No virtual machine disks are currently stored in this pool.
                   </td>
                 </tr>
@@ -196,7 +196,7 @@ defmodule SvmmWeb.StorageLive.Index do
       >
         <div
           :if={@local_pools == []}
-          class="p-6 rounded-xl border border-base-300 text-center text-sm text-base-content/60"
+          class="p-6 rounded-xl border border-base-300 text-center text-sm text-base-content/65"
         >
           No host-local directory pools reported.
         </div>
@@ -212,12 +212,12 @@ defmodule SvmmWeb.StorageLive.Index do
               <span class="rounded bg-base-300/60 px-2 py-0.5 font-mono text-xs text-base-content/70">
                 {pool.type}
               </span>
-              <span class="font-mono text-xs text-base-content/60">{pool.path}</span>
-              <span class="text-xs text-base-content/60">on
+              <span class="font-mono text-xs text-base-content/65">{pool.path}</span>
+              <span class="text-xs text-base-content/65">on
               <.link navigate={~p"/hosts/#{pool.host_uuid}"} class="underline font-medium">{pool.hostname}</.link></span>
             </div>
             <div :if={pool.capacity_bytes} class="flex items-center gap-3 text-xs">
-              <span class="text-base-content/60">
+              <span class="text-base-content/65">
                 {Format.bytes(pool.capacity_bytes - (pool.available_bytes || 0))} used of {Format.bytes(
                   pool.capacity_bytes
                 )}
@@ -236,7 +236,7 @@ defmodule SvmmWeb.StorageLive.Index do
 
           <div class="overflow-x-auto">
             <table class="w-full text-sm">
-              <thead class="bg-base-200/30 text-left text-xs uppercase text-base-content/60 border-b border-base-300">
+              <thead class="bg-base-200/30 text-left text-xs uppercase text-base-content/65 border-b border-base-300">
                 <tr>
                   <th class="px-4 py-2.5">Virtual Machine</th>
                   <th class="px-4 py-2.5">Disk Image Path</th>
@@ -245,7 +245,7 @@ defmodule SvmmWeb.StorageLive.Index do
               </thead>
               <tbody class="divide-y divide-base-300">
                 <tr :if={pool.vms == []}>
-                  <td colspan="3" class="px-4 py-4 text-center text-xs text-base-content/50">
+                  <td colspan="3" class="px-4 py-4 text-center text-xs text-base-content/65">
                     No virtual machine disks are currently stored in this pool.
                   </td>
                 </tr>

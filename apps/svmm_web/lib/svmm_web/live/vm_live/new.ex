@@ -521,7 +521,7 @@ defmodule SvmmWeb.VmLive.New do
 
     ~H"""
     <Layouts.app flash={@flash} current_user={@current_user} active={:vms}>
-      <.link navigate={~p"/vms"} class="text-sm text-base-content/60 hover:underline">&larr; VMs</.link>
+      <.link navigate={~p"/vms"} class="text-sm text-base-content/65 hover:underline">&larr; VMs</.link>
       <.page_header
         title="Create VM"
         subtitle="Fill in the options, or paste libvirt XML. The scheduler picks the host unless you do."
@@ -695,7 +695,7 @@ defmodule SvmmWeb.VmLive.New do
               <summary class="cursor-pointer text-sm font-medium">
                 Tuning: pinning, huge pages, vhostmd (SAP and other pinned workloads)
               </summary>
-              <p class="mt-2 text-xs text-base-content/60">
+              <p class="mt-2 text-xs text-base-content/65">
                 Pinning, huge pages and locked memory need a system libvirt connection; the agent checks
                 the CPUs and the huge page size against the host before it creates anything. NUMA
                 cells are set through the REST API.
@@ -748,7 +748,7 @@ defmodule SvmmWeb.VmLive.New do
               class="w-full textarea font-mono text-xs"
               spellcheck="false"
             />
-            <p class="text-xs text-base-content/60">
+            <p class="text-xs text-base-content/65">
               Passed to libvirt as written. Disk images and networks in it must exist on the host.
             </p>
           </div>
