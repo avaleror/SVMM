@@ -724,6 +724,39 @@ defmodule SvmmWeb.HostPageLiveTest do
       assert Svmm.Fencing.get(ctx.host) == nil
     end
 
+    test "a controller with several systems needs the one of this host", %{conn: conn} = ctx do
+      SvmmWeb.FencingStub.install("On", ["Blade1", "Blade2"])
+      setup_host(ctx, :running)
+      {:ok, view, _} = live(conn, ~p"/hosts/#{ctx.host}")
+
+      save = fn system ->
+        view
+        |> form("#fencing-form", %{
+          "fencing" => %{
+            "kind" => "redfish",
+            "address" => "chassis.example",
+            "system" => system,
+            "username" => "root",
+            "password" => "s3cret"
+          }
+        })
+        |> render_submit()
+      end
+
+      save.("")
+      view |> element("#fencing-off") |> render_click()
+      render_async(view)
+      assert has_element?(view, "#fencing-result", "several systems (Blade1, Blade2)")
+      refute_received {:redfish_reset, _}
+
+      save.("Blade2")
+      assert has_element?(view, "#fencing-system[value=Blade2]")
+      view |> element("#fencing-off") |> render_click()
+      render_async(view)
+      assert_receive {:redfish_reset, "ForceOff"}
+      assert_receive {:redfish_system, "Blade2"}
+    end
+
     test "invalid settings show their errors and save nothing", %{conn: conn} = ctx do
       setup_host(ctx, :running)
       {:ok, view, _} = live(conn, ~p"/hosts/#{ctx.host}")

@@ -17,11 +17,14 @@ defmodule SvmmWeb.API.FencingController do
   end
 
   @doc """
-  Saves the settings: `{"kind": "redfish"|"ipmi", "address", "username", "password", "verify_tls"}`.
-  An empty `password` keeps the stored one.
+  Saves the settings: `{"kind": "redfish"|"ipmi", "address", "system", "username", "password",
+  "verify_tls"}`. An empty `password` keeps the stored one. `system` is the Redfish id of the
+  host's computer system, needed only when the controller has several;
+  without the field the stored one stays, as long as the address is the same.
   """
   def update(conn, %{"uuid" => uuid} = params) do
-    conn = audit(conn, "fencing.configure", uuid, Map.take(params, ~w(kind address username)))
+    conn =
+      audit(conn, "fencing.configure", uuid, Map.take(params, ~w(kind address system username)))
 
     with :ok <- authorize(conn, :admin),
          {:ok, _host} <- fetch_host(conn, uuid),

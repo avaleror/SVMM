@@ -145,6 +145,96 @@ defmodule Svmm.FencingTest do
       assert Fencing.status(host) == {:ok, :on}
     end
 
+    defp systems(ids),
+      do: %{"Members" => Enum.map(ids, &%{"@odata.id" => "/redfish/v1/Systems/" <> &1})}
+
+    defp stub_systems(body) do
+      stub(fn
+        %{url: %{path: "/redfish/v1/Systems"}} -> json(200, body)
+        %{method: :get} -> json(200, %{"PowerState" => "On"})
+        %{method: :post} -> json(204, "")
+      end)
+    end
+
+    test "with several systems and none chosen, nothing is powered", %{host: host} do
+      stub_systems(systems(["Blade1", "Blade2"]))
+      {:ok, _} = Fencing.put(host, attrs())
+
+      assert Fencing.power(host, :off) == {:error, {:several_systems, ["Blade1", "Blade2"]}}
+      assert {:error, {:several_systems, _} = reason} = Fencing.status(host)
+      assert Fencing.describe(reason) =~ "Blade1, Blade2"
+      refute_received {:req, :post, _, _}
+    end
+
+    test "one system in the first page of a longer list is not enough", %{host: host} do
+      stub_systems(
+        Map.put(systems(["Blade1"]), "Members@odata.nextLink", "/redfish/v1/Systems?$skip=1")
+      )
+
+      {:ok, _} = Fencing.put(host, attrs())
+      assert {:error, {:several_systems, ["Blade1"]}} = Fencing.power(host, :off)
+      refute_received {:req, :post, _, _}
+    end
+
+    test "the chosen system is the one powered", %{host: host} do
+      stub_systems(systems(["Blade1", "Blade2"]))
+      {:ok, settings} = Fencing.put(host, attrs(%{"system" => " Blade2 "}))
+      assert settings.system == "Blade2"
+
+      assert Fencing.status(host) == {:ok, :on}
+      assert Fencing.power(host, :off) == :ok
+      path = "/redfish/v1/Systems/Blade2/Actions/ComputerSystem.Reset"
+      assert_received {:req, :post, ^path, _}
+    end
+
+    test "a chosen system the controller does not have is refused", %{host: host} do
+      # Also when there is only one: the address may now be another machine.
+      stub_systems(systems(["Blade1"]))
+      {:ok, _} = Fencing.put(host, attrs(%{"system" => "Blade2"}))
+
+      assert {:error, {:unknown_system, "Blade2", ["Blade1"]} = reason} =
+               Fencing.power(host, :off)
+
+      assert Fencing.describe(reason) =~ "no system Blade2"
+      refute_received {:req, :post, _, _}
+    end
+
+    test "settings saved before there was a system still work", %{host: host} do
+      stub_systems(systems(["1"]))
+      {:ok, _} = Fencing.put(host, attrs())
+      old = @ekv |> EKV.get("fencing/" <> host) |> Map.delete(:system)
+      :ok = EKV.put(@ekv, "fencing/" <> host, old)
+
+      assert Fencing.get(host).system == ""
+      assert Fencing.power(host, :off) == :ok
+    end
+
+    test "a client that does not send the system does not clear it", %{host: host} do
+      {:ok, _} = Fencing.put(host, attrs(%{"system" => "Blade2"}))
+      assert {:ok, %{system: "Blade2"}} = Fencing.put(host, attrs())
+      assert {:ok, %{system: ""}} = Fencing.put(host, attrs(%{"system" => ""}))
+
+      # Another controller: the old id says nothing there.
+      {:ok, _} = Fencing.put(host, attrs(%{"system" => "Blade2"}))
+      assert {:ok, %{system: ""}} = Fencing.put(host, attrs(%{"address" => "other.example"}))
+    end
+
+    test "a path that ends in a slash works", %{host: host} do
+      stub_systems(systems(["1/"]))
+      {:ok, _} = Fencing.put(host, attrs(%{"system" => "1"}))
+      assert Fencing.power(host, :off) == :ok
+      assert_received {:req, :post, "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset", _}
+    end
+
+    test "a system is not kept for ipmi, and has a limit", %{host: host} do
+      ipmi = attrs(%{"kind" => "ipmi", "address" => "10.0.0.9", "system" => "1"})
+      assert {:ok, %{system: ""}} = Fencing.put(host, ipmi)
+
+      long = attrs(%{"system" => String.duplicate("a", 256)})
+      assert {:error, %{system: _}} = Fencing.put(host, long)
+      assert {:error, %{system: _}} = Fencing.put(host, attrs(%{"system" => 1}))
+    end
+
     test "sends the reset type for each action", %{host: host} do
       stub(fn
         %{method: :get} -> json(200, %{"Members" => [%{"@odata.id" => "/redfish/v1/Systems/1"}]})

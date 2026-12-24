@@ -2,17 +2,24 @@ defmodule Svmm.Fencing.Redfish do
   @moduledoc """
   Power control through a Redfish service (iDRAC, iLO, OpenBMC, ...).
 
-  Basic authentication over HTTPS. The computer system is the first of `/redfish/v1/Systems`,
-  which is what a BMC of one server has. Options for the HTTP client can be added with
-  `config :svmm, :fencing_req_options` (the tests use it to answer without a network).
+  Basic authentication over HTTPS. The BMC of one server lists one computer system in
+  `/redfish/v1/Systems`, and that one is used. A controller of several servers (a chassis) lists
+  more: then the settings must name the system by its id, the last part of its path. Without it
+  no action is sent, because the wrong server could be powered off. Options for the HTTP client
+  can be added with `config :svmm, :fencing_req_options` (the tests use it to answer without a
+  network).
   """
 
   @timeout 10_000
+
+  # Present when the list goes on in another page.
+  @next_page "Members@odata.nextLink"
 
   @resets %{on: "On", off: "ForceOff", reset: "ForceRestart", cycle: "PowerCycle"}
 
   @type config :: %{
           address: String.t(),
+          system: String.t(),
           username: String.t(),
           password: String.t(),
           verify_tls: boolean()
@@ -35,7 +42,10 @@ defmodule Svmm.Fencing.Redfish do
   def power(cfg, action) when is_map_key(@resets, action) do
     with {:ok, system} <- system_path(cfg),
          {:ok, _body} <-
-           request(cfg, :post, system <> "/Actions/ComputerSystem.Reset",
+           request(
+             cfg,
+             :post,
+             String.trim_trailing(system, "/") <> "/Actions/ComputerSystem.Reset",
              json: %{"ResetType" => Map.fetch!(@resets, action)}
            ) do
       :ok
@@ -48,11 +58,30 @@ defmodule Svmm.Fencing.Redfish do
 
   defp system_path(cfg) do
     case get(cfg, "/redfish/v1/Systems") do
-      {:ok, %{"Members" => [%{"@odata.id" => path} | _]}} -> {:ok, path}
-      {:ok, _} -> {:error, {:unexpected, "the BMC lists no computer system"}}
+      {:ok, body} -> choose(cfg.system, systems(body), Map.has_key?(body, @next_page))
       {:error, _} = error -> error
     end
   end
+
+  # The systems as `{id, path}`.
+  defp systems(%{"Members" => members}) when is_list(members) do
+    for %{"@odata.id" => path} when is_binary(path) <- members, do: {Path.basename(path), path}
+  end
+
+  defp systems(_body), do: []
+
+  defp choose(_id, [], _more?), do: {:error, {:unexpected, "the BMC lists no computer system"}}
+  defp choose("", [{_id, path}], false), do: {:ok, path}
+  defp choose("", systems, _more?), do: {:error, {:several_systems, ids(systems)}}
+
+  defp choose(id, systems, _more?) do
+    case for {^id, path} <- systems, do: path do
+      [path] -> {:ok, path}
+      _ -> {:error, {:unknown_system, id, ids(systems)}}
+    end
+  end
+
+  defp ids(systems), do: Enum.map(systems, &elem(&1, 0))
 
   defp get(cfg, path), do: request(cfg, :get, path, [])
 

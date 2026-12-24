@@ -155,6 +155,7 @@ defmodule SvmmWeb.HostLive.Show do
       %{
         "kind" => settings && settings.kind,
         "address" => (settings && settings.address) || "",
+        "system" => (settings && settings.system) || "",
         "username" => (settings && settings.username) || "",
         "verify_tls" => if(settings, do: settings.verify_tls, else: true)
       },

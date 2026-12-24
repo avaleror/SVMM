@@ -1646,13 +1646,14 @@ defmodule SvmmWeb.APITest do
           call(conn, :put, base, secret, %{
             "kind" => "redfish",
             "address" => "bmc.example",
+            "system" => "1",
             "username" => "root",
             "password" => "s3cret"
           }),
           200
         )
 
-      assert %{"kind" => "redfish", "password_set" => true} = body["fencing"]
+      assert %{"kind" => "redfish", "system" => "1", "password_set" => true} = body["fencing"]
       refute inspect(body) =~ "s3cret"
       refute inspect(json_response(call(conn, :get, base, secret), 200)) =~ "s3cret"
 

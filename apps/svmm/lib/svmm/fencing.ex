@@ -22,6 +22,7 @@ defmodule Svmm.Fencing do
   @type settings :: %{
           kind: String.t(),
           address: String.t(),
+          system: String.t(),
           username: String.t(),
           verify_tls: boolean(),
           password_set: boolean(),
@@ -46,9 +47,12 @@ defmodule Svmm.Fencing do
   end
 
   @doc """
-  Saves the settings of a host: `kind` (`redfish` or `ipmi`), `address`, `username`, `password`
-  and `verify_tls`. An empty `password` keeps the one stored, so the form does not have to ask
-  for it again. Answers the field errors when something is not valid.
+  Saves the settings of a host: `kind` (`redfish` or `ipmi`), `address`, `system`, `username`,
+  `password` and `verify_tls`. An empty `password` keeps the one stored, so the form does not have
+  to ask for it again. `system` is the Redfish id of the computer system of this host; it is only
+  needed when the controller has several (IPMI has none, so it is not kept there). When it is not
+  given and the address is the same, the stored one stays; an empty one clears it. Answers the
+  field errors when something is not valid.
   """
   @spec put(String.t(), map()) :: {:ok, settings()} | {:error, %{atom() => String.t()}}
   def put(host_uuid, attrs) when is_binary(host_uuid) and is_map(attrs) do
@@ -56,6 +60,7 @@ defmodule Svmm.Fencing do
 
     kind = text(attrs, "kind")
     address = text(attrs, "address")
+    system = system(kind, attrs, address, previous)
     username = text(attrs, "username")
     password = Map.get(attrs, "password") || Map.get(attrs, :password) || ""
 
@@ -72,6 +77,11 @@ defmodule Svmm.Fencing do
         kind != "ipmi" or not String.starts_with?(address, "http"),
         "must not be a URL for ipmi"
       )
+      |> validate(
+        :system,
+        is_binary(system) and String.length(system) <= 255,
+        "must be the id of a system, up to 255 characters"
+      )
       |> validate(:username, username != "", "is required")
       |> validate(:password, password != "" or previous != nil, "is required")
 
@@ -79,6 +89,7 @@ defmodule Svmm.Fencing do
       entry = %{
         kind: kind,
         address: address,
+        system: system,
         username: username,
         password: if(password == "", do: previous.password, else: Secret.encrypt(password)),
         verify_tls: verify_tls(attrs),
@@ -121,15 +132,30 @@ defmodule Svmm.Fencing do
   def describe({:unreachable, message}), do: "the controller cannot be reached: #{message}"
   def describe({:ipmitool, message}), do: "ipmitool failed: #{message}"
   def describe({:unexpected, message}), do: message
+
+  def describe({:several_systems, ids}),
+    do: "the controller has several systems (#{list(ids)}): set the one of this host"
+
+  def describe({:unknown_system, id, ids}),
+    do: "the controller has no system #{id} (it has #{list(ids)})"
+
   def describe(other), do: inspect(other)
 
   # --- internals ---
+
+  # The ids come from the controller: show a few, not a page of them.
+  defp list(ids) do
+    shown = ids |> Enum.take(8) |> Enum.map_join(", ", &String.slice(&1, 0, 64))
+    if length(ids) > 8, do: shown <> ", ...", else: shown
+  end
 
   defp connect(host_uuid) do
     with %{} = entry <- stored(host_uuid) || {:error, :not_configured},
          {:ok, password} <- Secret.decrypt(entry.password) |> or_unreadable() do
       cfg = %{
         address: entry.address,
+        # Settings saved by an older release have no system.
+        system: Map.get(entry, :system, ""),
         username: entry.username,
         password: password,
         verify_tls: entry.verify_tls
@@ -150,6 +176,7 @@ defmodule Svmm.Fencing do
   defp public(entry) do
     entry
     |> Map.take([:kind, :address, :username, :verify_tls, :updated_at])
+    |> Map.put(:system, Map.get(entry, :system, ""))
     |> Map.put(:password_set, entry.password != "")
   end
 
@@ -157,6 +184,25 @@ defmodule Svmm.Fencing do
     case Map.get(attrs, key) || Map.get(attrs, String.to_existing_atom(key)) do
       value when is_binary(value) -> String.trim(value)
       _ -> ""
+    end
+  end
+
+  # A client that does not know the field must not clear it.
+  defp system("ipmi", _attrs, _address, _previous), do: ""
+
+  defp system(_kind, attrs, address, previous) do
+    case Map.get(attrs, "system", Map.get(attrs, :system, :not_given)) do
+      :not_given when is_map(previous) and previous.address == address ->
+        Map.get(previous, :system, "")
+
+      none when none in [:not_given, nil] ->
+        ""
+
+      value when is_binary(value) ->
+        String.trim(value)
+
+      other ->
+        other
     end
   end
 
