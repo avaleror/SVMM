@@ -112,24 +112,27 @@ defmodule SvmmWeb.UserAuth do
 
     if SvmmWeb.Permissions.event_allowed?(principal, view, event, params) do
       if SvmmWeb.Permissions.audited?(view, event),
-        do: audit_event(principal, view, event, params, :ok)
+        do: audit_event(socket, event, params, :ok)
 
       {:cont, socket}
     else
-      audit_event(principal, view, event, params, :denied)
+      audit_event(socket, event, params, :denied)
 
       {:halt, Phoenix.LiveView.put_flash(socket, :error, "Your role does not allow that action.")}
     end
   end
 
-  defp audit_event(principal, view, event, params, outcome) do
+  # Without a name in the event, the target is what the page is about: the host or the VM.
+  defp audit_event(socket, event, params, outcome) do
     detail = SvmmWeb.Permissions.safe_detail(params)
 
     Svmm.Audit.record(%{
-      actor: principal.username,
+      actor: socket.assigns.principal.username,
       via: :session,
-      action: SvmmWeb.Permissions.action(view, event),
-      target: detail["uuid"] || detail["name"] || detail["username"] || detail["pool"],
+      action: SvmmWeb.Permissions.action(socket.view, event),
+      target:
+        detail["uuid"] || detail["name"] || detail["pool"] || socket.assigns[:uuid] ||
+          detail["username"],
       outcome: outcome,
       detail: detail
     })

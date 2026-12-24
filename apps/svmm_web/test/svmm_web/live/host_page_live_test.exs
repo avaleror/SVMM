@@ -724,6 +724,41 @@ defmodule SvmmWeb.HostPageLiveTest do
       assert Svmm.Fencing.get(ctx.host) == nil
     end
 
+    test "the audit trail says which host", %{conn: conn} = ctx do
+      setup_host(ctx, :running)
+      {:ok, view, _} = live(conn, ~p"/hosts/#{ctx.host}")
+
+      view
+      |> form("#fencing-form", %{
+        "fencing" => %{
+          "kind" => "redfish",
+          "address" => "bmc.example",
+          "system" => "1",
+          "username" => "bmc-user",
+          "password" => "s3cret"
+        }
+      })
+      |> render_submit()
+
+      view |> element("#fencing-on") |> render_click()
+      render_async(view)
+
+      entries =
+        for %{target: target} = e <- Svmm.Audit.list(action: "ui.host.show."),
+            target == ctx.host,
+            do: {e.action, e.detail}
+
+      assert {"ui.host.show.fencing_power", %{"action" => "on"}} in entries
+
+      assert {"ui.host.show.fencing_save",
+              %{
+                "kind" => "redfish",
+                "address" => "bmc.example",
+                "system" => "1",
+                "username" => "bmc-user"
+              }} in entries
+    end
+
     test "a controller with several systems needs the one of this host", %{conn: conn} = ctx do
       SvmmWeb.FencingStub.install("On", ["Blade1", "Blade2"])
       setup_host(ctx, :running)

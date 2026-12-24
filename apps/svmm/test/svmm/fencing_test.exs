@@ -98,6 +98,14 @@ defmodule Svmm.FencingTest do
       assert Fencing.get(host) == nil
     end
 
+    test "an address of an older release that is not valid is reported", %{host: host} do
+      {:ok, _} = Fencing.put(host, attrs())
+      entry = EKV.get(@ekv, "fencing/" <> host)
+      :ok = EKV.put(@ekv, "fencing/" <> host, %{entry | address: "bmc:1:2"})
+      assert {:error, :address_invalid = reason} = Fencing.power(host, :off)
+      assert Fencing.describe(reason) =~ "enter it again"
+    end
+
     test "delete forgets them", %{host: host} do
       {:ok, _} = Fencing.put(host, attrs())
       assert :ok = Fencing.delete(host)
@@ -242,6 +250,19 @@ defmodule Svmm.FencingTest do
       assert {:error, %{system: _}} = Fencing.put(host, attrs(%{"system" => 1}))
     end
 
+    test "a name that starts with http is not a URL", %{host: host} do
+      test_pid = self()
+
+      stub(fn request ->
+        send(test_pid, {:url, URI.to_string(%{request.url | path: nil})})
+        json(401, %{})
+      end)
+
+      {:ok, _} = Fencing.put(host, attrs(%{"address" => "httpbox:8443"}))
+      assert Fencing.status(host) == {:error, :unauthorized}
+      assert_received {:url, "https://httpbox:8443"}
+    end
+
     test "sends the reset type for each action", %{host: host} do
       stub(fn
         %{method: :get} -> json(200, %{"Members" => [%{"@odata.id" => "/redfish/v1/Systems/1"}]})
@@ -319,6 +340,22 @@ defmodule Svmm.FencingTest do
       assert args == ~w(-I lanplus -H 10.0.0.9 -U root -E chassis power status)
       assert opts[:env] == [{"IPMI_PASSWORD", "hunter2"}]
       refute Enum.any?(args, &(&1 =~ "hunter2"))
+    end
+
+    test "the port is an option of ipmitool, not part of the host", %{host: host} do
+      runner(fn _ -> {"Chassis Power is on\n", 0} end)
+
+      for {address, target} <- [
+            {"10.0.0.9:6230", ~w(-H 10.0.0.9 -p 6230)},
+            {"httpbox:623", ~w(-H httpbox -p 623)},
+            {"[2001:db8::1]:623", ~w(-H 2001:db8::1 -p 623)},
+            {"2001:db8::1", ~w(-H 2001:db8::1)}
+          ] do
+        {:ok, _} = Fencing.put(host, attrs(%{"kind" => "ipmi", "address" => address}))
+        assert Fencing.status(host) == {:ok, :on}
+        assert_received {:ipmi, _, args, _}
+        assert args == ~w(-I lanplus) ++ target ++ ~w(-U root -E chassis power status)
+      end
     end
 
     test "power sends the subcommand, and a failure is an error", %{host: host} do

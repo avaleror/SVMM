@@ -12,7 +12,7 @@ defmodule Svmm.Fencing do
   password is stored encrypted (`Svmm.Fencing.Secret`) and never returned.
   """
 
-  alias Svmm.Fencing.{IPMI, Redfish, Secret}
+  alias Svmm.Fencing.{Address, IPMI, Redfish, Secret}
 
   @ekv :svmm_cluster
   @prefix "fencing/"
@@ -60,6 +60,7 @@ defmodule Svmm.Fencing do
 
     kind = text(attrs, "kind")
     address = text(attrs, "address")
+    parsed = Address.parse(address)
     system = system(kind, attrs, address, previous)
     username = text(attrs, "username")
     password = Map.get(attrs, "password") || Map.get(attrs, :password) || ""
@@ -69,12 +70,12 @@ defmodule Svmm.Fencing do
       |> validate(:kind, kind in @kinds, "must be one of #{Enum.join(@kinds, ", ")}")
       |> validate(
         :address,
-        valid_address?(address),
-        "must be a host name or IP, with an optional port"
+        parsed != :error,
+        "must be a host name or IP, with an optional port ([IPv6]:port)"
       )
       |> validate(
         :address,
-        kind != "ipmi" or not String.starts_with?(address, "http"),
+        kind != "ipmi" or not match?({:ok, %{scheme: "" <> _}}, parsed),
         "must not be a URL for ipmi"
       )
       |> validate(
@@ -125,6 +126,8 @@ defmodule Svmm.Fencing do
   @spec describe(term()) :: String.t()
   def describe(:not_configured), do: "no fencing is configured for this host"
   def describe(:password_unreadable), do: "the stored password cannot be read: enter it again"
+  # Saved by an older release, which checked less.
+  def describe(:address_invalid), do: "the stored address is not valid: enter it again"
   def describe(:unauthorized), do: "the controller refused the user name or password"
   def describe(:ipmitool_missing), do: "ipmitool is not installed on the server"
   def describe(:invalid_action), do: "unknown action"
@@ -151,9 +154,10 @@ defmodule Svmm.Fencing do
 
   defp connect(host_uuid) do
     with %{} = entry <- stored(host_uuid) || {:error, :not_configured},
-         {:ok, password} <- Secret.decrypt(entry.password) |> or_unreadable() do
+         {:ok, address} <- Address.parse(entry.address) |> or_error(:address_invalid),
+         {:ok, password} <- Secret.decrypt(entry.password) |> or_error(:password_unreadable) do
       cfg = %{
-        address: entry.address,
+        address: address,
         # Settings saved by an older release have no system.
         system: Map.get(entry, :system, ""),
         username: entry.username,
@@ -165,8 +169,8 @@ defmodule Svmm.Fencing do
     end
   end
 
-  defp or_unreadable({:ok, _} = ok), do: ok
-  defp or_unreadable(:error), do: {:error, :password_unreadable}
+  defp or_error({:ok, _} = ok, _reason), do: ok
+  defp or_error(:error, reason), do: {:error, reason}
 
   defp backend("redfish"), do: Redfish
   defp backend("ipmi"), do: IPMI
@@ -214,11 +218,6 @@ defmodule Svmm.Fencing do
       _ -> true
     end
   end
-
-  # A name, an IPv4 or a bracketed IPv6, with an optional port; never something an option parser
-  # could take for a flag.
-  defp valid_address?(address),
-    do: Regex.match?(~r/^(https?:\/\/)?[A-Za-z0-9][A-Za-z0-9.\-:\[\]]{0,252}$/, address)
 
   defp validate(errors, _field, true, _message), do: errors
   defp validate(errors, field, false, message), do: Map.put(errors, field, message)

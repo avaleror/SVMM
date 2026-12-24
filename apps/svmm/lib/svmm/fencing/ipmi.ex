@@ -8,11 +8,13 @@ defmodule Svmm.Fencing.IPMI do
   argument, so it cannot be taken for an option.
   """
 
+  alias Svmm.Fencing.Address
+
   @timeout 15_000
 
   @subcommands %{on: "on", off: "off", reset: "reset", cycle: "cycle"}
 
-  @type config :: %{address: String.t(), username: String.t(), password: String.t()}
+  @type config :: %{address: Address.t(), username: String.t(), password: String.t()}
 
   @doc "The power state, `:on`, `:off` or the text `ipmitool` printed."
   @spec status(config()) :: {:ok, :on | :off | String.t()} | {:error, term()}
@@ -46,8 +48,9 @@ defmodule Svmm.Fencing.IPMI do
 
       path ->
         args =
-          ~w(-I lanplus -H) ++
-            [cfg.address, "-U", cfg.username, "-E", "chassis", "power", subcommand]
+          ["-I", "lanplus", "-H", cfg.address.host] ++
+            port(cfg.address) ++
+            ["-U", cfg.username, "-E", "chassis", "power", subcommand]
 
         task =
           Task.async(fn ->
@@ -61,6 +64,10 @@ defmodule Svmm.Fencing.IPMI do
         end
     end
   end
+
+  # `ipmitool` does not read a port in the host.
+  defp port(%{port: nil}), do: []
+  defp port(%{port: port}), do: ["-p", Integer.to_string(port)]
 
   # Replaceable by the tests.
   defp executable do

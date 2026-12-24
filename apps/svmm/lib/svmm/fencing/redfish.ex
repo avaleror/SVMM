@@ -10,6 +10,8 @@ defmodule Svmm.Fencing.Redfish do
   network).
   """
 
+  alias Svmm.Fencing.Address
+
   @timeout 10_000
 
   # Present when the list goes on in another page.
@@ -18,7 +20,7 @@ defmodule Svmm.Fencing.Redfish do
   @resets %{on: "On", off: "ForceOff", reset: "ForceRestart", cycle: "PowerCycle"}
 
   @type config :: %{
-          address: String.t(),
+          address: Address.t(),
           system: String.t(),
           username: String.t(),
           password: String.t(),
@@ -113,7 +115,7 @@ defmodule Svmm.Fencing.Redfish do
 
   defp client(cfg) do
     [
-      base_url: base_url(cfg.address),
+      base_url: Address.url(cfg.address),
       auth: {:basic, cfg.username <> ":" <> cfg.password},
       retry: false,
       receive_timeout: @timeout,
@@ -125,7 +127,4 @@ defmodule Svmm.Fencing.Redfish do
 
   defp tls(true), do: []
   defp tls(false), do: [verify: :verify_none]
-
-  defp base_url("http" <> _ = url), do: url
-  defp base_url(address), do: "https://" <> address
 end

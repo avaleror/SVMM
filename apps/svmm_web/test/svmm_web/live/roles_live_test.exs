@@ -172,6 +172,12 @@ defmodule SvmmWeb.RolesLiveTest do
       render_hook(view, "vm_action", %{"action" => "pause"})
       assert_receive {:sent, ^agent, %{action: :pause_vm}}
       assert {"ui.vm.show.vm_action", :ok} in audit_actions()
+
+      # The event does not name the VM: the page does.
+      assert Enum.any?(
+               Svmm.Audit.list(action: "ui.vm.show.vm_action"),
+               &(&1.target == ctx.vm_a.uuid and &1.outcome == :ok)
+             )
     end
   end
 
