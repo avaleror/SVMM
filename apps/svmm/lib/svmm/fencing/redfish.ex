@@ -58,7 +58,14 @@ defmodule Svmm.Fencing.Redfish do
 
   defp system_path(cfg) do
     case get(cfg, "/redfish/v1/Systems") do
-      {:ok, body} -> choose(cfg.system, systems(body), Map.has_key?(body, @next_page))
+      {:ok, body} ->
+        members = Map.get(body, "Members", [])
+
+        more? =
+          Map.has_key?(body, @next_page) or (is_list(members) and length(members) > 1)
+
+        choose(cfg.system, systems(body), more?)
+
       {:error, _} = error -> error
     end
   end
