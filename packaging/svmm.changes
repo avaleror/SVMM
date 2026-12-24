@@ -1,4 +1,16 @@
 -------------------------------------------------------------------
+Thu Dec 24 12:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
+
+- 0.9.2: new look and accessibility of the web UI (no change to the API,
+  the agent protocol or the behavior; agents 0.8 and 0.9 are supported):
+  * new SVMM logo and favicon, and a colour palette for the dark and the
+    light theme with WCAG AA contrast
+  * VM state, agent liveness and pool/network status show an icon as
+    well as the colour and the text
+  * visible focus ring, a "Skip to content" link, labelled theme buttons,
+    less motion when the system asks for it, stronger muted text
+
+-------------------------------------------------------------------
 Wed Dec 23 21:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
 
 - 0.9.0: networks (use proto v0.13.0; agents 0.8 and 0.9 are supported):
