@@ -4,9 +4,10 @@ defmodule SvmmWeb.SecurityLive do
   `Svmm.Audit`), and the agents that were refused a host.
 
   An agent's certificate belongs to the host UUID it first registered. The same certificate
-  on a host with another UUID, or a new certificate claiming the UUID of a host that belongs to
-  another agent, is not believed: nothing is taken from it and it is listed here, with a button
-  for an administrator to say that it really is the same host (a reinstall, a second agent).
+  on a host with another UUID, or a certificate claiming the UUID of a host that belongs to
+  another agent (also as another kind of connection than it had), is not believed: nothing is
+  taken from it and it is listed here, with a button for an administrator to say that it really
+  is the same host (a reinstall, a second agent).
   """
   use SvmmWeb, :live_view
 
@@ -80,12 +81,19 @@ defmodule SvmmWeb.SecurityLive do
   defp inspect_value(v) when is_binary(v), do: v
   defp inspect_value(v), do: inspect(v)
 
-  # Why the agent is waiting: its certificate was seen with another host, or it took a host.
+  # Why the agent is waiting: its certificate was seen with another host, it claims the host of
+  # another agent, or it connects to its own host as another agent also does.
   defp reason(%{host_uuid: nil, refused_uuid: uuid}),
     do: "claims the host #{uuid}, which belongs to another agent"
 
+  defp reason(%{host_uuid: uuid, refused_uuid: uuid} = c),
+    do: "connects to its host #{uuid} as #{kind(c)}, and so does another agent"
+
   defp reason(%{host_uuid: bound, refused_uuid: uuid}),
     do: "its certificate belongs to the host #{bound}, but it now says #{uuid}"
+
+  defp kind(%{connection_type: :session, user: user}), do: "the session agent of #{user}"
+  defp kind(_conn), do: "the system agent"
 
   @impl true
   def render(assigns) do

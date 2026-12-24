@@ -20,7 +20,7 @@ defmodule Svmm.Topology do
   | --- | --- |
   | `topology/clusters/<cluster_id>` | `%Svmm.Topology.Cluster{}` |
   | `topology/hosts/<host_uuid>` | host: hardware, `cluster_id`, `first_seen` |
-  | `topology/connections/<agent_id>` | connection: `host_uuid` (nil while libvirt has never worked), `connection_type`, `user`, `agent_version`, `libvirt_status`, `libvirt_error` |
+  | `topology/connections/<agent_id>` | connection: `host_uuid` (nil while libvirt has never worked), `checked_as` (the kinds of connection its claim to that host was checked or allowed as; missing in records of older releases), `refused_uuid` (only while a claim is refused), `connection_type`, `user`, `agent_version`, `libvirt_status`, `libvirt_error` |
   | `topology/vms/<agent_id>/<vm_uuid>` | VM definition: name, vCPUs, memory, raw `xml`, `updated_at` |
 
   The EKV instance is started by the application that embeds this one; its name is
@@ -195,31 +195,53 @@ defmodule Svmm.Topology do
           :ok | {:error, :invalid_registration | :host_claimed | :identity_changed}
   def register(agent_id, %{host: %{uuid: uuid}} = payload, %DateTime{} = now)
       when is_binary(uuid) and uuid != "" do
-    cond do
-      identity_changed?(agent_id, uuid) -> refuse_identity_change(agent_id, uuid)
-      claim_conflict?(agent_id, uuid, payload) -> refuse_claim(agent_id, uuid, payload)
-      true -> register_host(agent_id, payload, now)
-    end
+    one_at_a_time(uuid, fn ->
+      cond do
+        identity_changed?(agent_id, uuid) -> refuse_identity_change(agent_id, uuid)
+        claim_conflict?(agent_id, uuid, payload) -> refuse_claim(agent_id, uuid, payload)
+        true -> register_host(agent_id, payload, now)
+      end
+    end)
   end
 
   def register(agent_id, %{host: nil} = payload, %DateTime{}) do
     previous = get_connection(agent_id)
 
-    connection = %{
-      agent_id: agent_id,
-      host_uuid: previous && previous.host_uuid,
-      connection_type: previous_type(previous, payload),
-      user: Map.get(payload, :user, ""),
-      agent_version: Map.get(payload, :agent_version, ""),
-      libvirt_status: :unavailable,
-      libvirt_error: Map.get(payload, :libvirt_error, "")
-    }
+    connection =
+      Map.merge(
+        %{
+          agent_id: agent_id,
+          host_uuid: nil,
+          connection_type: previous_type(previous, payload),
+          user: Map.get(payload, :user, ""),
+          agent_version: Map.get(payload, :agent_version, ""),
+          libvirt_status: :unavailable,
+          libvirt_error: Map.get(payload, :libvirt_error, "")
+        },
+        claimed(previous)
+      )
 
     if put_if_changed(@connections <> agent_id, connection, previous), do: changed()
     :ok
   end
 
   def register(_agent_id, _payload, _now), do: {:error, :invalid_registration}
+
+  # What a registration that names no host cannot change: the host the connection has or was
+  # refused, as what that was checked, and as what (type and user) it has it, which is what
+  # `claim_conflict?/3` compares.
+  defp claimed(%{host_uuid: host} = conn) when is_binary(host),
+    do: Map.take(conn, [:host_uuid, :checked_as, :refused_uuid, :connection_type, :user])
+
+  defp claimed(%{refused_uuid: _} = conn),
+    do: Map.take(conn, [:refused_uuid, :connection_type, :user])
+
+  defp claimed(_none), do: %{}
+
+  # Claims of one host are decided one after the other. Registrations are only handled by the
+  # primary, so a lock on this node is enough.
+  defp one_at_a_time(uuid, fun),
+    do: :global.trans({{__MODULE__, uuid}, self()}, fun, [node()])
 
   @doc """
   Whether the connection of `agent_id` was refused the host it claimed: that host UUID already
@@ -241,20 +263,24 @@ defmodule Svmm.Topology do
   """
   @spec bind(String.t(), String.t()) :: :ok | {:error, :not_found}
   def bind(agent_id, uuid) do
-    case get_connection(agent_id) do
-      nil ->
-        {:error, :not_found}
+    one_at_a_time(uuid, fn ->
+      case get_connection(agent_id) do
+        nil ->
+          {:error, :not_found}
 
-      conn ->
-        :ok =
-          EKV.put(
-            ekv(),
-            @connections <> agent_id,
-            conn |> Map.delete(:refused_uuid) |> Map.put(:host_uuid, uuid)
-          )
+        conn ->
+          allowed = %{host_uuid: uuid, checked_as: checked_as(conn, uuid, kind(conn))}
 
-        changed()
-    end
+          :ok =
+            EKV.put(
+              ekv(),
+              @connections <> agent_id,
+              conn |> Map.delete(:refused_uuid) |> Map.merge(allowed)
+            )
+
+          changed()
+      end
+    end)
   end
 
   # The agent id is the name in the agent's certificate, and the first host UUID it registers is
@@ -268,12 +294,21 @@ defmodule Svmm.Topology do
     end
   end
 
-  # The connection keeps its host and records what it claimed now.
+  # The connection keeps its host and records what it claimed now. It is on another machine, so
+  # nothing of the host is offered through it.
   defp refuse_identity_change(agent_id, uuid) do
     previous = get_connection(agent_id)
 
-    if put_if_changed(@connections <> agent_id, Map.put(previous, :refused_uuid, uuid), previous),
-      do: changed()
+    connection =
+      Map.merge(previous, %{
+        refused_uuid: uuid,
+        libvirt_status: :unavailable,
+        libvirt_error:
+          "the agent belongs to the host #{previous.host_uuid} but now says #{uuid}: " <>
+            "an administrator must allow it"
+      })
+
+    if put_if_changed(@connections <> agent_id, connection, previous), do: changed()
 
     {:error, :identity_changed}
   end
@@ -288,43 +323,83 @@ defmodule Svmm.Topology do
   # connection: it never writes the host (`session_yields?/4`), and `SvmmScheduler.Placement` sends
   # a create to a system connection first. Anything else (`:system`,
   # `:unknown`, a type that does not exist) is treated as a system agent.
+  #
+  # An agent that has the host already is checked again when it comes back as another kind, was
+  # refused, or got the host from an older release, which did not check it (no `checked_as`).
+  # Agents that were refused the host do not count against one that was checked as this kind.
   defp claim_conflict?(agent_id, uuid, payload) do
-    case get_connection(agent_id) do
-      %{host_uuid: ^uuid} ->
-        false
+    kind = kind(payload)
+    known = get_connection(agent_id)
+    checked? = checked?(known, uuid, kind)
 
-      _ ->
-        get_host(uuid) != nil and
-          Enum.any?(list_connections(), &conflicts_with?(&1, agent_id, uuid, payload))
+    if checked? and known[:refused_uuid] == nil and kind(known) == kind do
+      false
+    else
+      get_host(uuid) != nil and
+        Enum.any?(
+          list_connections(),
+          &(conflicts_with?(&1, agent_id, uuid, payload) and
+              not (checked? and &1[:refused_uuid] == uuid))
+        )
     end
   end
 
   defp conflicts_with?(conn, agent_id, uuid, payload) do
-    conn.host_uuid == uuid and conn.agent_id != agent_id and not coexists?(conn, payload)
+    holds?(conn, uuid) and conn.agent_id != agent_id and not coexists?(conn, payload)
   end
+
+  # An agent that was refused this very host stays bound to it, but does not hold it against others.
+  # One that was never checked does: of two such agents nothing says which one is right, so both
+  # wait for the administrator, and no third one gets the host meanwhile.
+  defp holds?(conn, uuid),
+    do:
+      conn.host_uuid == uuid and
+        (conn[:refused_uuid] != uuid or not is_map_key(conn, :checked_as))
+
+  defp checked?(%{host_uuid: uuid, checked_as: kinds}, uuid, kind), do: kind in kinds
+  defp checked?(_conn, _uuid, _kind), do: false
+
+  # The kinds a connection was checked as on this host, with one more.
+  defp checked_as(%{host_uuid: uuid, checked_as: kinds}, uuid, kind),
+    do: Enum.uniq([kind | kinds])
+
+  defp checked_as(_conn, _uuid, kind), do: [kind]
+
+  # What a refused connection keeps of it. One of an older release that comes back as another kind
+  # never had the host as that kind: it was checked as nothing, and does not hold the host.
+  defp refused_checks(%{checked_as: kinds}, _uuid, _kind), do: %{checked_as: kinds}
+
+  defp refused_checks(%{host_uuid: uuid} = conn, uuid, kind),
+    do: if(kind(conn) == kind, do: %{}, else: %{checked_as: []})
+
+  defp refused_checks(_none, _uuid, _kind), do: %{}
+
+  # The kind of a connection or a registration. What does not say it is a session connection counts
+  # as a system one, the kind that is checked the most.
+  defp kind(%{connection_type: :session} = conn), do: {:session, Map.get(conn, :user, "")}
+  defp kind(_conn), do: :system
 
   # Two session agents are told apart by their user; a session next to a full agent, and a full
   # agent next to a session one, are not in each other's way.
-  defp coexists?(%{connection_type: :session} = conn, payload),
-    do: Map.get(payload, :connection_type) != :session or conn.user != Map.get(payload, :user, "")
-
-  defp coexists?(_conn, %{connection_type: :session}), do: true
-  defp coexists?(_conn, _payload), do: false
+  defp coexists?(conn, payload), do: kind(conn) != kind(payload)
 
   defp refuse_claim(agent_id, uuid, payload) do
     previous = get_connection(agent_id)
 
     connection = %{
       agent_id: agent_id,
-      host_uuid: nil,
+      # An agent that has the host already stays bound to it (`identity_changed?/2`).
+      host_uuid: previous && previous.host_uuid,
       refused_uuid: uuid,
       connection_type: previous_type(previous, payload),
       user: Map.get(payload, :user, ""),
       agent_version: Map.get(payload, :agent_version, ""),
       libvirt_status: :unavailable,
       libvirt_error:
-        "the host #{uuid} belongs to another agent: an administrator must allow this one"
+        "another agent already has the host #{uuid}: an administrator must allow this one"
     }
+
+    connection = Map.merge(connection, refused_checks(previous, uuid, kind(payload)))
 
     if put_if_changed(@connections <> agent_id, connection, previous), do: changed()
     {:error, :host_claimed}
@@ -332,6 +407,7 @@ defmodule Svmm.Topology do
 
   defp register_host(agent_id, %{host: %{uuid: uuid} = hw} = payload, now) do
     previous = get_host(uuid)
+    known = get_connection(agent_id)
 
     host = %{
       uuid: uuid,
@@ -351,6 +427,7 @@ defmodule Svmm.Topology do
     connection = %{
       agent_id: agent_id,
       host_uuid: uuid,
+      checked_as: checked_as(known, uuid, kind(payload)),
       connection_type: Map.get(payload, :connection_type, :system),
       user: Map.get(payload, :user, ""),
       agent_version: Map.get(payload, :agent_version, ""),
@@ -366,7 +443,7 @@ defmodule Svmm.Topology do
         do: false,
         else: put_if_changed(@hosts <> uuid, host, previous)
 
-    conn_changed? = put_if_changed(@connections <> agent_id, connection, get_connection(agent_id))
+    conn_changed? = put_if_changed(@connections <> agent_id, connection, known)
     if host_changed? or conn_changed?, do: changed()
     :ok
   end
@@ -379,7 +456,7 @@ defmodule Svmm.Topology do
 
     not bound? or
       Enum.any?(list_connections(), fn conn ->
-        conn.host_uuid == uuid and conn.connection_type == :system and conn.agent_id != agent_id
+        holds?(conn, uuid) and kind(conn) == :system and conn.agent_id != agent_id
       end)
   end
 

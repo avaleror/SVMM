@@ -17,14 +17,14 @@ defmodule SvmmWeb.SecurityAboutLiveTest do
     :ok
   end
 
-  defp register(agent, host) do
+  defp register(agent, host, type \\ :system) do
     Ingress.handle(%Event{
       kind: :registration,
       agent_id: agent,
       received_at: DateTime.utc_now(),
       payload: %{
-        connection_type: :system,
-        user: "",
+        connection_type: type,
+        user: if(type == :session, do: "alice", else: ""),
         agent_version: "0.8.0",
         host: %{
           uuid: host,
@@ -59,6 +59,25 @@ defmodule SvmmWeb.SecurityAboutLiveTest do
 
       assert [%{action: "agent.host_allowed", target: "sec-h2"} | _] =
                Audit.list(action: "agent.")
+    end
+
+    test "says when an agent connects to its host as another one does, and can allow it",
+         %{conn: conn} do
+      register("sec-b1", "sec-h3")
+      register("sec-b2", "sec-h3", :session)
+      register("sec-b2", "sec-h3")
+
+      {:ok, view, _} = live(conn, ~p"/admin/security")
+
+      assert has_element?(
+               view,
+               "#refused-sec-b2",
+               "connects to its host sec-h3 as the system agent, and so does another agent"
+             )
+
+      view |> element("#allow-sec-b2") |> render_click()
+      register("sec-b2", "sec-h3")
+      refute Svmm.Topology.refused?("sec-b2")
     end
 
     test "shows the audit entries and filters them", %{conn: conn} do
