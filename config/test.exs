@@ -29,6 +29,9 @@ config :svmm,
   grpc_enabled: false,
   default_node_name: false
 
+# A host that never goes off must not hold the tests for 30 seconds.
+config :svmm, fencing_confirm: [timeout: 400, interval: 20]
+
 # Cheap password hashing in tests, and a known admin for bootstrap tests.
 config :svmm, password_iterations: 1_000
 

@@ -148,7 +148,18 @@ defmodule SvmmWeb.HostLive.Show do
   defp fencing_text({:power, action}, :ok),
     do: {:ok, "The controller accepted: power #{action}."}
 
+  defp fencing_text({:power, :off}, {:ok, :confirmed}),
+    do: {:ok, "The host is off: the controller confirmed it."}
+
+  defp fencing_text({:power, :off}, {:ok, {:unconfirmed, _} = result}),
+    do: {:error, "Not confirmed: " <> Svmm.Fencing.describe(result) <> "."}
+
   defp fencing_text(_what, {:error, reason}), do: {:error, Svmm.Fencing.describe(reason)}
+
+  defp fencing_wait(:off),
+    do: {:ok, "Powering off, then checking that the host is off (up to 30 seconds)."}
+
+  defp fencing_wait(_action), do: nil
 
   defp fencing_form(settings) do
     to_form(
@@ -265,7 +276,7 @@ defmodule SvmmWeb.HostLive.Show do
       action ->
         {:noreply,
          socket
-         |> assign(fencing_busy: true, fencing_result: nil)
+         |> assign(fencing_busy: true, fencing_result: fencing_wait(action))
          |> start_async(:fencing, fn -> {{:power, action}, Svmm.Fencing.power(uuid, action)} end)}
     end
   end

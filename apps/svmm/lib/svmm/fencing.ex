@@ -19,6 +19,11 @@ defmodule Svmm.Fencing do
   @kinds ~w(redfish ipmi)
   @actions [:on, :off, :reset, :cycle]
 
+  # How long `power/2` waits for a host to be off, and how often it asks, in milliseconds.
+  # Replaceable with `config :svmm, :fencing_confirm` (the tests do not wait that long).
+  @confirm [timeout: 30_000, interval: 2_000]
+  @no_answer {:error, {:unreachable, "no answer in time"}}
+
   @type settings :: %{
           kind: String.t(),
           address: String.t(),
@@ -28,6 +33,9 @@ defmodule Svmm.Fencing do
           password_set: boolean(),
           updated_at: String.t()
         }
+
+  @typedoc "What the controller said last about a host that was not seen off."
+  @type last_answer :: {:ok, :on | String.t()} | {:error, term()}
 
   @doc "The power actions."
   @spec actions() :: [atom()]
@@ -113,8 +121,23 @@ defmodule Svmm.Fencing do
     with {:ok, backend, cfg} <- connect(host_uuid), do: backend.status(cfg)
   end
 
-  @doc "Powers a host: one of `actions/0`. `:off` and `:reset` are hard: the host does not shut down cleanly."
-  @spec power(String.t(), atom()) :: :ok | {:error, term()}
+  @doc """
+  Powers a host: one of `actions/0`. `:off` and `:reset` are hard: the host does not shut down
+  cleanly.
+
+  A controller accepts an action before it is done. So `:off` then waits, up to 30 seconds more,
+  until the controller says that the host is off: `{:ok, :confirmed}`. After `{:ok, {:unconfirmed, _}}`
+  the host may still run, and its VMs must not be started elsewhere.
+  """
+  @spec power(String.t(), atom()) ::
+          :ok | {:ok, :confirmed | {:unconfirmed, last_answer()}} | {:error, term()}
+  def power(host_uuid, :off) do
+    with {:ok, backend, cfg} <- connect(host_uuid),
+         :ok <- backend.power(cfg, :off) do
+      {:ok, confirm_off(backend, cfg)}
+    end
+  end
+
   def power(host_uuid, action) when action in @actions do
     with {:ok, backend, cfg} <- connect(host_uuid), do: backend.power(cfg, action)
   end
@@ -128,6 +151,12 @@ defmodule Svmm.Fencing do
   def describe(:unauthorized), do: "the controller refused the user name or password"
   def describe(:ipmitool_missing), do: "ipmitool is not installed on the server"
   def describe(:invalid_action), do: "unknown action"
+
+  def describe({:unconfirmed, last}) do
+    "the controller accepted the power off, but the host was not seen off " <>
+      "(#{last_answer(last)}): do not start its VMs elsewhere until it is"
+  end
+
   def describe({:http, status}), do: "the controller answered HTTP #{status}"
   def describe({:unreachable, message}), do: "the controller cannot be reached: #{message}"
   def describe({:ipmitool, message}), do: "ipmitool failed: #{message}"
@@ -142,6 +171,39 @@ defmodule Svmm.Fencing do
   def describe(other), do: inspect(other)
 
   # --- internals ---
+
+  defp last_answer({:ok, state}), do: "last state: #{String.slice(to_string(state), 0, 64)}"
+  defp last_answer({:error, reason}), do: describe(reason)
+
+  # A failed answer does not end the wait: the controller may be busy with the power off.
+  defp confirm_off(backend, cfg) do
+    confirm = Application.get_env(:svmm, :fencing_confirm, @confirm)
+    deadline = now() + confirm[:timeout]
+    confirm_off(backend, cfg, confirm[:interval], deadline, @no_answer)
+  end
+
+  defp confirm_off(backend, cfg, interval, deadline, last) do
+    # One question has its own, longer time limits: here it may not go past the deadline. When it
+    # is cut, the answer before it is still the last one.
+    task = Task.async(fn -> backend.status(cfg) end)
+
+    case Task.yield(task, max(deadline - now(), 0)) || Task.shutdown(task, :brutal_kill) do
+      {:ok, {:ok, :off}} -> :confirmed
+      {:ok, answer} -> ask_again(backend, cfg, interval, deadline, answer)
+      _ -> {:unconfirmed, last}
+    end
+  end
+
+  defp ask_again(backend, cfg, interval, deadline, last) do
+    if now() + interval < deadline do
+      Process.sleep(interval)
+      confirm_off(backend, cfg, interval, deadline, last)
+    else
+      {:unconfirmed, last}
+    end
+  end
+
+  defp now, do: System.monotonic_time(:millisecond)
 
   # The ids come from the controller: show a few, not a page of them.
   defp list(ids) do

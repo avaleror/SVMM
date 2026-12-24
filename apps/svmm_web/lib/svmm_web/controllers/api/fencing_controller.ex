@@ -55,6 +55,9 @@ defmodule SvmmWeb.API.FencingController do
   @doc """
   Powers the host: `{"action": "on" | "off" | "reset" | "cycle"}`. `off` and `reset` are hard
   (the host is not shut down first). Answers 200 when the controller accepted it.
+
+  `off` then waits up to 30 seconds more for the host to be off and adds `confirmed`. When it is `false` the
+  host may still run (`message` says what was seen): its VMs must not be started elsewhere.
   """
   def power(conn, %{"uuid" => uuid, "action" => action}) do
     conn = audit(conn, "fencing.#{action}", uuid)
@@ -62,13 +65,23 @@ defmodule SvmmWeb.API.FencingController do
     with :ok <- authorize(conn, :admin),
          {:ok, _host} <- fetch_host(conn, uuid),
          {:ok, action} <- action_atom(action),
-         :ok <- Fencing.power(uuid, action) |> failed() do
-      json(conn, %{power: %{action: to_string(action), accepted: true}})
+         {:ok, seen} <- Fencing.power(uuid, action) |> accepted() |> failed() do
+      conn
+      |> audit("fencing.#{action}", uuid, Map.take(seen, [:confirmed]))
+      |> json(%{power: Map.merge(%{action: to_string(action), accepted: true}, seen)})
     end
   end
 
   def power(_conn, _params),
     do: {:error, {:invalid, %{action: "one of " <> Enum.join(Fencing.actions(), ", ")}}}
+
+  defp accepted(:ok), do: {:ok, %{}}
+  defp accepted({:ok, :confirmed}), do: {:ok, %{confirmed: true}}
+
+  defp accepted({:ok, {:unconfirmed, _} = result}),
+    do: {:ok, %{confirmed: false, message: Fencing.describe(result)}}
+
+  defp accepted({:error, _} = error), do: error
 
   defp action_atom(name) do
     case Enum.find(Fencing.actions(), &(Atom.to_string(&1) == name)) do

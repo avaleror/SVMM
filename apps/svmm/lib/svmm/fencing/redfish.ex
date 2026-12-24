@@ -29,7 +29,7 @@ defmodule Svmm.Fencing.Redfish do
   @spec status(config()) :: {:ok, :on | :off | String.t()} | {:error, term()}
   def status(cfg) do
     with {:ok, system} <- system_path(cfg),
-         {:ok, %{"PowerState" => state}} <- get(cfg, system) do
+         {:ok, %{"PowerState" => state}} when is_binary(state) <- get(cfg, system) do
       {:ok, normalize(state)}
     else
       {:ok, _no_state} -> {:error, {:unexpected, "the system reports no PowerState"}}

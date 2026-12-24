@@ -752,9 +752,17 @@ defmodule SvmmWeb.HostPageLiveTest do
       save.("Blade2")
       assert has_element?(view, "#fencing-system[value=Blade2]")
       view |> element("#fencing-off") |> render_click()
-      render_async(view)
+      assert has_element?(view, "#fencing-result", "checking that the host is off")
+      render_async(view, 5_000)
       assert_receive {:redfish_reset, "ForceOff"}
       assert_receive {:redfish_system, "Blade2"}
+      # This controller goes on saying that the host is on.
+      assert has_element?(view, "#fencing-result.text-error", "do not start its VMs elsewhere")
+
+      SvmmWeb.FencingStub.install("Off", ["Blade1", "Blade2"])
+      view |> element("#fencing-off") |> render_click()
+      render_async(view, 5_000)
+      assert has_element?(view, "#fencing-result", "The host is off")
     end
 
     test "invalid settings show their errors and save nothing", %{conn: conn} = ctx do
