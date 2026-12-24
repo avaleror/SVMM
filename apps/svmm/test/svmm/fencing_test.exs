@@ -176,6 +176,13 @@ defmodule Svmm.FencingTest do
       refute_received {:req, :post, _, _}
     end
 
+    test "a system the controller lists without a path still counts", %{host: host} do
+      stub_systems(%{"Members" => [%{"@odata.id" => "/redfish/v1/Systems/Blade1"}, %{}]})
+      {:ok, _} = Fencing.put(host, attrs())
+      assert {:error, {:several_systems, ["Blade1"]}} = Fencing.power(host, :off)
+      refute_received {:req, :post, _, _}
+    end
+
     test "the chosen system is the one powered", %{host: host} do
       stub_systems(systems(["Blade1", "Blade2"]))
       {:ok, settings} = Fencing.put(host, attrs(%{"system" => " Blade2 "}))
