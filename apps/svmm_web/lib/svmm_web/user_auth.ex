@@ -122,7 +122,8 @@ defmodule SvmmWeb.UserAuth do
     end
   end
 
-  # Without a name in the event, the target is what the page is about: the host or the VM.
+  # Without a name in the event, or with a blank one, the target is what the page is about:
+  # the host or the VM.
   defp audit_event(socket, event, params, outcome) do
     detail = SvmmWeb.Permissions.safe_detail(params)
 
@@ -131,8 +132,16 @@ defmodule SvmmWeb.UserAuth do
       via: :session,
       action: SvmmWeb.Permissions.action(socket.view, event),
       target:
-        detail["uuid"] || detail["name"] || detail["pool"] || socket.assigns[:uuid] ||
-          detail["username"],
+        Enum.find(
+          [
+            detail["uuid"],
+            detail["name"],
+            detail["pool"],
+            socket.assigns[:uuid],
+            detail["username"]
+          ],
+          &(is_binary(&1) and String.trim(&1) != "")
+        ),
       outcome: outcome,
       detail: detail
     })
