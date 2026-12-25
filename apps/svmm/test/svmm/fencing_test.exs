@@ -329,6 +329,32 @@ defmodule Svmm.FencingTest do
       assert micros < 5_000_000
     end
 
+    test "another system that is off does not confirm the power off", %{host: host} do
+      {:ok, _} = Fencing.put(host, attrs())
+
+      # After the power off the controller lists another system, and the first one still runs.
+      {:ok, listed} = Agent.start_link(fn -> "1" end)
+
+      stub(fn
+        %{method: :post} ->
+          Agent.update(listed, fn _ -> "2" end)
+          json(204, "")
+
+        %{url: %{path: "/redfish/v1/Systems"}} ->
+          json(200, systems([Agent.get(listed, & &1)]))
+
+        %{url: %{path: "/redfish/v1/Systems/1"}} ->
+          state("On")
+
+        %{url: %{path: "/redfish/v1/Systems/2"}} ->
+          state("Off")
+      end)
+
+      assert Fencing.power(host, :off) == {:ok, {:unconfirmed, {:ok, :on}}}
+      assert_received {:req, :post, "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset", _}
+      refute_received {:req, :get, "/redfish/v1/Systems/2", _}
+    end
+
     test "a refused power off is an error, and nothing is awaited", %{host: host} do
       {:ok, _} = Fencing.put(host, attrs())
 

@@ -25,8 +25,17 @@ defmodule Svmm.Fencing.Redfish do
           verify_tls: boolean()
         }
 
+  @typedoc "A `t:config/0` with the `:path` of its system."
+  @type resolved :: map()
+
+  @doc "The config with the path of its system, so that later calls go to that same one."
+  @spec resolve(config()) :: {:ok, resolved()} | {:error, term()}
+  def resolve(cfg) do
+    with {:ok, path} <- system_path(cfg), do: {:ok, Map.put(cfg, :path, path)}
+  end
+
   @doc "The power state, `:on`, `:off` or the text the BMC gave (`\"PoweringOn\"`)."
-  @spec status(config()) :: {:ok, :on | :off | String.t()} | {:error, term()}
+  @spec status(config() | resolved()) :: {:ok, :on | :off | String.t()} | {:error, term()}
   def status(cfg) do
     with {:ok, system} <- system_path(cfg),
          {:ok, %{"PowerState" => state}} when is_binary(state) <- get(cfg, system) do
@@ -38,7 +47,7 @@ defmodule Svmm.Fencing.Redfish do
   end
 
   @doc "Sends `:on`, `:off` (forced), `:reset` (forced restart) or `:cycle`."
-  @spec power(config(), :on | :off | :reset | :cycle) :: :ok | {:error, term()}
+  @spec power(config() | resolved(), :on | :off | :reset | :cycle) :: :ok | {:error, term()}
   def power(cfg, action) when is_map_key(@resets, action) do
     with {:ok, system} <- system_path(cfg),
          {:ok, _body} <-
@@ -55,6 +64,8 @@ defmodule Svmm.Fencing.Redfish do
   defp normalize("On"), do: :on
   defp normalize("Off"), do: :off
   defp normalize(other), do: to_string(other)
+
+  defp system_path(%{path: path}), do: {:ok, path}
 
   defp system_path(cfg) do
     case get(cfg, "/redfish/v1/Systems") do

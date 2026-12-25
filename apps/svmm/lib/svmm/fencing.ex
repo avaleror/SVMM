@@ -132,7 +132,9 @@ defmodule Svmm.Fencing do
   @spec power(String.t(), atom()) ::
           :ok | {:ok, :confirmed | {:unconfirmed, last_answer()}} | {:error, term()}
   def power(host_uuid, :off) do
+    # The system is chosen once: another one that is off must not confirm this power off.
     with {:ok, backend, cfg} <- connect(host_uuid),
+         {:ok, cfg} <- backend.resolve(cfg),
          :ok <- backend.power(cfg, :off) do
       {:ok, confirm_off(backend, cfg)}
     end

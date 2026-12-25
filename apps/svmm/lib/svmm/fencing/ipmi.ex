@@ -14,6 +14,10 @@ defmodule Svmm.Fencing.IPMI do
 
   @type config :: %{address: String.t(), username: String.t(), password: String.t()}
 
+  @doc "Nothing to choose: an IPMI controller has one system."
+  @spec resolve(config()) :: {:ok, config()}
+  def resolve(cfg), do: {:ok, cfg}
+
   @doc "The power state, `:on`, `:off` or the text `ipmitool` printed."
   @spec status(config()) :: {:ok, :on | :off | String.t()} | {:error, term()}
   def status(cfg) do
