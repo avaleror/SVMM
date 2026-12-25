@@ -66,7 +66,8 @@ defmodule Svmm.Fencing.Redfish do
 
         choose(cfg.system, systems(body), more?)
 
-      {:error, _} = error -> error
+      {:error, _} = error ->
+        error
     end
   end
 
