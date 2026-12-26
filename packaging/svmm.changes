@@ -1,8 +1,17 @@
 -------------------------------------------------------------------
 Sat Dec 26 20:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
 
-- 0.9.3: fencing fixes and a cluster picker (no change to the REST API or
-  the agent protocol; agents 0.8 and 0.9 are supported):
+- 0.9.3: fencing fixes, a cluster picker and an optional vhostmd requirement
+  (no change to the agent protocol; the REST API only gains a field; agents
+  0.8 and 0.9 are supported):
+  * vhostmd is a setting of the cluster ("Require vhostmd on every host",
+    on by default, as before): a cluster can be made without it, e.g. when
+    it does not run SAP. Hosts without vhostmd cannot join a cluster that
+    requires it; turning the requirement on needs vhostmd on every host,
+    and turning it off asks first. The SAP profile only offers hosts where
+    vhostmd works. REST: clusters have "require_vhostmd"; PATCH
+    /clusters/:id accepts it with or without "name" (409
+    requirement_not_met)
   * fencing: a Redfish controller with several systems needs the host's
     system chosen (an optional field) instead of powering off the first
     one; a power off waits until the host reports off and says so when it
