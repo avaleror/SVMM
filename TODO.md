@@ -90,6 +90,7 @@ Documentation: the wiki pages *Storage*, *SAP workloads* and the CI and release 
 - [x] Show number of hosts, CPU, memory available on each host (`/hosts`, `/hosts/:uuid`)
 - [x] Show Keepalive state (alive/offline from `last_seen`, see `docs/inventory-views.md`)
 - [x] Show XML of the VM (`/vms/:agent_id/:uuid`)
+- [x] The vhostmd requirement is a setting of the cluster (`require_vhostmd`, on by default; REST create and PATCH, a checkbox and a button in the web UI): a cluster of hosts that do not run SAP workloads can be made without it, and turned on later only when every host has vhostmd ready (tested with mocks and over REST and LiveView; not on a real host without vhostmd yet)
 - [x] Pick a cluster in the header: every list and the tree show that cluster only, with a banner that says so (0.9.3, `SvmmWeb.Scope`, `ScopeController`; tested with LiveView tests and over HTTP on a real server, not in a browser)
 - [x] The VM and host lists are streams (`SvmmWeb.StreamSync`: only the changed rows are sent) and the routine agent reports go on a topic per agent (0.9.3). The tree stays an assign
 - [x] A host or VM page opened by its URL that is in another cluster than the picked one drops the pick (`SvmmWeb.Plugs.ScopeFromUrl`, before the page renders); the pages of the picked cluster and `/clusters/:id` keep it

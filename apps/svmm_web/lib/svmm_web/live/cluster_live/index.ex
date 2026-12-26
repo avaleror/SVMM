@@ -18,8 +18,8 @@ defmodule SvmmWeb.ClusterLive.Index do
   def handle_info(:reload, socket), do: {:noreply, load(socket)}
 
   @impl true
-  def handle_event("create", %{"cluster" => %{"name" => name}}, socket) do
-    case Inventory.create_cluster(name) do
+  def handle_event("create", %{"cluster" => %{"name" => name} = params}, socket) do
+    case Inventory.create_cluster(name, require_vhostmd: params["require_vhostmd"] != "false") do
       {:ok, cluster} ->
         {:noreply,
          socket
@@ -80,9 +80,9 @@ defmodule SvmmWeb.ClusterLive.Index do
         for={@form}
         id="cluster-form"
         phx-submit="create"
-        class="mb-6 flex max-w-md items-end gap-2"
+        class="mb-6 flex max-w-xl flex-wrap items-end gap-x-4 gap-y-2"
       >
-        <div class="flex-1">
+        <div class="min-w-48 flex-1">
           <label for="cluster_name" class="block text-sm font-medium">New cluster</label>
           <input
             type="text"
@@ -93,6 +93,20 @@ defmodule SvmmWeb.ClusterLive.Index do
             class="mt-1 w-full rounded-lg border border-base-300 bg-base-100 px-3 py-2 text-sm"
           />
         </div>
+        <label
+          for="cluster_require_vhostmd"
+          class="flex items-center gap-2 pb-2 text-sm"
+          title="SAP reads host metrics through vhostmd. Clear this for hosts that do not run SAP workloads (for example not SLES)."
+        >
+          <input type="hidden" name="cluster[require_vhostmd]" value="false" />
+          <input
+            type="checkbox"
+            id="cluster_require_vhostmd"
+            name="cluster[require_vhostmd]"
+            value="true"
+            checked
+          /> Require vhostmd on every host (SAP)
+        </label>
         <button
           type="submit"
           class="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-content"

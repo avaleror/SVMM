@@ -376,18 +376,26 @@ defmodule SvmmWeb.VmLive.New do
   end
 
   defp load_hosts(socket) do
-    hosts = Inventory.list_hosts() |> SvmmWeb.Scope.hosts(socket.assigns.current_scope)
+    assign(socket,
+      hosts: Inventory.list_hosts() |> SvmmWeb.Scope.hosts(socket.assigns.current_scope)
+    )
+  end
+
+  # The hosts to choose from. A VM with the vhostmd channel (the SAP profile) can only go where
+  # vhostmd works: the other hosts are listed, greyed out, with the reason.
+  defp host_options(hosts, params) do
+    needs_vhostmd? = params["t_vhostmd"] in ["true", true]
 
     options =
       for h <- Enum.sort_by(hosts, &(&1.hostname || &1.uuid)) do
         label = (h.hostname || h.uuid) <> if(h.alive?, do: "", else: " (offline)")
-        {label, h.uuid}
+
+        if needs_vhostmd? and not Svmm.Vhostmd.usable?(h),
+          do: [key: label <> " (vhostmd not working)", value: h.uuid, disabled: true],
+          else: {label, h.uuid}
       end
 
-    assign(socket,
-      hosts: hosts,
-      host_options: [{"Automatic (the scheduler chooses)", ""} | options]
-    )
+    [{"Automatic (the scheduler chooses)", ""} | options]
   end
 
   # The active storage pools a new disk can go to: those of the chosen host, or of every host
@@ -755,7 +763,12 @@ defmodule SvmmWeb.VmLive.New do
           </div>
 
           <div class="grid gap-x-4 sm:grid-cols-2">
-            <.input field={@form[:host]} type="select" label="Host" options={@host_options} />
+            <.input
+              field={@form[:host]}
+              type="select"
+              label="Host"
+              options={host_options(@hosts, @params)}
+            />
             <.input field={@form[:start]} type="checkbox" label="Start the VM after creating it" />
           </div>
 

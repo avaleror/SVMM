@@ -3,7 +3,12 @@ defmodule SvmmWeb.API.Serializer do
 
   @doc "A cluster, with the counts of `Svmm.Inventory.cluster_summaries/0` when given."
   def cluster(cluster, summary \\ nil) do
-    base = %{id: cluster.id, name: cluster.name, created_at: cluster.created_at}
+    base = %{
+      id: cluster.id,
+      name: cluster.name,
+      created_at: cluster.created_at,
+      require_vhostmd: Svmm.Topology.require_vhostmd?(cluster)
+    }
 
     if summary,
       do: Map.merge(base, Map.take(summary, [:hosts, :alive_hosts, :vms])),

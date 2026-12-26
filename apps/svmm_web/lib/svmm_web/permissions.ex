@@ -47,7 +47,7 @@ defmodule SvmmWeb.Permissions do
   }
 
   @admin_events %{
-    SvmmWeb.ClusterLive.Show => ~w(move_to_default image_download),
+    SvmmWeb.ClusterLive.Show => ~w(move_to_default image_download set_vhostmd),
     SvmmWeb.ClusterLive.Index => ~w(create edit cancel_edit rename delete),
     # Hand-written domain XML can attach host disks and directories to a VM.
     SvmmWeb.VmLive.Show => ~w(save_xml),

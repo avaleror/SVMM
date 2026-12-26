@@ -18,6 +18,8 @@ defmodule Svmm.Inventory do
   @type vm_view :: map()
 
   defdelegate create_cluster(name), to: Topology
+  defdelegate create_cluster(name, opts), to: Topology
+  defdelegate require_vhostmd?(cluster), to: Topology
   defdelegate rename_cluster(id, name), to: Topology
   defdelegate delete_cluster(id), to: Topology
   defdelegate get_cluster(id), to: Topology
@@ -40,16 +42,24 @@ defmodule Svmm.Inventory do
     do: Topology.assign_host(host_uuid, @default_cluster)
 
   def assign_host(host_uuid, cluster_id) do
-    with %{} = host <- get_host(host_uuid),
-         %{} <- get_cluster(cluster_id) || {:error, :cluster_not_found},
-         members = Enum.filter(list_hosts(), &(&1.cluster_id == cluster_id)),
-         :ok <- compatible(host, members) do
-      Topology.assign_host(host_uuid, cluster_id)
-    else
-      nil -> {:error, :host_not_found}
-      {:error, _} = error -> error
-    end
+    membership_locked(fn ->
+      with %{} = host <- get_host(host_uuid),
+           %{} = cluster <- get_cluster(cluster_id) || {:error, :cluster_not_found},
+           members = Enum.filter(list_hosts(), &(&1.cluster_id == cluster_id)),
+           :ok <- compatible(host, members, require_vhostmd: require_vhostmd?(cluster)) do
+        Topology.assign_host(host_uuid, cluster_id)
+      else
+        nil -> {:error, :host_not_found}
+        {:error, _} = error -> error
+      end
+    end)
   end
+
+  # Joining a cluster and turning its requirement on both read the members and then write, so
+  # they run one at a time: otherwise a host could join just as the requirement is switched on.
+  # Failover is manual, so one node holds the lock.
+  defp membership_locked(fun),
+    do: :global.trans({:svmm_cluster_membership, self()}, fun, [node()])
 
   @doc """
   Puts a host in a cluster like `assign_host/2` and, with `adopt: true` (the default), adopts
@@ -81,8 +91,61 @@ defmodule Svmm.Inventory do
     end
   end
 
-  defp compatible(host, members) do
-    case Svmm.ClusterCompat.join(host, members) do
+  @doc """
+  Turns the vhostmd requirement of a cluster on or off. Off is always allowed. On is allowed
+  only when every host of the cluster has vhostmd working: otherwise
+  `{:error, {:requirement, findings}}`, one finding for each host that lacks it, and nothing
+  changes. A host whose agent does not report vhostmd is not counted against the cluster, as
+  when a host joins.
+  """
+  @spec set_cluster_vhostmd(String.t(), boolean()) ::
+          {:ok, Svmm.Topology.Cluster.t()} | {:error, :not_found | {:requirement, [map()]}}
+  def set_cluster_vhostmd(id, value), do: update_cluster(id, require_vhostmd: value)
+
+  @doc """
+  Renames a cluster (`name`) and/or sets its vhostmd requirement (`require_vhostmd`) as one
+  change: both are checked before anything is written, so a refusal changes nothing.
+  """
+  @spec update_cluster(String.t(), keyword()) ::
+          {:ok, Svmm.Topology.Cluster.t()}
+          | {:error, :not_found | :blank_name | :duplicate_name | {:requirement, [map()]}}
+  def update_cluster(id, changes) do
+    membership_locked(fn ->
+      with %{} <- get_cluster(id) || {:error, :not_found},
+           :ok <- check_requirement(id, Keyword.get(changes, :require_vhostmd)),
+           :ok <- check_name(id, Keyword.get(changes, :name)),
+           {:ok, _} <- maybe_put(changes, :name, &Topology.rename_cluster(id, &1)),
+           {:ok, _} <- maybe_put(changes, :require_vhostmd, &Topology.put_require_vhostmd(id, &1)) do
+        {:ok, get_cluster(id)}
+      else
+        {:error, _} = error -> error
+      end
+    end)
+  end
+
+  defp maybe_put(changes, key, fun) do
+    case Keyword.fetch(changes, key) do
+      {:ok, value} -> fun.(value)
+      :error -> {:ok, nil}
+    end
+  end
+
+  defp check_requirement(id, true) do
+    members = Enum.filter(list_hosts(), &(&1.cluster_id == id))
+
+    case Svmm.ClusterCompat.requirement_findings(members) do
+      [] -> :ok
+      findings -> {:error, {:requirement, findings}}
+    end
+  end
+
+  defp check_requirement(_id, _value), do: :ok
+
+  defp check_name(_id, nil), do: :ok
+  defp check_name(id, name), do: Topology.validate_cluster_name(name, id)
+
+  defp compatible(host, members, opts) do
+    case Svmm.ClusterCompat.join(host, members, opts) do
       :ok -> :ok
       {:error, findings} -> {:error, {:incompatible, findings}}
     end

@@ -98,6 +98,35 @@ defmodule SvmmWeb.ClusterLive.Show do
     end
   end
 
+  def handle_event("set_vhostmd", %{"value" => value}, socket) when value in ["true", "false"] do
+    id = socket.assigns.cluster.id
+
+    case Inventory.set_cluster_vhostmd(id, value == "true") do
+      {:ok, _cluster} ->
+        {:noreply,
+         socket
+         |> put_flash(
+           :info,
+           if(value == "true",
+             do: "Every host of this cluster must now have vhostmd working.",
+             else: "This cluster no longer requires vhostmd."
+           )
+         )
+         |> load()}
+
+      {:error, {:requirement, findings}} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "Cannot require vhostmd yet: " <> Enum.map_join(findings, " ", & &1.message)
+         )}
+
+      {:error, _reason} ->
+        {:noreply, put_flash(socket, :error, "The cluster no longer exists.")}
+    end
+  end
+
   def handle_event("adopt_all", _params, socket) do
     {:ok, n} =
       Inventory.adopt_cluster(socket.assigns.cluster.id, socket.assigns.current_user.username)
@@ -106,6 +135,12 @@ defmodule SvmmWeb.ClusterLive.Show do
   end
 
   defp load(socket) do
+    if Inventory.get_cluster(socket.assigns.cluster.id),
+      do: load_cluster(socket),
+      else: not_found(socket)
+  end
+
+  defp load_cluster(socket) do
     id = socket.assigns.cluster.id
     findings = ClusterCheck.for_cluster(id)
     hosts = Map.new(Inventory.list_hosts(), &{&1.uuid, &1})
@@ -117,6 +152,7 @@ defmodule SvmmWeb.ClusterLive.Show do
     vms = Enum.filter(Inventory.list_vms(), &(&1.cluster_id == id))
 
     assign(socket,
+      require_vhostmd: Svmm.Topology.require_vhostmd?(Inventory.get_cluster(id)),
       findings: findings,
       externals: externals,
       members:
@@ -267,6 +303,36 @@ defmodule SvmmWeb.ClusterLive.Show do
         This is where hosts wait until they are sorted into a cluster. It has no cluster features:
         no checks, no automatic placement and no migration. Create a VM here by choosing its host.
       </p>
+
+      <section
+        :if={@cluster.id != Svmm.Topology.default_cluster_id()}
+        id="cluster-vhostmd"
+        class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-base-300 bg-base-200/40 px-4 py-2 text-sm"
+      >
+        <p id="cluster-vhostmd-state">
+          <span class="font-medium">vhostmd (SAP host metrics):</span>
+          {if @require_vhostmd,
+            do: "required on every host of this cluster.",
+            else: "not required: hosts without it can join this cluster."}
+        </p>
+        <button
+          :if={@admin?}
+          type="button"
+          id="cluster-vhostmd-toggle"
+          phx-click="set_vhostmd"
+          phx-value-value={to_string(!@require_vhostmd)}
+          data-confirm={
+            @require_vhostmd &&
+              "Stop requiring vhostmd in this cluster?\n\n" <>
+                "- Hosts that have vhostmd keep working as they do.\n" <>
+                "- Hosts without vhostmd will be able to join the cluster.\n" <>
+                "- This can conflict with workloads that need vhostmd (SAP VMs with the vhostmd channel can only run on a host that has it)."
+          }
+          class="rounded-md border border-base-300 px-3 py-1 hover:bg-base-200"
+        >
+          {if @require_vhostmd, do: "Stop requiring vhostmd", else: "Require vhostmd"}
+        </button>
+      </section>
 
       <section id="cluster-hosts" class="mt-2 mb-6" aria-labelledby="cluster-hosts-title">
         <div class="mb-2 flex flex-wrap items-baseline justify-between gap-2">

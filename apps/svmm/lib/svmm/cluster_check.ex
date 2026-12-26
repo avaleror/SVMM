@@ -45,7 +45,14 @@ defmodule Svmm.ClusterCheck do
 
   def for_cluster(cluster_id, now) do
     hosts = Enum.filter(Inventory.list_hosts(now), &(&1.cluster_id == cluster_id))
-    run(hosts, now)
+
+    require_vhostmd =
+      case Inventory.get_cluster(cluster_id) do
+        nil -> true
+        cluster -> Svmm.Topology.require_vhostmd?(cluster)
+      end
+
+    run(hosts, now, require_vhostmd: require_vhostmd)
   end
 
   @storage_kinds [:pool_space, :pool_overcommit, :pool_inactive]
@@ -62,10 +69,10 @@ defmodule Svmm.ClusterCheck do
     end
   end
 
-  defp run(hosts, now) do
+  defp run(hosts, now, opts \\ []) do
     uuids = MapSet.new(hosts, & &1.uuid)
     vms = Enum.filter(Inventory.list_vms(now), &MapSet.member?(uuids, &1.host_uuid))
-    check(hosts, vms, runtime(hosts, vms, now))
+    check(hosts, vms, runtime(hosts, vms, now) ++ opts)
   end
 
   defp runtime(hosts, vms, now) do
@@ -90,8 +97,10 @@ defmodule Svmm.ClusterCheck do
   @typedoc """
   What only the runtime knows: `ips` (`{agent_id, vm_uuid}` => the addresses the guest reported) and
   `volumes` (`{agent_id, pool}` => the volumes listed so far, see `Svmm.Agents.PoolVolumes`).
+  `require_vhostmd` (default `true`) is the setting of the cluster: whether a host without vhostmd
+  is an error.
   """
-  @type runtime :: [ips: map(), volumes: map()]
+  @type runtime :: [ips: map(), volumes: map(), require_vhostmd: boolean()]
 
   @spec check([map()], [map()], runtime()) :: [finding()]
   def check(hosts, vms, runtime \\ []) do
@@ -102,7 +111,9 @@ defmodule Svmm.ClusterCheck do
     uses = vm_uses(vms)
 
     (not_reported(views) ++
-       Svmm.ClusterCompat.check(hosts) ++
+       Svmm.ClusterCompat.check(hosts,
+         require_vhostmd: Keyword.get(runtime, :require_vhostmd, true)
+       ) ++
        network_findings(reported, uses) ++
        bridge_findings(reported, uses) ++
        pool_findings(reported) ++

@@ -30,6 +30,16 @@ defmodule SvmmWeb.API.FallbackController do
     )
   end
 
+  def call(conn, {:error, {:requirement, findings}}) do
+    error(
+      conn,
+      409,
+      "requirement_not_met",
+      "Some hosts of the cluster do not have what the requirement needs, so the cluster cannot require it yet.",
+      %{differences: Enum.map(findings, &Map.take(&1, [:subject, :message, :hosts]))}
+    )
+  end
+
   def call(conn, {:error, {:conflict, message}}) when is_binary(message),
     do: error(conn, 409, "invalid_state", message)
 

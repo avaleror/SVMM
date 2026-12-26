@@ -52,14 +52,32 @@ defmodule Svmm.Topology do
 
   # --- Clusters ---
 
-  @spec create_cluster(String.t()) :: {:ok, Cluster.t()} | {:error, :blank_name | :duplicate_name}
-  def create_cluster(name) do
+  @doc """
+  Makes a cluster. Option `:require_vhostmd` (default `true`): whether every host of the cluster
+  must have vhostmd working.
+  """
+  @spec create_cluster(String.t(), keyword()) ::
+          {:ok, Cluster.t()} | {:error, :blank_name | :duplicate_name}
+  def create_cluster(name, opts \\ []) do
     with {:ok, name} <- validate_name(name, nil) do
-      cluster = %Cluster{id: new_id(), name: name, created_at: DateTime.utc_now()}
+      cluster = %Cluster{
+        id: new_id(),
+        name: name,
+        created_at: DateTime.utc_now(),
+        require_vhostmd: Keyword.get(opts, :require_vhostmd, true)
+      }
+
       :ok = EKV.put(ekv(), @clusters <> cluster.id, cluster)
       changed()
       {:ok, cluster}
     end
+  end
+
+  @doc "Checks a new cluster name (not blank, not taken by another cluster) without writing."
+  @spec validate_cluster_name(String.t(), String.t() | nil) ::
+          :ok | {:error, :blank_name | :duplicate_name}
+  def validate_cluster_name(name, id) do
+    with {:ok, _} <- validate_name(name, id), do: :ok
   end
 
   @spec rename_cluster(String.t(), String.t()) ::
@@ -68,6 +86,27 @@ defmodule Svmm.Topology do
     with {:ok, cluster} <- fetch_cluster(id),
          {:ok, name} <- validate_name(name, id) do
       cluster = %{cluster | name: name}
+      :ok = EKV.put(ekv(), @clusters <> id, cluster)
+      changed()
+      {:ok, cluster}
+    end
+  end
+
+  @doc """
+  Whether the hosts of the cluster must have vhostmd working. A cluster stored before the
+  setting existed has no such key: it counts as on.
+  """
+  @spec require_vhostmd?(Cluster.t() | map()) :: boolean()
+  def require_vhostmd?(cluster), do: Map.get(cluster, :require_vhostmd, true) != false
+
+  @doc """
+  Sets whether the cluster requires vhostmd on its hosts. It does not look at the hosts: turning
+  it on is `Svmm.Inventory.set_cluster_vhostmd/2`, which does.
+  """
+  @spec put_require_vhostmd(String.t(), boolean()) :: {:ok, Cluster.t()} | {:error, :not_found}
+  def put_require_vhostmd(id, value) when is_boolean(value) do
+    with {:ok, cluster} <- fetch_cluster(id) do
+      cluster = Map.put(cluster, :require_vhostmd, value)
       :ok = EKV.put(ekv(), @clusters <> id, cluster)
       changed()
       {:ok, cluster}
