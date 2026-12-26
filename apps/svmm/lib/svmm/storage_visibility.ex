@@ -178,7 +178,6 @@ defmodule Svmm.StorageVisibility do
   end
 
   defp filter_hosts_by_principal(hosts, nil), do: hosts
-  defp filter_hosts_by_principal(hosts, %{role: "admin"}), do: hosts
   defp filter_hosts_by_principal(hosts, %{clusters: :all}), do: hosts
 
   defp filter_hosts_by_principal(hosts, %{clusters: allowed}) when is_list(allowed),
@@ -187,7 +186,6 @@ defmodule Svmm.StorageVisibility do
   defp filter_hosts_by_principal(hosts, _), do: hosts
 
   defp filter_vms_by_principal(vms, nil), do: vms
-  defp filter_vms_by_principal(vms, %{role: "admin"}), do: vms
   defp filter_vms_by_principal(vms, %{clusters: :all}), do: vms
 
   defp filter_vms_by_principal(vms, %{clusters: allowed}) when is_list(allowed),

@@ -76,7 +76,7 @@ defmodule Svmm.Grpc.TLSTest do
 
   test "an agent with a certificate of the CA connects and is known by its common name",
        %{files: files, client: client} do
-    Phoenix.PubSub.subscribe(Svmm.PubSub, "agents")
+    Phoenix.PubSub.subscribe(Svmm.PubSub, Svmm.Agents.Ingress.agent_topic(@client_cn))
     port = start_server(files)
     stream = Stub.connect(connect(port, client_ssl(client)))
 

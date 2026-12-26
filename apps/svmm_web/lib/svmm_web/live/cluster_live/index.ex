@@ -57,7 +57,7 @@ defmodule SvmmWeb.ClusterLive.Index do
       assign(
         socket,
         :summaries,
-        Inventory.cluster_summaries() |> SvmmWeb.Scope.clusters(socket.assigns.principal)
+        Inventory.cluster_summaries() |> SvmmWeb.Scope.clusters(socket.assigns.current_scope)
       )
 
   defp error_message(:blank_name), do: "The cluster name cannot be empty"

@@ -142,13 +142,16 @@ defmodule SvmmWeb.NetworkLive.Index do
   defp verdict_text(:no), do: "It should not work"
 
   defp load(socket) do
-    principal = socket.assigns.principal
+    principal = SvmmWeb.Scope.view_principal(socket.assigns.current_scope)
     now = DateTime.utc_now()
 
     socket
     |> assign(:fabrics, NetworkVisibility.summary(principal, now))
     |> assign(:hosts, NetworkVisibility.hosts(principal, now))
-    |> assign(:vms, Svmm.Inventory.list_vms(now))
+    |> assign(
+      :vms,
+      Svmm.Inventory.list_vms(now) |> SvmmWeb.Scope.vms(socket.assigns.current_scope)
+    )
   end
 
   # Only for a system connection that is up and has libvirt working, and only for an operator.

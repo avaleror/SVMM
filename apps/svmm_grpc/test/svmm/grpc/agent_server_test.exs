@@ -25,6 +25,7 @@ defmodule Svmm.Grpc.AgentServerTest do
 
   test "a heartbeat marks the agent online and is broadcast", %{channel: channel} do
     id = "agent-#{System.unique_integer([:positive])}"
+    Phoenix.PubSub.subscribe(Svmm.PubSub, Svmm.Agents.Ingress.agent_topic(id))
     stream = Stub.connect(channel)
 
     GRPC.Stub.send_request(stream, Events.new_heartbeat("svmm-agent/#{id}", "0.1.0"))
@@ -43,6 +44,7 @@ defmodule Svmm.Grpc.AgentServerTest do
     channel: channel
   } do
     id = "agent-#{System.unique_integer([:positive])}"
+    Phoenix.PubSub.subscribe(Svmm.PubSub, Svmm.Agents.Ingress.agent_topic(id))
     stream = Stub.connect(channel)
 
     GRPC.Stub.send_request(stream, %CloudEvent{
@@ -61,6 +63,7 @@ defmodule Svmm.Grpc.AgentServerTest do
 
   test "registration, vm and sync events reach the inventory", %{channel: channel} do
     id = "agent-#{System.unique_integer([:positive])}"
+    Phoenix.PubSub.subscribe(Svmm.PubSub, Svmm.Agents.Ingress.agent_topic(id))
     host = "host-#{id}"
     source = "svmm-agent/#{id}"
     stream = Stub.connect(channel)
@@ -117,6 +120,7 @@ defmodule Svmm.Grpc.AgentServerTest do
   # says why: the host the page reads carries the reason (the update reaches the stored host).
   test "the reason an agent could not describe guests reaches the host", %{channel: channel} do
     id = "agent-#{System.unique_integer([:positive])}"
+    Phoenix.PubSub.subscribe(Svmm.PubSub, Svmm.Agents.Ingress.agent_topic(id))
     host = "host-#{id}"
     source = "svmm-agent/#{id}"
     Phoenix.PubSub.subscribe(Svmm.PubSub, "agents")
@@ -178,6 +182,7 @@ defmodule Svmm.Grpc.AgentServerTest do
 
   test "usage reports reach the usage store", %{channel: channel} do
     id = "agent-#{System.unique_integer([:positive])}"
+    Phoenix.PubSub.subscribe(Svmm.PubSub, Svmm.Agents.Ingress.agent_topic(id))
     stream = Stub.connect(channel)
     Phoenix.PubSub.subscribe(Svmm.PubSub, "agents")
 
@@ -199,6 +204,7 @@ defmodule Svmm.Grpc.AgentServerTest do
 
   test "host resources reach the store", %{channel: channel} do
     id = "agent-#{System.unique_integer([:positive])}"
+    Phoenix.PubSub.subscribe(Svmm.PubSub, Svmm.Agents.Ingress.agent_topic(id))
     stream = Stub.connect(channel)
     Phoenix.PubSub.subscribe(Svmm.PubSub, "agents")
 
@@ -215,6 +221,7 @@ defmodule Svmm.Grpc.AgentServerTest do
 
   test "goodbye is kept on the agent until its next heartbeat", %{channel: channel} do
     id = "agent-#{System.unique_integer([:positive])}"
+    Phoenix.PubSub.subscribe(Svmm.PubSub, Svmm.Agents.Ingress.agent_topic(id))
     stream = Stub.connect(channel)
     source = "svmm-agent/#{id}"
 
@@ -246,6 +253,7 @@ defmodule Svmm.Grpc.AgentServerTest do
 
   test "snapshots reach the store and a removed VM forgets them", %{channel: channel} do
     id = "agent-#{System.unique_integer([:positive])}"
+    Phoenix.PubSub.subscribe(Svmm.PubSub, Svmm.Agents.Ingress.agent_topic(id))
     stream = Stub.connect(channel)
     source = "svmm-agent/#{id}"
 
@@ -270,6 +278,7 @@ defmodule Svmm.Grpc.AgentServerTest do
 
   test "pool volumes reach the store", %{channel: channel} do
     id = "agent-#{System.unique_integer([:positive])}"
+    Phoenix.PubSub.subscribe(Svmm.PubSub, Svmm.Agents.Ingress.agent_topic(id))
     stream = Stub.connect(channel)
     Phoenix.PubSub.subscribe(Svmm.PubSub, "agents")
 
@@ -292,6 +301,7 @@ defmodule Svmm.Grpc.AgentServerTest do
 
   test "a payload that cannot be decoded is dropped", %{channel: channel} do
     id = "agent-#{System.unique_integer([:positive])}"
+    Phoenix.PubSub.subscribe(Svmm.PubSub, Svmm.Agents.Ingress.agent_topic(id))
     stream = Stub.connect(channel)
 
     GRPC.Stub.send_request(stream, %CloudEvent{
@@ -312,6 +322,7 @@ defmodule Svmm.Grpc.AgentServerTest do
 
     defp connect_agent(channel) do
       id = "agent-#{System.unique_integer([:positive])}"
+      Phoenix.PubSub.subscribe(Svmm.PubSub, Svmm.Agents.Ingress.agent_topic(id))
       stream = Stub.connect(channel)
       GRPC.Stub.send_request(stream, Events.new_heartbeat("svmm-agent/#{id}", "0.1.0"))
       assert_receive %Event{kind: :heartbeat, agent_id: ^id}, 5_000

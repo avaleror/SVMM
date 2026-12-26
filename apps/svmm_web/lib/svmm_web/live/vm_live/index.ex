@@ -55,23 +55,23 @@ defmodule SvmmWeb.VmLive.Index do
     do: SvmmWeb.ListFilters.vms_path(filters, %{"sort" => col, "dir" => Atom.to_string(dir)})
 
   defp load(socket) do
-    principal = socket.assigns.principal
-    all = Inventory.list_vms() |> SvmmWeb.Scope.vms(principal)
+    scope = socket.assigns.current_scope
+    all = Inventory.list_vms() |> SvmmWeb.Scope.vms(scope)
     vms = Query.vms(all, socket.assigns.filters, socket.assigns.sort)
 
     socket
-    |> assign(:clusters, Inventory.list_clusters() |> SvmmWeb.Scope.clusters(principal))
+    |> assign(:clusters, Inventory.list_clusters() |> SvmmWeb.Scope.clusters(scope))
     |> assign(
       :hosts,
       Inventory.list_hosts()
-      |> SvmmWeb.Scope.hosts(principal)
+      |> SvmmWeb.Scope.hosts(scope)
       |> Enum.sort_by(&String.downcase(Format.host_name(&1)))
     )
     |> assign(:states, all |> Enum.map(& &1.effective_state) |> Enum.uniq() |> Enum.sort())
     |> assign(:total, length(all))
     |> assign(:shown, length(vms))
     |> assign(:state_counts, Enum.frequencies_by(all, & &1.effective_state))
-    |> stream(:vms, vms, reset: true)
+    |> SvmmWeb.StreamSync.sync(:vms, vms, &"vm-#{&1.agent_id}-#{&1.uuid}")
   end
 
   attr :col, :string, required: true

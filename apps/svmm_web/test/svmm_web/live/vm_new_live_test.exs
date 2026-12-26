@@ -90,6 +90,45 @@ defmodule SvmmWeb.VmNewLiveTest do
     )
   end
 
+  test "Automatic stays inside the cluster picked in the header", %{conn: conn} = ctx do
+    {:ok, mine} = Svmm.Inventory.create_cluster("pick-mine")
+    {:ok, other} = Svmm.Inventory.create_cluster("pick-other")
+    :ok = Svmm.Inventory.assign_host(ctx.host, mine.id)
+
+    # A bigger host in the other cluster, which the scheduler would prefer.
+    big_agent = ctx.agent <> "-big"
+
+    Ingress.handle(%Event{
+      kind: :registration,
+      agent_id: big_agent,
+      received_at: DateTime.utc_now(),
+      payload: %{
+        connection_type: :system,
+        user: "",
+        agent_version: "0.2.0",
+        host: %{
+          uuid: ctx.host <> "-big",
+          hostname: "big-kvm",
+          os: %{},
+          cpu_model: "x",
+          cpu_count: 64,
+          memory_bytes: 512 * 1_073_741_824,
+          capabilities: %{guest_architectures: ["x86_64"], hardware_virtualization: true}
+        }
+      }
+    })
+
+    :ok = Svmm.Inventory.assign_host(ctx.host <> "-big", other.id)
+
+    conn = Plug.Test.init_test_session(conn, %{"cluster" => mine.id})
+    {:ok, view, _} = live(conn, ~p"/vms/new")
+    view |> form("#create-vm-form", vm: options_form(ctx)) |> render_submit()
+
+    agent = ctx.agent
+    assert_receive {:sent, ^agent, %{action: :create_vm}}
+    refute_received {:sent, ^big_agent, _}
+  end
+
   test "the VMs page links to the form", %{conn: conn} do
     {:ok, view, _} = live(conn, ~p"/vms")
     assert has_element?(view, "#create-vm-link")

@@ -8,9 +8,13 @@ defmodule SvmmWeb.TreeData do
   alias SvmmWeb.Scope
 
   @doc """
-  Builds the topology tree scoped to the given principal.
+  Builds the topology tree for a principal or a `SvmmWeb.Scope` (which also narrows it to the
+  cluster picked in the header).
   """
-  @spec build_tree(map() | nil, DateTime.t()) :: %{clusters: list(), unassigned_hosts: list()}
+  @spec build_tree(SvmmWeb.Scope.t() | map() | nil, DateTime.t()) :: %{
+          clusters: list(),
+          unassigned_hosts: list()
+        }
   def build_tree(principal, now \\ DateTime.utc_now()) do
     clusters =
       Inventory.list_clusters()

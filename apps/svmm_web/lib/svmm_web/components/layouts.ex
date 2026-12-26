@@ -29,8 +29,17 @@ defmodule SvmmWeb.Layouts do
   def shell(assigns) do
     assigns = assign_new(assigns, :tree, fn -> nil end)
     assigns = assign_new(assigns, :tree_selection, fn -> nil end)
+    assigns = assign_new(assigns, :current_scope, fn -> nil end)
+    assigns = assign_new(assigns, :scope_clusters, fn -> [] end)
+    assigns = assign_new(assigns, :current_path, fn -> "/" end)
 
     ~H"""
+    <.scope_bar
+      :if={@current_scope && @tree}
+      scope={@current_scope}
+      clusters={@scope_clusters}
+      return_to={@current_path}
+    />
     <div :if={@tree} class="lg:grid lg:grid-cols-[16rem_minmax(0,1fr)]">
       <div class="hidden lg:block">
         <div class="sticky top-0 max-h-screen overflow-y-auto">
@@ -46,6 +55,87 @@ defmodule SvmmWeb.Layouts do
     <%= if !@tree do %>
       {@inner_content}
     <% end %>
+    """
+  end
+
+  attr :scope, :map, required: true, doc: "the `SvmmWeb.Scope` of the page"
+  attr :clusters, :list, required: true, doc: "the clusters the user may pick"
+  attr :return_to, :string, required: true, doc: "the page to come back to after a pick"
+
+  @doc """
+  The cluster the lists are narrowed to, always at the top of the page. With a cluster picked it
+  is a coloured banner that says so and how to leave it; without one it is a quiet bar with the
+  picker. A user who sees one cluster at most has nothing to pick: no bar.
+  """
+  def scope_bar(assigns) do
+    assigns =
+      assign(assigns, :picked, Enum.find(assigns.clusters, &(&1.id == assigns.scope.cluster_id)))
+
+    ~H"""
+    <div
+      :if={@picked || length(@clusters) > 1}
+      id="scope-bar"
+      data-scope={(@picked && "cluster") || "all"}
+      class={[
+        "border-b text-sm",
+        @picked && "border-primary bg-primary text-primary-content",
+        !@picked && "border-base-300 bg-base-200/60 text-base-content/75"
+      ]}
+    >
+      <div class="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 gap-y-1 px-4 py-1.5 sm:px-6 lg:px-8">
+        <span :if={@picked} id="scope-active" class="font-semibold">
+          <.icon name="hero-funnel" class="size-4 align-text-bottom" /> Cluster {@picked.name}
+        </span>
+        <span :if={@picked} class="opacity-90">
+          Hosts, VMs, networks and storage of this cluster only.
+        </span>
+        <span :if={!@picked}>All clusters</span>
+
+        <details id="scope-menu" class="relative ml-auto">
+          <summary class={[
+            "cursor-pointer list-none rounded px-2 py-0.5",
+            @picked && "bg-primary-content/15 hover:bg-primary-content/25",
+            !@picked && "hover:bg-base-300/60"
+          ]}>
+            {if @picked, do: "Change cluster", else: "Pick a cluster"}
+            <span aria-hidden="true">▾</span>
+          </summary>
+          <div class="absolute right-0 z-30 mt-1 flex max-h-72 w-56 flex-col overflow-y-auto rounded-md border border-base-300 bg-base-100 p-1 text-base-content shadow-lg">
+            <.link
+              href={~p"/scope/cluster?#{[return_to: @return_to]}"}
+              method="delete"
+              id="scope-all"
+              aria-current={is_nil(@picked) && "true"}
+              class="rounded px-3 py-1.5 hover:bg-base-200"
+            >
+              All clusters
+            </.link>
+            <.link
+              :for={c <- @clusters}
+              href={~p"/scope/cluster?#{[cluster: c.id, return_to: @return_to]}"}
+              method="put"
+              id={"scope-pick-#{c.id}"}
+              aria-current={@picked && @picked.id == c.id && "true"}
+              class={[
+                "rounded px-3 py-1.5 hover:bg-base-200",
+                @picked && @picked.id == c.id && "font-semibold"
+              ]}
+            >
+              {c.name}
+            </.link>
+          </div>
+        </details>
+        <.link
+          :if={@picked}
+          href={~p"/scope/cluster?#{[return_to: @return_to]}"}
+          method="delete"
+          id="scope-clear"
+          class="rounded border border-primary-content/60 px-2 py-0.5 hover:bg-primary-content/15"
+        >
+          Show all clusters
+        </.link>
+      </div>
+    </div>
     """
   end
 

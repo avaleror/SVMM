@@ -90,6 +90,9 @@ Documentation: the wiki pages *Storage*, *SAP workloads* and the CI and release 
 - [x] Show number of hosts, CPU, memory available on each host (`/hosts`, `/hosts/:uuid`)
 - [x] Show Keepalive state (alive/offline from `last_seen`, see `docs/inventory-views.md`)
 - [x] Show XML of the VM (`/vms/:agent_id/:uuid`)
+- [x] Pick a cluster in the header: every list and the tree show that cluster only, with a banner that says so (0.9.3, `SvmmWeb.Scope`, `ScopeController`; tested with LiveView tests and over HTTP on a real server, not in a browser)
+- [x] The VM and host lists are streams (`SvmmWeb.StreamSync`: only the changed rows are sent) and the routine agent reports go on a topic per agent (0.9.3). The tree stays an assign
+- [x] A host or VM page opened by its URL that is in another cluster than the picked one drops the pick (`SvmmWeb.Plugs.ScopeFromUrl`, before the page renders); the pages of the picked cluster and `/clusters/:id` keep it
 - [x] Show running VM CPU and memory usage in UI (bars on the VM page, CPU column in the list) *(spec: `vm.md` §7)*
 - [ ] **Relationship views (design: `docs/inventory-views.md` §13).** Today every page lists its own objects and links to the next; nothing shows how they connect or what depends on what:
   - [ ] A map per cluster: hosts with their VMs, the pools each host mounts (a shared pool shown once, joined to every host that has it), the networks and bridges, and the problems the cluster checks found drawn on the edge they concern (a pool missing on one host, a network that differs)
