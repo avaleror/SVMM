@@ -1,4 +1,13 @@
 -------------------------------------------------------------------
+Sun Dec 27 12:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
+
+- 0.9.4: fix for 0.9.3 (no change to the REST API or the agent protocol;
+  agents 0.8 and 0.9 are supported):
+  * the "Stop requiring vhostmd" / "Require vhostmd" button on the cluster
+    page crashed the page in a browser (the event arrived with an empty
+    value); it works now
+
+-------------------------------------------------------------------
 Sat Dec 26 20:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
 
 - 0.9.3: fencing fixes, a cluster picker and an optional vhostmd requirement

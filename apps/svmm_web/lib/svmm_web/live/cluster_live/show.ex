@@ -98,7 +98,9 @@ defmodule SvmmWeb.ClusterLive.Show do
     end
   end
 
-  def handle_event("set_vhostmd", %{"value" => value}, socket) when value in ["true", "false"] do
+  # Not "value": the browser sends the button's own (empty) value under that key instead.
+  def handle_event("set_vhostmd", %{"require" => value}, socket)
+      when value in ["true", "false"] do
     id = socket.assigns.cluster.id
 
     case Inventory.set_cluster_vhostmd(id, value == "true") do
@@ -320,7 +322,7 @@ defmodule SvmmWeb.ClusterLive.Show do
           type="button"
           id="cluster-vhostmd-toggle"
           phx-click="set_vhostmd"
-          phx-value-value={to_string(!@require_vhostmd)}
+          phx-value-require={to_string(!@require_vhostmd)}
           data-confirm={
             @require_vhostmd &&
               "Stop requiring vhostmd in this cluster?\n\n" <>

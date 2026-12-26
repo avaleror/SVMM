@@ -190,6 +190,10 @@ defmodule SvmmWeb.ClusterVhostmdTest do
       # Turning it on asks nothing: it only works when every host has it.
       refute has_element?(view, "#cluster-vhostmd-toggle[data-confirm]")
 
+      # Not under "value": a browser sends the button's own empty value there instead.
+      assert has_element?(view, ~s(#cluster-vhostmd-toggle[phx-value-require="true"]))
+      refute has_element?(view, "#cluster-vhostmd-toggle[phx-value-value]")
+
       # A host without vhostmd stops it, and says which.
       view |> element("#cluster-vhostmd-toggle") |> render_click()
       assert render(view) =~ "Cannot require vhostmd yet"
