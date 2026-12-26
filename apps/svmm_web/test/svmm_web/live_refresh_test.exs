@@ -55,6 +55,7 @@ defmodule SvmmWeb.LiveRefreshTest do
     send_event(agent, :heartbeat, %{agent_version: "0.2.0"})
     send_event(agent, :vm_usage, %{samples: []})
     send_event(agent, :vm_addresses, %{vms: []})
+    send_event(agent, :host_resources, %{networks: [], pools: []})
   end
 
   # What the page is waiting to reload, once it has handled every message sent so far.
@@ -62,7 +63,7 @@ defmodule SvmmWeb.LiveRefreshTest do
 
   defp assigns(view), do: :sys.get_state(view.pid).socket.assigns
 
-  test "usage, heartbeats and addresses do not reload the lists", %{conn: conn} = ctx do
+  test "routine reports do not reload the lists", %{conn: conn} = ctx do
     for path <- ["/", "/clusters", "/hosts", "/vms", "/networks", "/storage"] do
       {:ok, view, _} = live(conn, path)
       send_routine(ctx.agent)

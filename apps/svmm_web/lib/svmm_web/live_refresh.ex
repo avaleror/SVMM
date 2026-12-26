@@ -8,8 +8,8 @@ defmodule SvmmWeb.LiveRefresh do
   into one `:reload` message, 250 ms later, that the LiveView handles with
   `handle_info(:reload, socket)`.
 
-  Heartbeats, VM usage and VM addresses are routine: every agent sends them all the time and
-  they change nothing in the tree. They reload only the page of the host or VM they are about,
+  Heartbeats, VM usage, VM addresses and host resources are routine: every agent sends them all
+  the time and they change nothing in the tree. They reload only the page of the host or VM they are about,
   and not its tree. The other pages show them at the next tick.
   """
   import Phoenix.Component, only: [assign: 3]
@@ -19,7 +19,7 @@ defmodule SvmmWeb.LiveRefresh do
 
   @tick_ms 15_000
   @debounce_ms 250
-  @routine [:heartbeat, :vm_usage, :vm_addresses]
+  @routine [:heartbeat, :vm_usage, :vm_addresses, :host_resources]
 
   @spec on_mount(:default, map(), map(), Phoenix.LiveView.Socket.t()) ::
           {:cont, Phoenix.LiveView.Socket.t()}
