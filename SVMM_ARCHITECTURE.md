@@ -1657,6 +1657,21 @@ connection sees more (all domains, full capabilities), so it has priority: a ses
 overwrites the host's hardware or capabilities once a system connection has described it, in either order of
 arrival (`Svmm.Topology.register/3`). The scheduler likewise prefers the system connection of a host.
 
+**One agent id, one host.** The first host UUID an agent registers is its host from then on, and only a
+connection that names that host (or, while no other one is alive, one that cannot name any because libvirt is
+down) gets the agent's command stream (`Svmm.Grpc.AgentServer`). Another machine with the same agent id or
+certificate is refused and disconnected. While the agent is connected nothing of it changes; when it is not, the
+other machine waits on the *Security log* page for an administrator to allow it. A second agent, with an id of
+its own, that claims a host UUID in use is refused too, except a session agent next to the system one or to
+the session agent of another user. The page, the audit trail and the server log say what is duplicated: the
+agent id or certificate, or the host UUID. Two cases cannot be told from the agent: a machine that copies the
+certificate *and* reports the same host UUID, and one that comes while the agent is away and says it cannot
+reach its libvirt. An agent that was refused while it was away and comes back without libvirt stays refused until
+it registers with its host again (a reconnect, or *Refresh*).
+
+**Session agents are not for production.** They let macOS and users without root run VMs for development and
+demos.
+
 **When the agent cannot say what guests can use.** `HostCapabilities.domain` stays unset and
 `HostCapabilities.domain_error` carries libvirt's own reason (for example that no emulator binary is
 installed for the host's architecture). The host page shows that reason in place of the generic "older agent,

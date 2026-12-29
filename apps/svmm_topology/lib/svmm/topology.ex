@@ -20,7 +20,7 @@ defmodule Svmm.Topology do
   | --- | --- |
   | `topology/clusters/<cluster_id>` | `%Svmm.Topology.Cluster{}` |
   | `topology/hosts/<host_uuid>` | host: hardware, `cluster_id`, `first_seen` |
-  | `topology/connections/<agent_id>` | connection: `host_uuid` (nil while libvirt has never worked), `checked_as` (the kinds of connection its claim to that host was checked or allowed as; missing in records of older releases), `refused_uuid` (only while a claim is refused), `connection_type`, `user`, `agent_version`, `libvirt_status`, `libvirt_error` |
+  | `topology/connections/<agent_id>` | connection: `host_uuid` (nil while libvirt has never worked), `checked_as` (the kinds of connection its claim to that host was checked or allowed as; missing in records of older releases), `refused_uuid` (only while a claim is refused), `copy_seen` (the UUID of another host that used the agent's id while the agent was connected, until it registers again), `connection_type`, `user`, `agent_version`, `libvirt_status`, `libvirt_error` |
   | `topology/vms/<agent_id>/<vm_uuid>` | VM definition: name, vCPUs, memory, raw `xml`, `updated_at` |
 
   The EKV instance is started by the application that embeds this one; its name is
@@ -234,7 +234,7 @@ defmodule Svmm.Topology do
           :ok | {:error, :invalid_registration | :host_claimed | :identity_changed}
   def register(agent_id, %{host: %{uuid: uuid}} = payload, %DateTime{} = now)
       when is_binary(uuid) and uuid != "" do
-    one_at_a_time(uuid, fn ->
+    one_agent_and_host(agent_id, uuid, fn ->
       cond do
         identity_changed?(agent_id, uuid) -> refuse_identity_change(agent_id, uuid)
         claim_conflict?(agent_id, uuid, payload) -> refuse_claim(agent_id, uuid, payload)
@@ -243,7 +243,12 @@ defmodule Svmm.Topology do
     end)
   end
 
-  def register(agent_id, %{host: nil} = payload, %DateTime{}) do
+  def register(agent_id, %{host: nil} = payload, %DateTime{}),
+    do: one_agent_at_a_time(agent_id, fn -> register_without_host(agent_id, payload) end)
+
+  def register(_agent_id, _payload, _now), do: {:error, :invalid_registration}
+
+  defp register_without_host(agent_id, payload) do
     previous = get_connection(agent_id)
 
     connection =
@@ -264,8 +269,6 @@ defmodule Svmm.Topology do
     :ok
   end
 
-  def register(_agent_id, _payload, _now), do: {:error, :invalid_registration}
-
   # What a registration that names no host cannot change: the host the connection has or was
   # refused, as what that was checked, and as what (type and user) it has it, which is what
   # `claim_conflict?/3` compares.
@@ -277,10 +280,36 @@ defmodule Svmm.Topology do
 
   defp claimed(_none), do: %{}
 
-  # Claims of one host are decided one after the other. Registrations are only handled by the
-  # primary, so a lock on this node is enough.
-  defp one_at_a_time(uuid, fun),
-    do: :global.trans({{__MODULE__, uuid}, self()}, fun, [node()])
+  @doc """
+  Runs `fun` while nobody else decides about the connection of the agent: who speaks for it, and
+  what that one says about its host. May be nested. Registrations are only handled by the primary,
+  so a lock on this node is enough.
+  """
+  @spec one_agent_at_a_time(String.t(), (-> result)) :: result when result: term()
+  def one_agent_at_a_time(agent_id, fun) do
+    # `:global` does not count: an inner lock on the same thing would release the outer one.
+    held = {__MODULE__, :agent, agent_id}
+
+    if Process.get(held) do
+      fun.()
+    else
+      locked({:agent, agent_id}, fn ->
+        Process.put(held, true)
+
+        try do
+          fun.()
+        after
+          Process.delete(held)
+        end
+      end)
+    end
+  end
+
+  # Claims of one host are decided one after the other too. Always the agent first, then the host.
+  defp one_agent_and_host(agent_id, uuid, fun),
+    do: one_agent_at_a_time(agent_id, fn -> locked({:host, uuid}, fun) end)
+
+  defp locked(what, fun), do: :global.trans({{__MODULE__, what}, self()}, fun, [node()])
 
   @doc """
   Whether the connection of `agent_id` was refused the host it claimed: that host UUID already
@@ -295,6 +324,38 @@ defmodule Svmm.Topology do
     end
   end
 
+  @doc "The UUID of the host the agent belongs to, or `nil` when it has none yet."
+  @spec bound_host(String.t()) :: String.t() | nil
+  def bound_host(agent_id) do
+    case get_connection(agent_id) do
+      %{host_uuid: uuid} -> uuid
+      nil -> nil
+    end
+  end
+
+  @doc """
+  Records that another host (`uuid`) used the id of an agent that is connected. The agent keeps its
+  host and everything else. `:known` when that was recorded already.
+  """
+  @spec note_copy(String.t(), String.t()) :: :new | :known
+  def note_copy(agent_id, uuid),
+    do: one_agent_at_a_time(agent_id, fn -> do_note_copy(agent_id, uuid) end)
+
+  defp do_note_copy(agent_id, uuid) do
+    case get_connection(agent_id) do
+      nil ->
+        :known
+
+      %{copy_seen: ^uuid} ->
+        :known
+
+      conn ->
+        :ok = EKV.put(ekv(), @connections <> agent_id, Map.put(conn, :copy_seen, uuid))
+        changed()
+        :new
+    end
+  end
+
   @doc """
   Allows a refused connection to be the connection of host `uuid` (an administrator's decision: a
   second agent on the host, or a new agent id for a host that was reinstalled). The agent's next
@@ -302,7 +363,7 @@ defmodule Svmm.Topology do
   """
   @spec bind(String.t(), String.t()) :: :ok | {:error, :not_found}
   def bind(agent_id, uuid) do
-    one_at_a_time(uuid, fn ->
+    one_agent_and_host(agent_id, uuid, fn ->
       case get_connection(agent_id) do
         nil ->
           {:error, :not_found}
@@ -314,7 +375,7 @@ defmodule Svmm.Topology do
             EKV.put(
               ekv(),
               @connections <> agent_id,
-              conn |> Map.delete(:refused_uuid) |> Map.merge(allowed)
+              conn |> Map.drop([:refused_uuid, :copy_seen]) |> Map.merge(allowed)
             )
 
           changed()
@@ -339,7 +400,9 @@ defmodule Svmm.Topology do
     previous = get_connection(agent_id)
 
     connection =
-      Map.merge(previous, %{
+      previous
+      |> Map.delete(:copy_seen)
+      |> Map.merge(%{
         refused_uuid: uuid,
         libvirt_status: :unavailable,
         libvirt_error:

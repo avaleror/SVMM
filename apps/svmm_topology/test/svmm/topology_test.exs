@@ -147,7 +147,7 @@ defmodule Svmm.TopologyTest do
       refused = Topology.get_connection("a2")
 
       task =
-        :global.trans({{Topology, "h1"}, self()}, fn ->
+        :global.trans({{Topology, {:host, "h1"}}, self()}, fn ->
           task = Task.async(fn -> Topology.bind("a2", "h1") end)
           assert Task.yield(task, 100) == nil
           EKV.put(:topology_test, "topology/connections/a2", refused)
@@ -156,6 +156,20 @@ defmodule Svmm.TopologyTest do
 
       assert :ok = Task.await(task)
       refute Topology.refused?("a2")
+    end
+
+    test "what is decided about an agent stays locked after a registration inside it" do
+      task =
+        Topology.one_agent_at_a_time("a1", fn ->
+          :ok = Topology.register("a1", registration("h1"), @now)
+          task = Task.async(fn -> Topology.note_copy("a1", "h2") end)
+          assert Task.yield(task, 100) == nil
+          task
+        end)
+
+      assert Task.await(task) == :new
+      assert catch_throw(Topology.one_agent_at_a_time("a1", fn -> throw(:x) end)) == :x
+      assert Task.await(Task.async(fn -> Topology.note_copy("a1", "h2") end)) == :known
     end
 
     test "an agent let in as a session one cannot come back as a second system one" do

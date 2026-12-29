@@ -122,11 +122,49 @@ defmodule Svmm.Agents.Ingress do
 
   defp registry_metadata(%Event{payload: payload}), do: payload
 
-  defp bound_host(agent_id) do
-    case Topology.get_connection(agent_id) do
-      %{host_uuid: uuid} -> uuid
-      _ -> nil
-    end
+  @doc """
+  Another machine, the host of the registration `payload`, connected with the id of an agent. It is
+  logged and shown to the administrators, once: the machine keeps trying. While the agent is
+  connected (`agent: :connected`) nothing of it changes. When it is `:away`, the claim waits for an
+  administrator, as after a reinstall. What the runtime layer knows of the agent stays either way.
+  """
+  @spec copy_refused(String.t(), map(), agent: :connected | :away) :: :ok
+  def copy_refused(agent_id, %{host: %{uuid: uuid}}, agent: :connected) do
+    if Topology.note_copy(agent_id, uuid) == :new, do: report_copy(agent_id, uuid)
+    :ok
+  end
+
+  def copy_refused(agent_id, %{host: %{uuid: uuid}} = payload, agent: :away) do
+    before = Topology.get_connection(agent_id)
+
+    if Topology.register(agent_id, payload, DateTime.utc_now()) == {:error, :identity_changed} and
+         before[:refused_uuid] != uuid,
+       do: report_copy(agent_id, uuid)
+
+    :ok
+  end
+
+  defp report_copy(agent_id, host) do
+    bound = Topology.bound_host(agent_id)
+
+    Logger.warning(
+      "Refused #{agent_id}: duplicate agent id or certificate, it belongs to the host #{bound} " <>
+        "and was used by the host #{host}"
+    )
+
+    Svmm.Audit.record(%{
+      actor: agent_id,
+      via: :none,
+      action: "agent.identity_changed",
+      target: host,
+      outcome: :denied,
+      detail: %{
+        agent_id: agent_id,
+        claimed_host: host,
+        bound_host: bound,
+        duplicate: "agent id or certificate"
+      }
+    })
   end
 
   defp store(%Event{kind: :heartbeat} = ev, _now) do
@@ -152,30 +190,13 @@ defmodule Svmm.Agents.Ingress do
         :ok
 
       {:error, :identity_changed} ->
-        host = get_in(ev.payload, [:host, :uuid])
-
-        Logger.warning(
-          "Refused #{ev.agent_id}: its certificate belongs to another host, it now says #{host}"
-        )
-
-        Svmm.Audit.record(%{
-          actor: ev.agent_id,
-          via: :none,
-          action: "agent.identity_changed",
-          target: host,
-          outcome: :denied,
-          detail: %{
-            agent_id: ev.agent_id,
-            claimed_host: host,
-            bound_host: bound_host(ev.agent_id)
-          }
-        })
+        report_copy(ev.agent_id, get_in(ev.payload, [:host, :uuid]))
 
       {:error, :host_claimed} ->
         host = get_in(ev.payload, [:host, :uuid])
 
         Logger.warning(
-          "Refused #{ev.agent_id}: it claims host #{host}, which belongs to another agent"
+          "Refused #{ev.agent_id}: duplicate host UUID, #{host} belongs to another agent"
         )
 
         Svmm.Audit.record(%{
@@ -184,7 +205,7 @@ defmodule Svmm.Agents.Ingress do
           action: "agent.host_claim_refused",
           target: host,
           outcome: :denied,
-          detail: %{agent_id: ev.agent_id}
+          detail: %{agent_id: ev.agent_id, duplicate: "host UUID"}
         })
 
       {:error, reason} ->

@@ -22,10 +22,28 @@ defmodule Svmm.Grpc.CommandDispatcherTest do
 
     assert_receive {:push_command, ^cmd}
 
-    assert CommandDispatcher.unregister_stream("agent-test", name) == :ok
+    assert CommandDispatcher.unregister_stream("agent-test", self(), name)
     refute CommandDispatcher.connected?("agent-test", name)
 
     assert CommandDispatcher.send_command("agent-test", cmd, name) == {:error, :not_connected}
+  end
+
+  test "a stream is only claimed when it is free or from the one named", %{name: name} do
+    [first, second] = for _ <- 1..2, do: spawn_link(fn -> Process.sleep(:infinity) end)
+
+    assert CommandDispatcher.claim_stream("a", first, nil, name) == :ok
+    assert CommandDispatcher.claim_stream("a", first, nil, name) == :ok
+
+    assert CommandDispatcher.claim_stream("a", second, nil, name) ==
+             {:error, {:held_by, first}}
+
+    refute CommandDispatcher.unregister_stream("a", second, name)
+    assert CommandDispatcher.connected?("a", name)
+
+    assert CommandDispatcher.claim_stream("a", self(), first, name) == :ok
+    assert CommandDispatcher.claim_stream("a", second, self(), name) == :ok
+    assert_receive :stream_replaced
+    assert CommandDispatcher.connected_count(name) == 1
   end
 
   test "demonitors on stream process termination", %{name: name} do

@@ -61,6 +61,23 @@ defmodule SvmmWeb.SecurityAboutLiveTest do
                Audit.list(action: "agent.")
     end
 
+    test "shows another machine with the id of a connected agent, without a way to allow it",
+         %{conn: conn} do
+      register("sec-c1", "sec-h5")
+      {:ok, view, _} = live(conn, ~p"/admin/security")
+      refute has_element?(view, "#copied-agents")
+
+      Ingress.copy_refused("sec-c1", %{host: %{uuid: "sec-h6"}}, agent: :connected)
+      view |> element("#refresh-log") |> render_click()
+      assert has_element?(view, "#copy-sec-c1", "sec-h6")
+      assert has_element?(view, "#refused-empty")
+      refute has_element?(view, "#allow-sec-c1")
+
+      register("sec-c1", "sec-h5")
+      view |> element("#refresh-log") |> render_click()
+      refute has_element?(view, "#copied-agents")
+    end
+
     test "says when an agent connects to its host as another one does, and can allow it",
          %{conn: conn} do
       register("sec-b1", "sec-h3")

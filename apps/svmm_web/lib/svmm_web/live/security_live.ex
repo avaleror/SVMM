@@ -64,10 +64,12 @@ defmodule SvmmWeb.SecurityLive do
 
   defp load(socket) do
     opts = Map.fetch!(@filters, socket.assigns.filter)
+    connections = Topology.list_connections()
 
     socket
     |> assign(:entries, Audit.list([limit: @limit] ++ opts))
-    |> assign(:refused, Enum.filter(Topology.list_connections(), &is_binary(&1[:refused_uuid])))
+    |> assign(:refused, Enum.filter(connections, &is_binary(&1[:refused_uuid])))
+    |> assign(:copies, Enum.filter(connections, &is_binary(&1[:copy_seen])))
   end
 
   defp limit, do: @limit
@@ -84,13 +86,15 @@ defmodule SvmmWeb.SecurityLive do
   # Why the agent is waiting: its certificate was seen with another host, it claims the host of
   # another agent, or it connects to its own host as another agent also does.
   defp reason(%{host_uuid: nil, refused_uuid: uuid}),
-    do: "claims the host #{uuid}, which belongs to another agent"
+    do: "duplicate host UUID: claims the host #{uuid}, which belongs to another agent"
 
   defp reason(%{host_uuid: uuid, refused_uuid: uuid} = c),
     do: "connects to its host #{uuid} as #{kind(c)}, and so does another agent"
 
   defp reason(%{host_uuid: bound, refused_uuid: uuid}),
-    do: "its certificate belongs to the host #{bound}, but it now says #{uuid}"
+    do:
+      "duplicate agent id or certificate: it belongs to the host #{bound}, " <>
+        "but was used by the host #{uuid}"
 
   defp kind(%{connection_type: :session, user: user}), do: "the session agent of #{user}"
   defp kind(_conn), do: "the system agent"
@@ -155,6 +159,26 @@ defmodule SvmmWeb.SecurityLive do
             </tbody>
           </table>
         </div>
+      </section>
+
+      <section
+        :if={@copies != []}
+        id="copied-agents"
+        class="mb-8 rounded-xl border border-error/50 p-4 text-sm"
+        aria-labelledby="copies-title"
+      >
+        <h2 id="copies-title" class="mb-2 font-semibold">Another machine used the id of an agent</h2>
+        <ul class="list-disc pl-5">
+          <li :for={c <- @copies} id={"copy-#{c.agent_id}"}>
+            <span class="font-mono text-xs">{c.agent_id}</span>
+            belongs to the host {c.host_uuid}, which is not affected. The host {c.copy_seen} connected with the same
+            agent id or certificate and was refused.
+          </li>
+        </ul>
+        <p class="mt-2 text-base-content/65">
+          If you did not copy it, replace the certificate. If the agent moved to the other host, stop it on the
+          first one: the other then appears above, to be allowed.
+        </p>
       </section>
 
       <nav class="mb-3 flex gap-2 text-sm" aria-label="Filter">
