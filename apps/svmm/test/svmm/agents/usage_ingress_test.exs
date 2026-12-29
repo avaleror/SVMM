@@ -52,5 +52,6 @@ defmodule Svmm.Agents.UsageIngressTest do
     assert VmUsage.get(agent, uuid) == nil
     Svmm.Topology.delete_vm(agent, uuid)
     EKV.delete(:svmm_cluster, "topology/connections/" <> agent)
+    EKV.delete(:svmm_cluster, "topology/hosts/" <> agent <> "-host")
   end
 end
