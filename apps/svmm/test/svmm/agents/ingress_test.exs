@@ -8,23 +8,62 @@ defmodule Svmm.Agents.IngressTest do
     PubSub.subscribe(Svmm.PubSub, "agents")
 
     event = %Event{
-      kind: :heartbeat,
+      kind: :registration,
       agent_id: "test-agent-ingress",
-      payload: %{hostname: "test-host"},
+      payload: %{connection_type: :system, user: "", agent_version: "0.2.0", host: nil},
       received_at: DateTime.utc_now()
     }
 
     assert Ingress.handle(event) == :ok
-
-    assert_receive %Event{
-      kind: :heartbeat,
-      agent_id: "test-agent-ingress",
-      payload: %{hostname: "test-host"}
-    }
+    assert_receive %Event{kind: :registration, agent_id: "test-agent-ingress"}
 
     agent = Registry.get_agent("test-agent-ingress")
     assert agent != nil
     assert agent.status == :online
+  end
+
+  test "routine events go to the topic of their agent only" do
+    PubSub.subscribe(Svmm.PubSub, "agents")
+    PubSub.subscribe(Svmm.PubSub, Ingress.agent_topic("routine-agent"))
+    PubSub.subscribe(Svmm.PubSub, Ingress.agent_topic("other-agent"))
+
+    payloads = %{
+      heartbeat: %{agent_version: "0.2.0"},
+      vm_usage: %{samples: []},
+      vm_addresses: %{vms: []},
+      host_resources: %{networks: [], pools: []}
+    }
+
+    for kind <- Ingress.routine_kinds() do
+      :ok =
+        Ingress.handle(%Event{
+          kind: kind,
+          agent_id: "routine-agent",
+          payload: Map.fetch!(payloads, kind),
+          received_at: DateTime.utc_now()
+        })
+
+      assert_receive %Event{kind: ^kind, agent_id: "routine-agent"}
+    end
+
+    # Not to everybody, and not to the topic of another agent.
+    refute_receive %Event{}, 50
+  end
+
+  test "the other events go to the topic of their agent and to everybody" do
+    PubSub.subscribe(Svmm.PubSub, "agents")
+    PubSub.subscribe(Svmm.PubSub, Ingress.agent_topic("goodbye-agent"))
+
+    :ok =
+      Ingress.handle(%Event{
+        kind: :goodbye,
+        agent_id: "goodbye-agent",
+        payload: %{reason: :reboot, message: "", expected_seconds: 0},
+        received_at: DateTime.utc_now()
+      })
+
+    assert_receive %Event{kind: :goodbye}
+    assert_receive %Event{kind: :goodbye}
   end
 
   describe "inventory ingestion" do

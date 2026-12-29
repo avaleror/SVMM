@@ -98,6 +98,14 @@ defmodule Svmm.FencingTest do
       assert Fencing.get(host) == nil
     end
 
+    test "an address of an older release that is not valid is reported", %{host: host} do
+      {:ok, _} = Fencing.put(host, attrs())
+      entry = EKV.get(@ekv, "fencing/" <> host)
+      :ok = EKV.put(@ekv, "fencing/" <> host, %{entry | address: "bmc:1:2"})
+      assert {:error, :address_invalid = reason} = Fencing.power(host, :off)
+      assert Fencing.describe(reason) =~ "enter it again"
+    end
+
     test "delete forgets them", %{host: host} do
       {:ok, _} = Fencing.put(host, attrs())
       assert :ok = Fencing.delete(host)
@@ -145,6 +153,116 @@ defmodule Svmm.FencingTest do
       assert Fencing.status(host) == {:ok, :on}
     end
 
+    defp systems(ids),
+      do: %{"Members" => Enum.map(ids, &%{"@odata.id" => "/redfish/v1/Systems/" <> &1})}
+
+    defp stub_systems(body) do
+      stub(fn
+        %{url: %{path: "/redfish/v1/Systems"}} -> json(200, body)
+        %{method: :get} -> json(200, %{"PowerState" => "On"})
+        %{method: :post} -> json(204, "")
+      end)
+    end
+
+    test "with several systems and none chosen, nothing is powered", %{host: host} do
+      stub_systems(systems(["Blade1", "Blade2"]))
+      {:ok, _} = Fencing.put(host, attrs())
+
+      assert Fencing.power(host, :off) == {:error, {:several_systems, ["Blade1", "Blade2"]}}
+      assert {:error, {:several_systems, _} = reason} = Fencing.status(host)
+      assert Fencing.describe(reason) =~ "Blade1, Blade2"
+      refute_received {:req, :post, _, _}
+    end
+
+    test "one system in the first page of a longer list is not enough", %{host: host} do
+      stub_systems(
+        Map.put(systems(["Blade1"]), "Members@odata.nextLink", "/redfish/v1/Systems?$skip=1")
+      )
+
+      {:ok, _} = Fencing.put(host, attrs())
+      assert {:error, {:several_systems, ["Blade1"]}} = Fencing.power(host, :off)
+      refute_received {:req, :post, _, _}
+    end
+
+    test "a system the controller lists without a path still counts", %{host: host} do
+      stub_systems(%{"Members" => [%{"@odata.id" => "/redfish/v1/Systems/Blade1"}, %{}]})
+      {:ok, _} = Fencing.put(host, attrs())
+      assert {:error, {:several_systems, ["Blade1"]}} = Fencing.power(host, :off)
+      refute_received {:req, :post, _, _}
+    end
+
+    test "the chosen system is the one powered", %{host: host} do
+      stub_systems(systems(["Blade1", "Blade2"]))
+      {:ok, settings} = Fencing.put(host, attrs(%{"system" => " Blade2 "}))
+      assert settings.system == "Blade2"
+
+      assert Fencing.status(host) == {:ok, :on}
+      assert {:ok, _} = Fencing.power(host, :off)
+      path = "/redfish/v1/Systems/Blade2/Actions/ComputerSystem.Reset"
+      assert_received {:req, :post, ^path, _}
+    end
+
+    test "a chosen system the controller does not have is refused", %{host: host} do
+      # Also when there is only one: the address may now be another machine.
+      stub_systems(systems(["Blade1"]))
+      {:ok, _} = Fencing.put(host, attrs(%{"system" => "Blade2"}))
+
+      assert {:error, {:unknown_system, "Blade2", ["Blade1"]} = reason} =
+               Fencing.power(host, :off)
+
+      assert Fencing.describe(reason) =~ "no system Blade2"
+      refute_received {:req, :post, _, _}
+    end
+
+    test "settings saved before there was a system still work", %{host: host} do
+      stub_systems(systems(["1"]))
+      {:ok, _} = Fencing.put(host, attrs())
+      old = @ekv |> EKV.get("fencing/" <> host) |> Map.delete(:system)
+      :ok = EKV.put(@ekv, "fencing/" <> host, old)
+
+      assert Fencing.get(host).system == ""
+      assert Fencing.power(host, :on) == :ok
+    end
+
+    test "a client that does not send the system does not clear it", %{host: host} do
+      {:ok, _} = Fencing.put(host, attrs(%{"system" => "Blade2"}))
+      assert {:ok, %{system: "Blade2"}} = Fencing.put(host, attrs())
+      assert {:ok, %{system: ""}} = Fencing.put(host, attrs(%{"system" => ""}))
+
+      # Another controller: the old id says nothing there.
+      {:ok, _} = Fencing.put(host, attrs(%{"system" => "Blade2"}))
+      assert {:ok, %{system: ""}} = Fencing.put(host, attrs(%{"address" => "other.example"}))
+    end
+
+    test "a path that ends in a slash works", %{host: host} do
+      stub_systems(systems(["1/"]))
+      {:ok, _} = Fencing.put(host, attrs(%{"system" => "1"}))
+      assert Fencing.power(host, :on) == :ok
+      assert_received {:req, :post, "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset", _}
+    end
+
+    test "a system is not kept for ipmi, and has a limit", %{host: host} do
+      ipmi = attrs(%{"kind" => "ipmi", "address" => "10.0.0.9", "system" => "1"})
+      assert {:ok, %{system: ""}} = Fencing.put(host, ipmi)
+
+      long = attrs(%{"system" => String.duplicate("a", 256)})
+      assert {:error, %{system: _}} = Fencing.put(host, long)
+      assert {:error, %{system: _}} = Fencing.put(host, attrs(%{"system" => 1}))
+    end
+
+    test "a name that starts with http is not a URL", %{host: host} do
+      test_pid = self()
+
+      stub(fn request ->
+        send(test_pid, {:url, URI.to_string(%{request.url | path: nil})})
+        json(401, %{})
+      end)
+
+      {:ok, _} = Fencing.put(host, attrs(%{"address" => "httpbox:8443"}))
+      assert Fencing.status(host) == {:error, :unauthorized}
+      assert_received {:url, "https://httpbox:8443"}
+    end
+
     test "sends the reset type for each action", %{host: host} do
       stub(fn
         %{method: :get} -> json(200, %{"Members" => [%{"@odata.id" => "/redfish/v1/Systems/1"}]})
@@ -159,13 +277,115 @@ defmodule Svmm.FencingTest do
             reset: "ForceRestart",
             cycle: "PowerCycle"
           ] do
-        assert Fencing.power(host, action) == :ok
+        refute match?({:error, _}, Fencing.power(host, action))
 
         assert_received {:req, :post, "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset", body}
         assert IO.iodata_to_binary(body) =~ type
       end
 
       assert Fencing.power(host, :explode) == {:error, :invalid_action}
+    end
+
+    # A controller of one system: `answers` are what it says after the power off, the last one
+    # again and again.
+    defp stub_off(answers) do
+      {:ok, agent} = Agent.start_link(fn -> answers end)
+
+      stub(fn
+        %{url: %{path: "/redfish/v1/Systems"}} ->
+          json(200, systems(["1"]))
+
+        %{method: :post} ->
+          json(204, "")
+
+        %{method: :get} ->
+          Agent.get_and_update(agent, fn
+            [last] -> {last, [last]}
+            [next | rest] -> {next, rest}
+          end)
+      end)
+    end
+
+    defp state(state), do: json(200, %{"PowerState" => state})
+
+    test "off waits until the host is off", %{host: host} do
+      {:ok, _} = Fencing.put(host, attrs())
+      stub_off([state("On"), json(503, %{}), state("PoweringOff"), state("Off")])
+
+      assert Fencing.power(host, :off) == {:ok, :confirmed}
+      # The power off is sent once.
+      assert_received {:req, :post, _, _}
+      refute_received {:req, :post, _, _}
+    end
+
+    test "off says so when the host is not seen off", %{host: host} do
+      {:ok, _} = Fencing.put(host, attrs())
+
+      stub_off([state("On")])
+      assert {:ok, {:unconfirmed, {:ok, :on}} = result} = Fencing.power(host, :off)
+      assert Fencing.describe(result) =~ "last state: on"
+
+      stub_off([state(%{"odd" => true})])
+      assert {:ok, {:unconfirmed, {:error, {:unexpected, _}}}} = Fencing.power(host, :off)
+
+      stub_off([json(503, %{})])
+      assert {:ok, {:unconfirmed, {:error, {:http, 503}}} = result} = Fencing.power(host, :off)
+      assert Fencing.describe(result) =~ "HTTP 503"
+    end
+
+    test "a controller that hangs after the power off does not hold the caller", %{host: host} do
+      {:ok, _} = Fencing.put(host, attrs())
+
+      stub(fn
+        %{method: :post} ->
+          Application.put_env(:svmm, :fencing_test_handler, fn _ -> Process.sleep(:infinity) end)
+          json(204, "")
+
+        _ ->
+          json(200, systems(["1"]))
+      end)
+
+      {micros, result} = :timer.tc(fn -> Fencing.power(host, :off) end)
+      assert {:ok, {:unconfirmed, {:error, {:unreachable, _}}}} = result
+      assert micros < 5_000_000
+    end
+
+    test "another system that is off does not confirm the power off", %{host: host} do
+      {:ok, _} = Fencing.put(host, attrs())
+
+      # After the power off the controller lists another system, and the first one still runs.
+      {:ok, listed} = Agent.start_link(fn -> "1" end)
+
+      stub(fn
+        %{method: :post} ->
+          Agent.update(listed, fn _ -> "2" end)
+          json(204, "")
+
+        %{url: %{path: "/redfish/v1/Systems"}} ->
+          json(200, systems([Agent.get(listed, & &1)]))
+
+        %{url: %{path: "/redfish/v1/Systems/1"}} ->
+          state("On")
+
+        %{url: %{path: "/redfish/v1/Systems/2"}} ->
+          state("Off")
+      end)
+
+      assert Fencing.power(host, :off) == {:ok, {:unconfirmed, {:ok, :on}}}
+      assert_received {:req, :post, "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset", _}
+      refute_received {:req, :get, "/redfish/v1/Systems/2", _}
+    end
+
+    test "a refused power off is an error, and nothing is awaited", %{host: host} do
+      {:ok, _} = Fencing.put(host, attrs())
+
+      stub(fn
+        %{method: :post} -> json(400, %{})
+        _ -> json(200, systems(["1"]))
+      end)
+
+      assert Fencing.power(host, :off) == {:error, {:http, 400}}
+      refute_received {:req, :get, "/redfish/v1/Systems/1", _}
     end
 
     test "errors are told apart", %{host: host} do
@@ -224,6 +444,22 @@ defmodule Svmm.FencingTest do
       refute Enum.any?(args, &(&1 =~ "hunter2"))
     end
 
+    test "the port is an option of ipmitool, not part of the host", %{host: host} do
+      runner(fn _ -> {"Chassis Power is on\n", 0} end)
+
+      for {address, target} <- [
+            {"10.0.0.9:6230", ~w(-H 10.0.0.9 -p 6230)},
+            {"httpbox:623", ~w(-H httpbox -p 623)},
+            {"[2001:db8::1]:623", ~w(-H 2001:db8::1 -p 623)},
+            {"2001:db8::1", ~w(-H 2001:db8::1)}
+          ] do
+        {:ok, _} = Fencing.put(host, attrs(%{"kind" => "ipmi", "address" => address}))
+        assert Fencing.status(host) == {:ok, :on}
+        assert_received {:ipmi, _, args, _}
+        assert args == ~w(-I lanplus) ++ target ++ ~w(-U root -E chassis power status)
+      end
+    end
+
     test "power sends the subcommand, and a failure is an error", %{host: host} do
       runner(fn args ->
         if List.last(args) == "cycle", do: {"Error: no\n", 1}, else: {"ok", 0}
@@ -236,6 +472,24 @@ defmodule Svmm.FencingTest do
       assert List.last(args) == "on"
 
       assert Fencing.power(host, :cycle) == {:error, {:ipmitool, "Error: no"}}
+    end
+
+    test "off waits until the host is off", %{host: host} do
+      {:ok, agent} = Agent.start_link(fn -> ["on", "off"] end)
+
+      runner(fn args ->
+        case List.last(args) do
+          "status" ->
+            state = Agent.get_and_update(agent, fn [s | rest] -> {s, rest ++ [s]} end)
+            {"Chassis Power is #{state}\n", 0}
+
+          "off" ->
+            {"Chassis Power Control: Down/Off\n", 0}
+        end
+      end)
+
+      {:ok, _} = Fencing.put(host, attrs(%{"kind" => "ipmi", "address" => "10.0.0.9"}))
+      assert Fencing.power(host, :off) == {:ok, :confirmed}
     end
 
     test "without ipmitool it says so", %{host: host} do

@@ -3,7 +3,7 @@ defmodule Svmm.Agents.Ingress do
   Single entry point for all inbound agent events regardless of wire protocol.
 
   For each event it updates the two state layers and then broadcasts the event on
-  the `"agents"` topic:
+  the `"agents"` topic (the routine kinds, see `routine_kinds/0`, only on the topic of their agent, `agent_topic/1`):
 
     * **runtime** (in memory): `Svmm.Agents.Registry` (`last_seen`, liveness) and
       `Svmm.Agents.VmStates` (VM power state) and `Svmm.Agents.VmUsage` (CPU and memory use);
@@ -81,8 +81,25 @@ defmodule Svmm.Agents.Ingress do
 
   defp refused_claim?(_event), do: false
 
+  # Every agent sends these all the time and they change nothing a list shows, so they are not
+  # sent to everybody: a page that is about one agent subscribes to `agent_topic/1`.
+  @routine [:heartbeat, :vm_usage, :vm_addresses, :host_resources]
+
+  @doc "The event kinds every agent sends all the time (broadcast on `agent_topic/1` only)."
+  @spec routine_kinds() :: [atom()]
+  def routine_kinds, do: @routine
+
+  @doc "The PubSub topic of one agent: all its events, routine ones included."
+  @spec agent_topic(String.t()) :: String.t()
+  def agent_topic(agent_id), do: "agent:" <> agent_id
+
   defp broadcast(%Event{kind: :command_progress}), do: :ok
-  defp broadcast(ev), do: Phoenix.PubSub.broadcast(Svmm.PubSub, "agents", ev)
+
+  defp broadcast(%Event{kind: kind, agent_id: agent_id} = ev) do
+    Phoenix.PubSub.broadcast(Svmm.PubSub, agent_topic(agent_id), ev)
+    if kind not in @routine, do: Phoenix.PubSub.broadcast(Svmm.PubSub, "agents", ev)
+    :ok
+  end
 
   # Large payloads (XML, hardware) belong in the topology, not in the in-memory registry.
   defp registry_metadata(%Event{kind: kind})

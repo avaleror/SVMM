@@ -41,21 +41,31 @@ defmodule SvmmWeb.HostLive.Index do
 
   defp load(socket) do
     now = DateTime.utc_now()
-    principal = socket.assigns.principal
-    all = Inventory.list_hosts(now) |> SvmmWeb.Scope.hosts(principal)
+    scope = socket.assigns.current_scope
+    all = Inventory.list_hosts(now) |> SvmmWeb.Scope.hosts(scope)
 
-    hosts = Query.hosts(all, socket.assigns.filters)
+    hosts = all |> Query.hosts(socket.assigns.filters) |> Enum.map(&with_ago(&1, now))
 
     socket
     |> assign(:now, now)
-    |> assign(:clusters, Inventory.list_clusters() |> SvmmWeb.Scope.clusters(principal))
+    |> assign(:clusters, Inventory.list_clusters() |> SvmmWeb.Scope.clusters(scope))
     |> assign(:total, length(all))
     |> assign(
       :hostless,
-      Inventory.list_connections([host: :none], now) |> SvmmWeb.Scope.connections(principal, all)
+      Inventory.list_connections([host: :none], now) |> SvmmWeb.Scope.connections(scope, all)
     )
     |> assign(:shown, length(hosts))
-    |> stream(:hosts, hosts, reset: true)
+    |> SvmmWeb.StreamSync.sync(:hosts, hosts, &"host-#{&1.uuid}")
+  end
+
+  # A streamed row is drawn once and not again when `@now` changes, so what depends on the time
+  # is part of the row: the row is sent again only when its text changes.
+  defp with_ago(host, now) do
+    host
+    |> Map.put(:seen_ago, Format.ago(host.last_seen, now))
+    |> Map.update!(:connections, fn conns ->
+      Enum.map(conns, &Map.put(&1, :seen_ago, Format.ago(&1.last_seen, now)))
+    end)
   end
 
   @impl true
@@ -177,10 +187,7 @@ defmodule SvmmWeb.HostLive.Index do
                       <span class="text-base-content/65">
                         {conn.connection_type}{if conn.user not in [nil, ""], do: " (#{conn.user})"} · agent {Format.agent_version_note(
                           conn.agent_version
-                        )} · libvirt {conn.libvirt_status} · seen {Format.ago(
-                          conn.last_seen,
-                          @now
-                        )}
+                        )} · libvirt {conn.libvirt_status} · seen {conn.seen_ago}
                       </span>
                       <.alive_badge alive={conn.alive?} goodbye={conn.goodbye} />
                     </li>
@@ -188,7 +195,7 @@ defmodule SvmmWeb.HostLive.Index do
                 </details>
               </td>
               <td class="px-4 py-2"><.alive_badge alive={host.alive?} goodbye={host.goodbye} /></td>
-              <td class="px-4 py-2 text-base-content/70">{Format.ago(host.last_seen, @now)}</td>
+              <td class="px-4 py-2 text-base-content/70">{host.seen_ago}</td>
               <td class="px-4 py-2 text-right tabular-nums">{host.cpu_count}</td>
               <td class="px-4 py-2 text-right tabular-nums">{Format.bytes(host.memory_bytes)}</td>
               <td class="px-4 py-2 text-right tabular-nums">{host.vm_count}</td>

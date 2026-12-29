@@ -330,6 +330,75 @@ defmodule Svmm.InventoryTest do
       assert VmStates.get(a, "v2") == :unknown
     end
 
+    test "a cluster without the vhostmd requirement takes a host without vhostmd; turning it on needs it everywhere",
+         %{system: a} = ctx do
+      broken = %{installed: false, active: false, virtio_transport: false}
+      ready = %{installed: true, active: true, virtio_transport: true}
+
+      register_with_vhostmd = fn agent, host, vhostmd ->
+        ingest(:registration, agent, %{
+          connection_type: :system,
+          user: "",
+          agent_version: "0.2.0",
+          host: %{
+            uuid: host,
+            hostname: "kvm-" <> host,
+            os: %{},
+            cpu_model: "EPYC",
+            cpu_count: 4,
+            capabilities: %{hypervisor_type: "QEMU", vhostmd: vhostmd}
+          }
+        })
+      end
+
+      register_with_vhostmd.(a, ctx.host, broken)
+
+      # Required by default: refused. Not required: accepted.
+      {:ok, strict} = Inventory.create_cluster("Strict")
+      assert strict.require_vhostmd
+
+      assert {:error, {:incompatible, [%{kind: :host_requirement}]}} =
+               Inventory.assign_host(ctx.host, strict.id)
+
+      {:ok, relaxed} = Inventory.create_cluster("Relaxed", require_vhostmd: false)
+      refute Inventory.require_vhostmd?(relaxed)
+      assert :ok = Inventory.assign_host(ctx.host, relaxed.id)
+
+      assert [] =
+               Svmm.ClusterCheck.for_cluster(relaxed.id, @now)
+               |> Enum.filter(&(&1.kind == :host_requirement))
+
+      # Turning it on while a host lacks it: refused, nothing changes, the host is named.
+      assert {:error, {:requirement, [%{hosts: [host_uuid], message: msg}]}} =
+               Inventory.set_cluster_vhostmd(relaxed.id, true)
+
+      assert host_uuid == ctx.host
+      assert msg =~ "not installed"
+      refute Inventory.require_vhostmd?(Inventory.get_cluster(relaxed.id))
+
+      # Once the host has it, on is allowed, and then the cluster check holds it to it again.
+      register_with_vhostmd.(a, ctx.host, ready)
+      assert {:ok, %{require_vhostmd: true}} = Inventory.set_cluster_vhostmd(relaxed.id, true)
+      register_with_vhostmd.(a, ctx.host, broken)
+
+      assert [%{severity: :error}] =
+               Svmm.ClusterCheck.for_cluster(relaxed.id, @now)
+               |> Enum.filter(&(&1.kind == :host_requirement))
+
+      # Off is always allowed.
+      assert {:ok, %{require_vhostmd: false}} = Inventory.set_cluster_vhostmd(relaxed.id, false)
+      assert {:error, :not_found} = Inventory.set_cluster_vhostmd("nope", true)
+    end
+
+    test "a cluster stored before the setting existed requires vhostmd" do
+      {:ok, c} = Inventory.create_cluster("Old")
+      old = c |> Map.delete(:require_vhostmd)
+      :ok = EKV.put(:svmm_cluster, "topology/clusters/" <> c.id, old)
+
+      assert Inventory.require_vhostmd?(Inventory.get_cluster(c.id))
+      assert {:ok, %{require_vhostmd: false}} = Inventory.set_cluster_vhostmd(c.id, false)
+    end
+
     test "a host only joins a cluster it is alike, and may always leave", %{system: a} = ctx do
       b = "svma-sys-b-" <> ctx.host
       host_b = "host-b-" <> ctx.host

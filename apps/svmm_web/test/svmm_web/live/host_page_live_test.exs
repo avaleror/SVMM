@@ -724,6 +724,82 @@ defmodule SvmmWeb.HostPageLiveTest do
       assert Svmm.Fencing.get(ctx.host) == nil
     end
 
+    test "the audit trail says which host", %{conn: conn} = ctx do
+      setup_host(ctx, :running)
+      {:ok, view, _} = live(conn, ~p"/hosts/#{ctx.host}")
+
+      view
+      |> form("#fencing-form", %{
+        "fencing" => %{
+          "kind" => "redfish",
+          "address" => "bmc.example",
+          "system" => "1",
+          "username" => "bmc-user",
+          "password" => "s3cret"
+        }
+      })
+      |> render_submit()
+
+      view |> element("#fencing-on") |> render_click()
+      render_async(view)
+
+      entries =
+        for %{target: target} = e <- Svmm.Audit.list(action: "ui.host.show."),
+            target == ctx.host,
+            do: {e.action, e.detail}
+
+      assert {"ui.host.show.fencing_power", %{"action" => "on"}} in entries
+
+      assert {"ui.host.show.fencing_save",
+              %{
+                "kind" => "redfish",
+                "address" => "bmc.example",
+                "system" => "1",
+                "username" => "bmc-user"
+              }} in entries
+    end
+
+    test "a controller with several systems needs the one of this host", %{conn: conn} = ctx do
+      SvmmWeb.FencingStub.install("On", ["Blade1", "Blade2"])
+      setup_host(ctx, :running)
+      {:ok, view, _} = live(conn, ~p"/hosts/#{ctx.host}")
+
+      save = fn system ->
+        view
+        |> form("#fencing-form", %{
+          "fencing" => %{
+            "kind" => "redfish",
+            "address" => "chassis.example",
+            "system" => system,
+            "username" => "root",
+            "password" => "s3cret"
+          }
+        })
+        |> render_submit()
+      end
+
+      save.("")
+      view |> element("#fencing-off") |> render_click()
+      render_async(view)
+      assert has_element?(view, "#fencing-result", "several systems (Blade1, Blade2)")
+      refute_received {:redfish_reset, _}
+
+      save.("Blade2")
+      assert has_element?(view, "#fencing-system[value=Blade2]")
+      view |> element("#fencing-off") |> render_click()
+      assert has_element?(view, "#fencing-result", "checking that the host is off")
+      render_async(view, 5_000)
+      assert_receive {:redfish_reset, "ForceOff"}
+      assert_receive {:redfish_system, "Blade2"}
+      # This controller goes on saying that the host is on.
+      assert has_element?(view, "#fencing-result.text-error", "do not start its VMs elsewhere")
+
+      SvmmWeb.FencingStub.install("Off", ["Blade1", "Blade2"])
+      view |> element("#fencing-off") |> render_click()
+      render_async(view, 5_000)
+      assert has_element?(view, "#fencing-result", "The host is off")
+    end
+
     test "invalid settings show their errors and save nothing", %{conn: conn} = ctx do
       setup_host(ctx, :running)
       {:ok, view, _} = live(conn, ~p"/hosts/#{ctx.host}")

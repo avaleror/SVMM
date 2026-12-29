@@ -209,6 +209,42 @@ defmodule Svmm.ClusterCompatTest do
       assert :ok = ClusterCompat.join(host("c", %{vhostmd: @vhostmd_ok}), [host("a")])
     end
 
+    test "where it is not required, hosts without it are only a warning once a host has it running" do
+      none = %{@vhostmd_ok | installed: false}
+      hosts = [host("a", %{vhostmd: @vhostmd_ok}), host("b", %{vhostmd: none}), host("c")]
+
+      findings = ClusterCompat.check(hosts, require_vhostmd: false)
+      assert [%{severity: :warning, subject: subject}] = findings
+      assert subject =~ "vhostmd"
+      refute Enum.any?(findings, &(&1.severity == :error))
+
+      # Nobody has it: nothing to flag. Everybody has it: nothing either.
+      assert ClusterCompat.check([host("b", %{vhostmd: none}), host("d", %{vhostmd: none})],
+               require_vhostmd: false
+             ) == []
+
+      assert ClusterCompat.check(
+               [host("a", %{vhostmd: @vhostmd_ok}), host("e", %{vhostmd: @vhostmd_ok})],
+               require_vhostmd: false
+             ) == []
+    end
+
+    test "a cluster that does not require vhostmd accepts hosts without it" do
+      broken = %{@vhostmd_ok | installed: false}
+      hosts = [host("a", %{vhostmd: broken}), host("b", %{vhostmd: broken})]
+
+      assert ClusterCompat.check(hosts, require_vhostmd: false) == []
+      assert ClusterCompat.requirement_findings(hosts, require_vhostmd: false) == []
+      assert :ok = ClusterCompat.join(host("c", %{vhostmd: broken}), [], require_vhostmd: false)
+
+      # The same hosts are errors where it is required, which is the default.
+      assert [%{kind: :host_requirement}, %{kind: :host_requirement}] =
+               ClusterCompat.requirement_findings(hosts)
+
+      assert {:error, [%{kind: :host_requirement}]} =
+               ClusterCompat.join(host("c", %{vhostmd: broken}), [], require_vhostmd: true)
+    end
+
     test "a host that did not report vhostmd does not stop one that did from joining" do
       assert :ok =
                ClusterCompat.join(host("c", %{vhostmd: @vhostmd_ok}), [host("a", %{vhostmd: nil})])

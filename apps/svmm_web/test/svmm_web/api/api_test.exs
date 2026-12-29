@@ -1646,23 +1646,36 @@ defmodule SvmmWeb.APITest do
           call(conn, :put, base, secret, %{
             "kind" => "redfish",
             "address" => "bmc.example",
+            "system" => "1",
             "username" => "root",
             "password" => "s3cret"
           }),
           200
         )
 
-      assert %{"kind" => "redfish", "password_set" => true} = body["fencing"]
+      assert %{"kind" => "redfish", "system" => "1", "password_set" => true} = body["fencing"]
       refute inspect(body) =~ "s3cret"
       refute inspect(json_response(call(conn, :get, base, secret), 200)) =~ "s3cret"
 
       assert json_response(call(conn, :get, base <> "/power", secret), 200) == %{"power" => "on"}
 
-      assert json_response(call(conn, :post, base <> "/power", secret, %{"action" => "off"}), 200)[
-               "power"
-             ]["accepted"]
+      # This controller goes on saying that the host is on.
+      power = fn action ->
+        json_response(call(conn, :post, base <> "/power", secret, %{"action" => action}), 200)
+      end
 
+      assert %{"accepted" => true, "confirmed" => false, "message" => message} =
+               power.("off")["power"]
+
+      assert message =~ "last state: on"
       assert_receive {:redfish_reset, "ForceOff"}
+
+      SvmmWeb.FencingStub.install("Off")
+
+      assert power.("off")["power"] ==
+               %{"action" => "off", "accepted" => true, "confirmed" => true}
+
+      assert power.("on")["power"] == %{"action" => "on", "accepted" => true}
 
       assert call(conn, :post, base <> "/power", secret, %{"action" => "explode"}).status == 422
 
@@ -1670,7 +1683,8 @@ defmodule SvmmWeb.APITest do
 
       # The audit trail names what was done, never the password.
       entries = json_response(call(conn, :get, "/api/v1/audit", secret), 200)["entries"]
-      assert Enum.any?(entries, &(&1["action"] == "fencing.off"))
+      seen = for %{"action" => "fencing.off", "detail" => d} <- entries, do: d["confirmed"]
+      assert true in seen and false in seen
       refute inspect(entries) =~ "s3cret"
 
       assert call(conn, :delete, base, secret).status == 204

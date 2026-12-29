@@ -29,7 +29,7 @@ defmodule SvmmWeb.StorageLive.Index do
   end
 
   defp load(socket) do
-    principal = socket.assigns.principal
+    principal = SvmmWeb.Scope.view_principal(socket.assigns.current_scope)
 
     %{shared_pools: shared, local_pools: local} =
       StorageVisibility.summary(principal, DateTime.utc_now())

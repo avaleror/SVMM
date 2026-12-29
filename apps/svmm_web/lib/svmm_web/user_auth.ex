@@ -7,13 +7,18 @@ defmodule SvmmWeb.UserAuth do
   loses access immediately.
 
   The `:authorize` hook enforces the roles (see `SvmmWeb.Permissions`): it assigns the
-  `:principal`, refuses a page the role may not open, refuses an event the role may not send,
+  `:principal` and `:current_scope` (the principal and the cluster picked in the header), refuses a page the role may not open, refuses an event the role may not send,
   and records the changing events in the audit trail.
   """
   import Plug.Conn
   import Phoenix.Controller, only: [redirect: 2, put_flash: 3]
 
   @session_key "username"
+  @cluster_key "cluster"
+
+  @doc "The session key that holds the cluster the user picked in the header."
+  @spec cluster_key() :: String.t()
+  def cluster_key, do: @cluster_key
 
   @doc "Plug: assigns `:current_user` (or nil) from the session."
   @spec fetch_current_user(Plug.Conn.t(), keyword()) :: Plug.Conn.t()
@@ -86,14 +91,16 @@ defmodule SvmmWeb.UserAuth do
 
   # The `:authorize` hook: assigns `:principal`, sends a user to `/vms` when their role may not
   # open the page, and checks (and audits) every event the page receives.
-  def on_mount(:authorize, _params, _session, socket) do
-    principal = Svmm.Auth.Policy.principal(socket.assigns.current_user)
+  def on_mount(:authorize, _params, session, socket) do
+    scope = SvmmWeb.Scope.new(socket.assigns.current_user, session[@cluster_key])
+    principal = scope.principal
     view = socket.view
 
     if SvmmWeb.Permissions.page_allowed?(principal, view) do
       {:cont,
        socket
        |> Phoenix.Component.assign(:principal, principal)
+       |> Phoenix.Component.assign(:current_scope, scope)
        |> Phoenix.LiveView.attach_hook(:authorize, :handle_event, &authorize_event/3)}
     else
       # The overview is the landing page: a viewer just goes on to the VMs.
@@ -112,24 +119,36 @@ defmodule SvmmWeb.UserAuth do
 
     if SvmmWeb.Permissions.event_allowed?(principal, view, event, params) do
       if SvmmWeb.Permissions.audited?(view, event),
-        do: audit_event(principal, view, event, params, :ok)
+        do: audit_event(socket, event, params, :ok)
 
       {:cont, socket}
     else
-      audit_event(principal, view, event, params, :denied)
+      audit_event(socket, event, params, :denied)
 
       {:halt, Phoenix.LiveView.put_flash(socket, :error, "Your role does not allow that action.")}
     end
   end
 
-  defp audit_event(principal, view, event, params, outcome) do
+  # Without a name in the event, or with a blank one, the target is what the page is about:
+  # the host or the VM.
+  defp audit_event(socket, event, params, outcome) do
     detail = SvmmWeb.Permissions.safe_detail(params)
 
     Svmm.Audit.record(%{
-      actor: principal.username,
+      actor: socket.assigns.principal.username,
       via: :session,
-      action: SvmmWeb.Permissions.action(view, event),
-      target: detail["uuid"] || detail["name"] || detail["username"] || detail["pool"],
+      action: SvmmWeb.Permissions.action(socket.view, event),
+      target:
+        Enum.find(
+          [
+            detail["uuid"],
+            detail["name"],
+            detail["pool"],
+            socket.assigns[:uuid],
+            detail["username"]
+          ],
+          &(is_binary(&1) and String.trim(&1) != "")
+        ),
       outcome: outcome,
       detail: detail
     })

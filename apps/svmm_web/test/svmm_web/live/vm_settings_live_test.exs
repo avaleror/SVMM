@@ -134,6 +134,17 @@ defmodule SvmmWeb.VmSettingsLiveTest do
     refute has_element?(view, "#snapshots-empty")
   end
 
+  test "a snapshot without a name is audited with its VM", %{conn: conn} = ctx do
+    vm(ctx)
+    {:ok, view, _} = live(conn, ~p"/vms/#{ctx.agent}/#{ctx.uuid}?tab=snapshots")
+
+    for name <- ["", " "],
+        do: view |> form("#snapshot-form", %{"snapshot" => %{"name" => name}}) |> render_submit()
+
+    entries = Svmm.Audit.list(action: "ui.vm.show.snapshot_create")
+    assert Enum.count(entries, &(&1.target == ctx.uuid)) == 2
+  end
+
   describe "navigation" do
     test "the page opens on the summary; each section is its own page", %{conn: conn} = ctx do
       vm(ctx)

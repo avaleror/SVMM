@@ -18,8 +18,8 @@ defmodule SvmmWeb.OverviewLive do
 
   defp load(socket) do
     now = DateTime.utc_now()
-    principal = socket.assigns.principal
-    %{hosts: hosts, connections: connections, counts: counts} = Scope.snapshot(principal, now)
+    scope = socket.assigns.current_scope
+    %{hosts: hosts, connections: connections, counts: counts} = Scope.snapshot(scope, now)
 
     socket
     |> assign(:now, now)

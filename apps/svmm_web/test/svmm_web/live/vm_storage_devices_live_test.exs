@@ -68,7 +68,7 @@ defmodule SvmmWeb.VmStorageDevicesLiveTest do
       xml: xml
     })
 
-    {:ok, agent: agent, uuid: uuid}
+    {:ok, agent: agent, uuid: uuid, xml: xml}
   end
 
   defp send_event(agent, kind, payload) do
@@ -91,6 +91,23 @@ defmodule SvmmWeb.VmStorageDevicesLiveTest do
     assert has_element?(view, "#vm-shares-data", "read-only")
     assert has_element?(view, "#vm-disk-rows-vda-detach")
     assert has_element?(view, "#vm-disk-add-form")
+  end
+
+  test "detaching a disk of a running VM says to unmount it first", %{conn: conn} = ctx do
+    hint = "#vm-disk-rows-vda-detach[data-confirm*='Unmount it in the guest first']"
+    refute conn |> open(ctx) |> has_element?(hint)
+
+    send_event(ctx.agent, :vm, %{
+      change: :updated,
+      uuid: ctx.uuid,
+      name: "vm-dev",
+      state: :running,
+      vcpus: 1,
+      memory_bytes: 1024,
+      xml: ctx.xml
+    })
+
+    assert conn |> open(ctx) |> has_element?(hint)
   end
 
   test "the disk forms send what the operator described", %{conn: conn} = ctx do

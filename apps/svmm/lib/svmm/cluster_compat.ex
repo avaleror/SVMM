@@ -58,8 +58,8 @@ defmodule Svmm.ClusterCompat do
   ]
 
   @doc "The differences between hosts, as findings (worst first); `[]` for a homogeneous set."
-  @spec check([host()]) :: [finding()]
-  def check(hosts) do
+  @spec check([host()], keyword()) :: [finding()]
+  def check(hosts, opts \\ []) do
     hosts = Enum.filter(hosts, &reported?/1)
 
     differences =
@@ -67,11 +67,22 @@ defmodule Svmm.ClusterCompat do
           finding = compare(hosts, subject, severity, attr),
           do: finding
 
-    Enum.flat_map(hosts, &requirements/1) ++ differences
+    requirement_findings(hosts, opts) ++ differences
   end
 
-  # What every host of a cluster must have, whatever the other hosts have.
-  defp requirements(host) do
+  @doc """
+  What every host of a cluster must have, whatever the other hosts have: vhostmd working (SAP
+  requires it), unless the cluster was made without that requirement (`require_vhostmd: false`;
+  the default is `true`).
+  """
+  @spec requirement_findings([host()], keyword()) :: [finding()]
+  def requirement_findings(hosts, opts \\ []) do
+    if Keyword.get(opts, :require_vhostmd, true),
+      do: Enum.flat_map(hosts, &vhostmd_findings/1),
+      else: []
+  end
+
+  defp vhostmd_findings(host) do
     case Svmm.Vhostmd.status(host) do
       {:not_ready, _reason, text} ->
         [
@@ -81,7 +92,8 @@ defmodule Svmm.ClusterCompat do
             subject: @vhostmd_subject,
             message:
               "#{name(host)} cannot serve host metrics: #{text} A cluster needs vhostmd " <>
-                "working on every host (SAP requires it).",
+                "working on every host (SAP requires it; a cluster made without that requirement does " <>
+                "not need it).",
             hosts: [host.uuid]
           }
         ]
@@ -96,26 +108,35 @@ defmodule Svmm.ClusterCompat do
   that would make the cluster inhomogeneous (errors only: a warning does not stop anyone). The
   host itself is ignored when it is already a member.
   """
-  @spec join(host(), [host()]) :: :ok | {:error, [finding()]}
-  def join(host, members) do
+  @spec join(host(), [host()], keyword()) :: :ok | {:error, [finding()]}
+  def join(host, members, opts \\ []) do
     members = Enum.reject(members, &(&1.uuid == host.uuid))
 
     differences =
-      members |> Kernel.++([host]) |> check() |> Enum.filter(&blocking?(&1, host, members))
+      members
+      |> Kernel.++([host])
+      |> check(opts)
+      |> Enum.filter(&blocking?(&1, host, members, opts))
 
-    case requirements(host) ++ Enum.reject(differences, &(&1.kind == :host_requirement)) do
+    case requirement_findings([host], opts) ++
+           Enum.reject(differences, &(&1.kind == :host_requirement)) do
       [] -> :ok
       findings -> {:error, findings}
     end
   end
 
   # A difference counts only when it was not there already and the new host takes part in it.
-  defp blocking?(%{severity: :error, hosts: uuids, kind: kind, subject: subject}, host, members) do
+  defp blocking?(
+         %{severity: :error, hosts: uuids, kind: kind, subject: subject},
+         host,
+         members,
+         opts
+       ) do
     host.uuid in uuids and
-      not Enum.any?(check(members), &(&1.kind == kind and &1.subject == subject))
+      not Enum.any?(check(members, opts), &(&1.kind == kind and &1.subject == subject))
   end
 
-  defp blocking?(_finding, _host, _members), do: false
+  defp blocking?(_finding, _host, _members, _opts), do: false
 
   defp reported?(host),
     do: match?(%{} = caps when map_size(caps) > 0, Map.get(host, :capabilities))

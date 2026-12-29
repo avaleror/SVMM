@@ -43,7 +43,7 @@ defmodule SvmmWeb.DeviceComponents do
               id={"#{@id}-#{disk.target}-detach"}
               phx-click="disk_remove"
               phx-value-target={disk.target}
-              data-confirm={"Detach #{disk.target}? The image stays on the host."}
+              data-confirm={"Detach #{disk.target}? #{if @running, do: "Unmount it in the guest first, or the guest can lose data. "}The image stays on the host."}
               class="rounded-md border border-error/40 px-2 py-0.5 text-xs text-error hover:bg-error/10"
             >
               Detach

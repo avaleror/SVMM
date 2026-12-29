@@ -1,4 +1,50 @@
 -------------------------------------------------------------------
+Sun Dec 27 12:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
+
+- 0.9.4: fix for 0.9.3 (no change to the REST API or the agent protocol;
+  agents 0.8 and 0.9 are supported):
+  * the "Stop requiring vhostmd" / "Require vhostmd" button on the cluster
+    page crashed the page in a browser (the event arrived with an empty
+    value); it works now
+
+-------------------------------------------------------------------
+Sat Dec 26 20:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
+
+- 0.9.3: fencing fixes, a cluster picker and an optional vhostmd requirement
+  (no change to the agent protocol; the REST API only gains a field; agents
+  0.8 and 0.9 are supported):
+  * vhostmd is a setting of the cluster ("Require vhostmd on every host",
+    on by default, as before): a cluster can be made without it, e.g. when
+    it does not run SAP. Hosts without vhostmd cannot join a cluster that
+    requires it; turning the requirement on needs vhostmd on every host,
+    and turning it off asks first. The SAP profile only offers hosts where
+    vhostmd works. REST: clusters have "require_vhostmd"; PATCH
+    /clusters/:id accepts it with or without "name" (409
+    requirement_not_met)
+  * fencing: a Redfish controller with several systems needs the host's
+    system chosen (an optional field) instead of powering off the first
+    one; a power off waits until the host reports off and says so when it
+    is not confirmed; an IPMI address with a port ("host:623") is read
+    correctly; a power action from the web page is audited with its host
+  * header: pick a cluster and every list (overview, VMs, hosts, clusters,
+    networks, storage, the tree) shows that cluster only; a banner at the
+    top says which one and has a "Show all clusters" button. The pick is
+    kept in the session and never gives access to a cluster the user may
+    not see; a host or VM page opened by its URL that is in another
+    cluster drops the pick, as if "All clusters" had been chosen
+  * the VM and host lists are LiveView streams: a page sends only the rows
+    that changed instead of the whole list; the tree only rebuilds on a
+    change and no longer follows every heartbeat
+  * heartbeats, VM usage, VM addresses and host resources are broadcast on
+    a topic per agent ("agent:<id>") and not on "agents", so a page only
+    receives those of its own host or VM; plugins that listened to
+    "agents" for heartbeats must subscribe to the topic of the agent
+  * the storage and networks pages filter by the clusters of the user for
+    administrators too (an administrator has all of them, so nothing
+    changes unless a cluster is picked)
+  * the unmount hint when detaching a disk from a running VM
+
+-------------------------------------------------------------------
 Thu Dec 24 12:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
 
 - 0.9.2: new look and accessibility of the web UI (no change to the API,

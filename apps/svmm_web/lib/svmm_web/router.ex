@@ -14,6 +14,10 @@ defmodule SvmmWeb.Router do
     plug :fetch_current_user
   end
 
+  pipeline :scope_from_url do
+    plug SvmmWeb.Plugs.ScopeFromUrl
+  end
+
   pipeline :api do
     plug :accepts, ["json"]
     plug SvmmWeb.API.AuditPlug
@@ -38,6 +42,17 @@ defmodule SvmmWeb.Router do
 
   scope "/", SvmmWeb do
     pipe_through [:browser, :require_authenticated_user]
+
+    # The cluster picked in the header: kept in the session, so every page narrows to it.
+    put "/scope/cluster", ScopeController, :update
+    delete "/scope/cluster", ScopeController, :delete
+  end
+
+  scope "/", SvmmWeb do
+    pipe_through [:browser, :require_authenticated_user]
+
+    # A host or VM opened by its URL drops a pick of another cluster (see the plug).
+    pipe_through :scope_from_url
 
     live_session :authenticated,
       layout: {SvmmWeb.Layouts, :shell},

@@ -57,27 +57,49 @@ defmodule SvmmWeb.API.ClusterController do
     end
   end
 
-  def create(conn, %{"name" => name}) do
-    conn = audit(conn, "cluster.create", name)
+  def create(conn, %{"name" => name} = params) do
+    conn = audit(conn, "cluster.create", name, Map.take(params, ["require_vhostmd"]))
 
     with :ok <- authorize(conn, :admin),
-         {:ok, cluster} <- Inventory.create_cluster(name) |> map_error() do
+         {:ok, opts} <- vhostmd_option(params),
+         {:ok, cluster} <- Inventory.create_cluster(name, opts) |> map_error() do
       conn |> put_status(201) |> json(%{cluster: Serializer.cluster(cluster)})
     end
   end
 
   def create(_conn, _params), do: {:error, {:invalid, %{name: "is required"}}}
 
-  def update(conn, %{"id" => id, "name" => name}) do
-    conn = audit(conn, "cluster.rename", id, %{name: name})
+  @doc """
+  Renames the cluster (`name`) and/or turns its vhostmd requirement on or off
+  (`require_vhostmd`). Turning it on needs vhostmd working on every host of the cluster, else 409
+  `requirement_not_met` and nothing changes.
+  """
+  def update(conn, %{"id" => id} = params)
+      when is_map_key(params, "name") or is_map_key(params, "require_vhostmd") do
+    conn = audit(conn, "cluster.update", id, Map.take(params, ["name", "require_vhostmd"]))
 
     with :ok <- authorize(conn, :admin),
-         {:ok, cluster} <- Inventory.rename_cluster(id, name) |> map_error() do
+         {:ok, _cluster} <- visible_cluster(conn, id),
+         {:ok, opts} <- vhostmd_option(params),
+         {:ok, cluster} <- Inventory.update_cluster(id, changes(params, opts)) |> map_error() do
       json(conn, %{cluster: Serializer.cluster(cluster)})
     end
   end
 
-  def update(_conn, _params), do: {:error, {:invalid, %{name: "is required"}}}
+  def update(_conn, _params),
+    do: {:error, {:invalid, %{name: "or require_vhostmd is required"}}}
+
+  defp changes(params, opts),
+    do: Keyword.merge(opts, Enum.map(Map.take(params, ["name"]), fn {_, v} -> {:name, v} end))
+
+  # `[]` when the request does not say, else `[require_vhostmd: boolean]`.
+  defp vhostmd_option(%{"require_vhostmd" => value}) when is_boolean(value),
+    do: {:ok, [require_vhostmd: value]}
+
+  defp vhostmd_option(%{"require_vhostmd" => _}),
+    do: {:error, {:invalid, %{require_vhostmd: "must be true or false"}}}
+
+  defp vhostmd_option(_params), do: {:ok, []}
 
   def delete(conn, %{"id" => id}) do
     conn = audit(conn, "cluster.delete", id)
