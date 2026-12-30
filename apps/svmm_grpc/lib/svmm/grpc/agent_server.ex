@@ -13,17 +13,20 @@ defmodule Svmm.Grpc.AgentServer do
 
   ## Which stream is the agent's
 
-  An agent id belongs to one host (`Svmm.Topology.register/3`), so a stream only becomes the
-  agent's, and only then gets commands and has its events believed, when it may speak for it:
+  An agent id belongs to one host (`Svmm.Topology.register/3`). A stream only becomes the
+  agent's, and only then gets commands and has its events believed, when its registration is
+  taken. Everything before that is dropped.
 
-    * it registers with the UUID of the agent's host: it takes the place of an older stream,
-      which is what an agent that was restarted looks like;
-    * it cannot name a host (libvirt is down), or the agent has no host yet: only when no other
-      stream of the agent is alive;
-    * it names another host: refused. It is a copied certificate, or a host that was reinstalled.
+    * It names the agent's host: it takes the place of an older stream, which is what an agent
+      that was restarted looks like.
+    * It cannot name a host (libvirt is down), or the agent has no host yet: only when no other
+      stream of the agent is alive, and the agent was not refused before.
+    * It names another host: refused. It is a copied certificate, or a host that was reinstalled.
+    * It names a host that belongs to another agent: refused.
 
-  A refused stream is closed. The agent connects again on its own, so one that had to wait gets in
-  when the older stream ends or has been silent for two minutes.
+  A refused stream is closed. The agent connects again on its own (at most every 30 seconds), so
+  one that had to wait gets in when the older stream ends or has been silent for two minutes, and
+  one that waits for an administrator when that one allows it.
   """
   use GRPC.Server, service: Svmm.Agent.V1.AgentService.Service
   require Logger
@@ -137,7 +140,7 @@ defmodule Svmm.Grpc.AgentServer do
     end
   end
 
-  # Returns the agent this stream speaks for: `nil` until it was let in as one (`admit/3`).
+  # Returns the agent this stream speaks for: `nil` until its registration was taken.
   defp handle_event(%CloudEvent{} = ev, agent_id, identity) do
     case agent_id_from_source(ev.source) do
       nil ->
@@ -174,52 +177,109 @@ defmodule Svmm.Grpc.AgentServer do
     end
   end
 
-  # Who speaks for the agent and what it says about its host are decided together: a copy that comes
-  # while the agent is away must not write its claim after the agent is back.
-  defp take(ev, id, in?, {:ok, :registration, _payload} = decoded) do
-    Topology.one_agent_at_a_time(id, fn -> admit_and_dispatch(ev, id, in?, decoded) end)
+  # One decision at a time about an agent: whether this stream speaks for it, and what the event
+  # changes. A stream that was replaced must not write over what the newer one said.
+  defp take(ev, id, in?, {:ok, :registration, _payload} = decoded),
+    do: decide(id, in?, fn -> register(event(ev, id, decoded), in?) end)
+
+  # Dropped without waiting for a decision, so that a stream that never registers cannot keep the
+  # others waiting.
+  defp take(_ev, _id, false, _decoded), do: :not_yet
+  defp take(ev, id, true, decoded), do: decide(id, true, fn -> dispatch(decoded, ev, id) end)
+
+  defp decide(id, in?, fun) do
+    Topology.one_agent_at_a_time(id, fn ->
+      if in? and CommandDispatcher.stream(id) != self(),
+        do: {:refused, GRPC.Status.aborted(), "this stream is no longer the one of the agent"},
+        else: fun.()
+    end)
   end
 
-  defp take(ev, id, in?, decoded), do: admit_and_dispatch(ev, id, in?, decoded)
-
-  defp admit_and_dispatch(ev, id, in?, decoded) do
-    with :ok <- admit(id, in?, decoded), do: dispatch(decoded, ev, id)
-  end
-
-  # Whether this stream may speak for the agent `id` (see the moduledoc).
-  defp admit(id, in?, {:ok, :registration, %{host: %{uuid: uuid}} = payload})
+  # Whether a stream may speak for the agent (see the moduledoc). It becomes the agent's stream
+  # when the topology took its registration, never before.
+  defp register(%Event{agent_id: id, payload: %{host: %{uuid: uuid}}} = ev, in?)
        when is_binary(uuid) and uuid != "" do
-    case Topology.bound_host(id) do
-      ^uuid -> if in?, do: still_in(id), else: CommandDispatcher.register_stream(id, self())
-      nil -> if in?, do: :ok, else: claim(id)
-      _other -> refuse_host(id, payload)
+    bound = Topology.bound_host(id)
+    other? = other_alive?(id)
+
+    cond do
+      bound not in [nil, uuid] -> refuse_host(ev, other?)
+      bound == nil and other? -> wait(id)
+      # Refused without a trace on the agent, which is alive: once it is gone, the next try waits
+      # for an administrator.
+      other? and not Topology.may_claim?(id, ev.payload) -> refuse_kind(id, uuid)
+      true -> accept(ev, in?)
     end
   end
 
-  defp admit(_id, true, _decoded), do: :ok
-  defp admit(id, false, {:ok, :registration, _no_host}), do: claim(id)
+  defp register(%Event{agent_id: id} = ev, in?) do
+    cond do
+      other_alive?(id) ->
+        wait(id)
 
-  # An agent registers before anything else.
-  defp admit(id, false, _decoded),
-    do: if(Topology.bound_host(id), do: :not_yet, else: claim(id))
+      Topology.refused?(id) ->
+        leave(id)
 
-  # The agent registers again on its stream (a refresh). A newer stream may have taken its place
-  # while this event waited: it must not take it back.
-  defp still_in(id) do
-    with {:error, {:held_by, _newer}} <- CommandDispatcher.claim_stream(id, self()),
-         do: {:refused, GRPC.Status.aborted(), "a newer connection of this agent took its place"}
+        {:refused, GRPC.Status.permission_denied(),
+         "#{id} was refused the host it claimed: it waits for an administrator, or for a " <>
+           "registration with its own host"}
+
+      true ->
+        accept(ev, in?)
+    end
   end
 
-  defp claim(id) do
-    with {:error, {:held_by, pid}} <- CommandDispatcher.claim_stream(id, self()),
-         false <- silent?(id) and CommandDispatcher.claim_stream(id, self(), pid) == :ok do
-      {:refused, GRPC.Status.unavailable(),
-       "duplicate agent id or certificate: another connection of #{id} is alive, " <>
-         "and this one cannot show it is the same host"}
+  defp accept(%Event{agent_id: id} = ev, in?) do
+    case Ingress.register(ev, fn -> CommandDispatcher.register_stream(id, self()) end) do
+      :ok ->
+        :ok
+
+      {:error, :host_claimed} ->
+        leave(id)
+        refuse_claim(id, ev.payload.host.uuid)
+
+      {:error, _invalid} ->
+        if in?,
+          do: :ok,
+          else: {:refused, GRPC.Status.invalid_argument(), "the registration is not valid"}
+    end
+  end
+
+  defp wait(id) do
+    {:refused, GRPC.Status.unavailable(),
+     "duplicate agent id or certificate: another connection of #{id} is alive, " <>
+       "and this one cannot show it is the same host"}
+  end
+
+  defp refuse_claim(id, uuid) do
+    {:refused, GRPC.Status.permission_denied(),
+     "duplicate host UUID: #{uuid} belongs to another agent than #{id}"}
+  end
+
+  defp refuse_kind(id, uuid) do
+    Logger.warning(
+      "Refused a second connection of #{id}: it is of another kind (system or session) than " <>
+        "the one that is alive, and another agent has the host #{uuid} as that kind"
+    )
+
+    refuse_claim(id, uuid)
+  end
+
+  # Another machine with the id of this agent (`Svmm.Agents.Ingress.copy_refused/3`).
+  defp refuse_host(%Event{agent_id: id, payload: %{host: %{uuid: uuid}} = payload}, other?) do
+    if other? do
+      Ingress.copy_refused(id, payload, agent: :connected)
     else
-      _ -> :ok
+      leave(id)
+      Ingress.copy_refused(id, payload, agent: :away)
     end
+
+    {:refused, GRPC.Status.permission_denied(),
+     "duplicate agent id or certificate: #{id} belongs to another host than #{uuid}"}
   end
+
+  # Another stream has the agent and is not silent.
+  defp other_alive?(id), do: CommandDispatcher.stream(id) not in [nil, self()] and not silent?(id)
 
   defp silent?(id) do
     case Registry.get_agent(id) do
@@ -228,33 +288,23 @@ defmodule Svmm.Grpc.AgentServer do
     end
   end
 
-  # Another machine with the id of this agent (`Svmm.Agents.Ingress.copy_refused/3`).
-  # It never has the agent's stream, not even for a moment: a command sent then would be lost.
-  defp refuse_host(id, %{host: %{uuid: uuid}} = payload) do
-    if CommandDispatcher.stream(id) in [nil, self()] or silent?(id) do
-      CommandDispatcher.drop_stream(id)
-      Ingress.copy_refused(id, payload, agent: :away)
-      if Registry.online?(id), do: Registry.mark_offline(id, :disconnected)
-    else
-      Ingress.copy_refused(id, payload, agent: :connected)
-    end
-
-    {:refused, GRPC.Status.permission_denied(),
-     "duplicate agent id or certificate: #{id} belongs to another host than #{uuid}"}
+  # Nobody speaks for the agent now.
+  defp leave(id) do
+    CommandDispatcher.drop_stream(id)
+    if Registry.online?(id), do: Registry.mark_offline(id, :disconnected)
+    :ok
   end
+
+  defp event(_ev, id, {:ok, kind, payload}),
+    do: %Event{kind: kind, agent_id: id, payload: payload, received_at: DateTime.utc_now()}
 
   defp dispatch(decoded, ev, agent_id) do
     case decoded do
       :unsupported ->
         Logger.info("Ignoring unsupported event type #{inspect(ev.type)} from #{agent_id}")
 
-      {:ok, kind, payload} ->
-        Ingress.handle(%Event{
-          kind: kind,
-          agent_id: agent_id,
-          payload: payload,
-          received_at: DateTime.utc_now()
-        })
+      {:ok, _kind, _payload} ->
+        Ingress.handle(event(ev, agent_id, decoded))
 
       {:error, reason} ->
         Logger.warning("Bad #{ev.type} event from #{agent_id}: #{inspect(reason)}")

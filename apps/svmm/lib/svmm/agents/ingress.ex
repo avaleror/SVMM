@@ -59,6 +59,11 @@ defmodule Svmm.Agents.Ingress do
   alias Svmm.Topology
 
   @spec handle(Event.t()) :: :ok
+  def handle(%Event{kind: :registration} = ev) do
+    _ = register(ev, fn -> :ok end)
+    :ok
+  end
+
   def handle(%Event{} = ev) do
     now = ev.received_at || DateTime.utc_now()
     Registry.touch_at(ev.agent_id, registry_metadata(ev), now)
@@ -73,8 +78,41 @@ defmodule Svmm.Agents.Ingress do
     :ok
   end
 
+  @doc """
+  Takes a registration. `accepted` runs once the topology took it and before anybody is told, so
+  that whoever reacts to it can already send the agent a command. One that is refused changes
+  nothing of what the runtime layer knows of the agent.
+  """
+  @spec register(Event.t(), (-> term())) ::
+          :ok | {:error, :invalid_registration | :host_claimed | :identity_changed}
+  def register(%Event{kind: :registration, agent_id: id} = ev, accepted) do
+    now = ev.received_at || DateTime.utc_now()
+    before = claim(id)
+
+    case Topology.register(id, ev.payload, now) do
+      :ok ->
+        accepted.()
+        Registry.touch_at(id, registry_metadata(ev), now)
+        Registry.clear_goodbye(id)
+        broadcast(ev)
+
+      {:error, reason} = error ->
+        # The agent keeps trying: only the first time says something.
+        if reason == :invalid_registration or claim(id) != before,
+          do: report_refused(reason, id, ev.payload)
+
+        error
+    end
+  end
+
+  # What a refused registration leaves on the connection: the host, and as what it was claimed.
+  defp claim(agent_id) do
+    with %{} = conn <- Topology.get_connection(agent_id),
+         do: Map.take(conn, [:refused_uuid, :connection_type, :user])
+  end
+
   # An agent that claimed a host that belongs to another agent says nothing about that host or its
-  # VMs (see `Svmm.Topology.register/3`); it can still say it is there and answer commands.
+  # VMs (see `Svmm.Topology.register/3`). Its connection is closed too (`Svmm.Grpc.AgentServer`).
   defp refused_claim?(%Event{kind: kind, agent_id: agent_id})
        when kind in [:vm, :vm_sync_complete, :host_resources],
        do: Topology.refused?(agent_id)
@@ -167,6 +205,25 @@ defmodule Svmm.Agents.Ingress do
     })
   end
 
+  defp report_refused(:identity_changed, agent_id, %{host: %{uuid: uuid}}),
+    do: report_copy(agent_id, uuid)
+
+  defp report_refused(:host_claimed, agent_id, %{host: %{uuid: uuid}}) do
+    Logger.warning("Refused #{agent_id}: duplicate host UUID, #{uuid} belongs to another agent")
+
+    Svmm.Audit.record(%{
+      actor: agent_id,
+      via: :none,
+      action: "agent.host_claim_refused",
+      target: uuid,
+      outcome: :denied,
+      detail: %{agent_id: agent_id, duplicate: "host UUID"}
+    })
+  end
+
+  defp report_refused(reason, agent_id, _payload),
+    do: Logger.warning("Bad registration from #{agent_id}: #{inspect(reason)}")
+
   defp store(%Event{kind: :heartbeat} = ev, _now) do
     Registry.clear_goodbye(ev.agent_id)
   end
@@ -181,37 +238,6 @@ defmodule Svmm.Agents.Ingress do
 
   defp store(%Event{kind: :vm_snapshots, payload: payload} = ev, _now),
     do: VmSnapshots.put(ev.agent_id, payload)
-
-  defp store(%Event{kind: :registration} = ev, now) do
-    Registry.clear_goodbye(ev.agent_id)
-
-    case Topology.register(ev.agent_id, ev.payload, now) do
-      :ok ->
-        :ok
-
-      {:error, :identity_changed} ->
-        report_copy(ev.agent_id, get_in(ev.payload, [:host, :uuid]))
-
-      {:error, :host_claimed} ->
-        host = get_in(ev.payload, [:host, :uuid])
-
-        Logger.warning(
-          "Refused #{ev.agent_id}: duplicate host UUID, #{host} belongs to another agent"
-        )
-
-        Svmm.Audit.record(%{
-          actor: ev.agent_id,
-          via: :none,
-          action: "agent.host_claim_refused",
-          target: host,
-          outcome: :denied,
-          detail: %{agent_id: ev.agent_id, duplicate: "host UUID"}
-        })
-
-      {:error, reason} ->
-        Logger.warning("Bad registration from #{ev.agent_id}: #{inspect(reason)}")
-    end
-  end
 
   defp store(%Event{kind: :vm, payload: %{change: :removed, uuid: uuid}} = ev, _now)
        when is_binary(uuid) and uuid != "" do

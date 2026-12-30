@@ -139,7 +139,7 @@ defmodule Svmm.Grpc.CopiedCertificateTest do
       CommandDispatcher,
       {:claims,
        fn state, event, _name ->
-         with {:in, {:"$gen_call", _from, {:claim_stream, ^id, _pid, _over}}} <- event,
+         with {:in, {:"$gen_call", _from, {:register_stream, ^id, _pid}}} <- event,
               do: send(test, :claimed)
 
          state
@@ -186,6 +186,119 @@ defmodule Svmm.Grpc.CopiedCertificateTest do
     assert_receive {:DOWN, ^ref, _, _, _}, 5_000
     refute CommandDispatcher.connected?(ctx.id)
     assert eventually(fn -> match?(%{status: :offline}, Registry.get_agent(ctx.id)) end)
+  end
+
+  test "an older stream writes nothing after it was replaced", ctx do
+    :erlang.suspend_process(ctx.good_pid)
+    heartbeat(ctx.good, ctx.id)
+
+    assert eventually(fn ->
+             Process.info(ctx.good_pid, :message_queue_len) != {:message_queue_len, 0}
+           end)
+
+    again = connect(ctx.port)
+    register(again, ctx.id, ctx.host)
+    assert_receive %Event{kind: :registration}, 5_000
+
+    # The newer one ends too: the place is free, and still not the older one's.
+    ref = Process.monitor(stream_of(ctx.id))
+    GRPC.Stub.end_stream(again)
+    assert_receive {:DOWN, ^ref, _, _, _}, 5_000
+
+    :erlang.resume_process(ctx.good_pid)
+    assert {:error, %GRPC.RPCError{status: 10}} = closed(ctx.good)
+    refute_received %Event{kind: :heartbeat}
+    refute CommandDispatcher.connected?(ctx.id)
+  end
+
+  test "a refused copy does not get in by saying its libvirt is down", ctx do
+    leave(ctx)
+    copy = connect(ctx.port)
+    register(copy, ctx.id, "copy-#{ctx.id}")
+    assert {:error, %GRPC.RPCError{status: 7}} = closed(copy)
+
+    copy = connect(ctx.port)
+    register(copy, ctx.id, nil)
+    assert {:error, %GRPC.RPCError{status: 7, message: message}} = closed(copy)
+    assert message =~ "waits for an administrator"
+    refute CommandDispatcher.connected?(ctx.id)
+    assert {:error, :not_connected} = Svmm.Agents.command(ctx.id, :ping)
+
+    # The agent itself comes back with its host.
+    good = connect(ctx.port)
+    register(good, ctx.id, ctx.host)
+    assert eventually(fn -> CommandDispatcher.connected?(ctx.id) end)
+    refute Topology.refused?(ctx.id)
+  end
+
+  test "an agent that claims the host of another gets no commands, and is reported once", ctx do
+    id = "new-#{ctx.id}"
+
+    for _ <- 1..3 do
+      rogue = connect(ctx.port)
+      register(rogue, id, ctx.host)
+
+      assert {:error, %GRPC.RPCError{status: 7, message: "duplicate host UUID" <> _}} =
+               closed(rogue)
+
+      refute CommandDispatcher.connected?(id)
+    end
+
+    assert Topology.refused?(id)
+    refute Registry.online?(id)
+    assert [_once] = Audit.list(action: "agent.host_claim_refused", actor: id)
+    assert stream_of(ctx.id) == ctx.good_pid
+
+    :ok = Topology.bind(id, ctx.host)
+    allowed = connect(ctx.port)
+    register(allowed, id, ctx.host)
+    assert eventually(fn -> CommandDispatcher.connected?(id) end)
+  end
+
+  test "a session agent that turns into a second system agent loses its commands", ctx do
+    id = "ses-#{ctx.id}"
+    session = connect(ctx.port)
+    register(session, id, ctx.host, :CONNECTION_TYPE_SESSION)
+    assert eventually(fn -> CommandDispatcher.connected?(id) end)
+    pid = stream_of(id)
+
+    # On another stream, while the accepted one is alive: that one keeps its place.
+    other = connect(ctx.port)
+    register(other, id, ctx.host)
+    assert {:error, %GRPC.RPCError{status: 7}} = closed(other)
+    assert stream_of(id) == pid
+    refute Topology.refused?(id)
+
+    # On its own stream: it is out.
+    register(session, id, ctx.host)
+    assert {:error, %GRPC.RPCError{status: 7}} = closed(session)
+    refute CommandDispatcher.connected?(id)
+    assert Topology.refused?(id)
+    assert stream_of(ctx.id) == ctx.good_pid
+  end
+
+  test "nothing but a registration makes a stream the agent's", ctx do
+    id = "new-#{ctx.id}"
+    early = connect(ctx.port)
+    heartbeat(early, id)
+
+    GRPC.Stub.send_request(early, %Io.Cloudevents.V1.CloudEvent{
+      id: "1",
+      source: "svmm-agent/#{id}",
+      spec_version: "1.0",
+      type: "io.svmm.unknown.v9"
+    })
+
+    refute eventually(fn -> CommandDispatcher.connected?(id) end, 6)
+
+    genuine = connect(ctx.port)
+    register(genuine, id, "host-#{id}")
+    assert eventually(fn -> CommandDispatcher.connected?(id) end)
+    pid = stream_of(id)
+    heartbeat(early, id)
+    register(early, id, "copy-#{id}")
+    assert {:error, %GRPC.RPCError{status: 7}} = closed(early)
+    assert stream_of(id) == pid
   end
 
   test "a copy that comes together with the returning agent never marks it as refused", ctx do
@@ -265,16 +378,22 @@ defmodule Svmm.Grpc.CopiedCertificateTest do
     Stub.connect(channel)
   end
 
+  defp leave(ctx) do
+    ref = Process.monitor(ctx.good_pid)
+    GRPC.Stub.end_stream(ctx.good)
+    assert_receive {:DOWN, ^ref, _, _, _}, 5_000
+  end
+
   defp heartbeat(stream, id),
     do: GRPC.Stub.send_request(stream, Events.new_heartbeat("svmm-agent/#{id}", "0.9.0"))
 
-  defp register(stream, id, uuid) do
+  defp register(stream, id, uuid, type \\ :CONNECTION_TYPE_SYSTEM) do
     host = uuid && %Svmm.Agent.V1.HostHardware{uuid: uuid, hostname: uuid, cpu_count: 8}
 
     GRPC.Stub.send_request(
       stream,
       Events.new_registration("svmm-agent/#{id}", %Svmm.Agent.V1.Registration{
-        connection_type: :CONNECTION_TYPE_SYSTEM,
+        connection_type: type,
         agent_version: "0.9.0",
         libvirt_status: if(host, do: :LIBVIRT_STATUS_OK, else: :LIBVIRT_STATUS_UNAVAILABLE),
         host: host

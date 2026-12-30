@@ -248,6 +248,14 @@ defmodule Svmm.Topology do
 
   def register(_agent_id, _payload, _now), do: {:error, :invalid_registration}
 
+  @doc """
+  Whether `register/3` would let the agent have the host of the registration `payload`, as far as
+  the other agents of that host go. Writes nothing.
+  """
+  @spec may_claim?(String.t(), map()) :: boolean()
+  def may_claim?(agent_id, %{host: %{uuid: uuid}} = payload),
+    do: not claim_conflict?(agent_id, uuid, payload)
+
   defp register_without_host(agent_id, payload) do
     previous = get_connection(agent_id)
 

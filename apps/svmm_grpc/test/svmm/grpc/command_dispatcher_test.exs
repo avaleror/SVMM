@@ -28,22 +28,32 @@ defmodule Svmm.Grpc.CommandDispatcherTest do
     assert CommandDispatcher.send_command("agent-test", cmd, name) == {:error, :not_connected}
   end
 
-  test "a stream is only claimed when it is free or from the one named", %{name: name} do
+  test "the last stream to register has the agent, and the one before is told", %{name: name} do
     [first, second] = for _ <- 1..2, do: spawn_link(fn -> Process.sleep(:infinity) end)
 
-    assert CommandDispatcher.claim_stream("a", first, nil, name) == :ok
-    assert CommandDispatcher.claim_stream("a", first, nil, name) == :ok
-
-    assert CommandDispatcher.claim_stream("a", second, nil, name) ==
-             {:error, {:held_by, first}}
-
+    assert CommandDispatcher.stream("a", name) == nil
+    assert CommandDispatcher.register_stream("a", first, name) == :ok
     refute CommandDispatcher.unregister_stream("a", second, name)
-    assert CommandDispatcher.connected?("a", name)
+    assert CommandDispatcher.stream("a", name) == first
 
-    assert CommandDispatcher.claim_stream("a", self(), first, name) == :ok
-    assert CommandDispatcher.claim_stream("a", second, self(), name) == :ok
-    assert_receive :stream_replaced
+    assert CommandDispatcher.register_stream("a", self(), name) == :ok
+    assert CommandDispatcher.register_stream("a", self(), name) == :ok
+    refute_received :stream_replaced
+    assert CommandDispatcher.register_stream("a", second, name) == :ok
+    assert_received :stream_replaced
     assert CommandDispatcher.connected_count(name) == 1
+  end
+
+  test "a dropped stream leaves the agent without one, and is told unless it asked", %{name: name} do
+    :ok = CommandDispatcher.register_stream("a", self(), name)
+    assert CommandDispatcher.drop_stream("a", name) == :ok
+    refute CommandDispatcher.connected?("a", name)
+    refute_received :stream_replaced
+
+    :ok = CommandDispatcher.register_stream("a", self(), name)
+    Task.await(Task.async(fn -> CommandDispatcher.drop_stream("a", name) end))
+    refute CommandDispatcher.connected?("a", name)
+    assert_received :stream_replaced
   end
 
   test "demonitors on stream process termination", %{name: name} do

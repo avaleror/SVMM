@@ -80,8 +80,17 @@ defmodule Svmm.Grpc.TLSTest do
     port = start_server(files)
     stream = Stub.connect(connect(port, client_ssl(client)))
 
-    GRPC.Stub.send_request(stream, Events.new_heartbeat("svmm-agent/#{@client_cn}", "0.1.0"))
-    assert_receive %Event{kind: :heartbeat, agent_id: @client_cn}, 5_000
+    on_exit(fn -> EKV.delete(:svmm_cluster, "topology/connections/" <> @client_cn) end)
+
+    GRPC.Stub.send_request(
+      stream,
+      Events.new_registration("svmm-agent/#{@client_cn}", %Svmm.Agent.V1.Registration{
+        agent_version: "0.1.0",
+        libvirt_status: :LIBVIRT_STATUS_UNAVAILABLE
+      })
+    )
+
+    assert_receive %Event{kind: :registration, agent_id: @client_cn}, 5_000
     GRPC.Stub.end_stream(stream)
   end
 

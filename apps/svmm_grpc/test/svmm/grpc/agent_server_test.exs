@@ -19,14 +19,34 @@ defmodule Svmm.Grpc.AgentServerTest do
     {:ok, channel} = GRPC.Stub.connect("localhost:#{port}")
     on_exit(fn -> GRPC.Stub.disconnect(channel) end)
 
+    on_exit(fn ->
+      for {key, _v, _vsn} <- Enum.to_list(EKV.scan(:svmm_cluster, "topology/connections/agent-")),
+          do: EKV.delete(:svmm_cluster, key)
+    end)
+
     Phoenix.PubSub.subscribe(Svmm.PubSub, "agents")
     %{channel: channel}
+  end
+
+  # A stream speaks for its agent from its registration on; this one has no libvirt.
+  defp open(channel, id) do
+    stream = Stub.connect(channel)
+
+    GRPC.Stub.send_request(
+      stream,
+      Events.new_registration("svmm-agent/#{id}", %Svmm.Agent.V1.Registration{
+        agent_version: "0.1.0",
+        libvirt_status: :LIBVIRT_STATUS_UNAVAILABLE
+      })
+    )
+
+    stream
   end
 
   test "a heartbeat marks the agent online and is broadcast", %{channel: channel} do
     id = "agent-#{System.unique_integer([:positive])}"
     Phoenix.PubSub.subscribe(Svmm.PubSub, Svmm.Agents.Ingress.agent_topic(id))
-    stream = Stub.connect(channel)
+    stream = open(channel, id)
 
     GRPC.Stub.send_request(stream, Events.new_heartbeat("svmm-agent/#{id}", "0.1.0"))
 
@@ -45,7 +65,7 @@ defmodule Svmm.Grpc.AgentServerTest do
   } do
     id = "agent-#{System.unique_integer([:positive])}"
     Phoenix.PubSub.subscribe(Svmm.PubSub, Svmm.Agents.Ingress.agent_topic(id))
-    stream = Stub.connect(channel)
+    stream = open(channel, id)
 
     GRPC.Stub.send_request(stream, %CloudEvent{
       id: "1",
@@ -183,7 +203,7 @@ defmodule Svmm.Grpc.AgentServerTest do
   test "usage reports reach the usage store", %{channel: channel} do
     id = "agent-#{System.unique_integer([:positive])}"
     Phoenix.PubSub.subscribe(Svmm.PubSub, Svmm.Agents.Ingress.agent_topic(id))
-    stream = Stub.connect(channel)
+    stream = open(channel, id)
     Phoenix.PubSub.subscribe(Svmm.PubSub, "agents")
 
     sample = %Svmm.Agent.V1.VmUsage.Sample{
@@ -205,7 +225,7 @@ defmodule Svmm.Grpc.AgentServerTest do
   test "host resources reach the store", %{channel: channel} do
     id = "agent-#{System.unique_integer([:positive])}"
     Phoenix.PubSub.subscribe(Svmm.PubSub, Svmm.Agents.Ingress.agent_topic(id))
-    stream = Stub.connect(channel)
+    stream = open(channel, id)
     Phoenix.PubSub.subscribe(Svmm.PubSub, "agents")
 
     res = %Svmm.Agent.V1.HostResources{
@@ -222,7 +242,7 @@ defmodule Svmm.Grpc.AgentServerTest do
   test "goodbye is kept on the agent until its next heartbeat", %{channel: channel} do
     id = "agent-#{System.unique_integer([:positive])}"
     Phoenix.PubSub.subscribe(Svmm.PubSub, Svmm.Agents.Ingress.agent_topic(id))
-    stream = Stub.connect(channel)
+    stream = open(channel, id)
     source = "svmm-agent/#{id}"
 
     goodbye = %Svmm.Agent.V1.Goodbye{
@@ -254,7 +274,7 @@ defmodule Svmm.Grpc.AgentServerTest do
   test "snapshots reach the store and a removed VM forgets them", %{channel: channel} do
     id = "agent-#{System.unique_integer([:positive])}"
     Phoenix.PubSub.subscribe(Svmm.PubSub, Svmm.Agents.Ingress.agent_topic(id))
-    stream = Stub.connect(channel)
+    stream = open(channel, id)
     source = "svmm-agent/#{id}"
 
     snaps = %Svmm.Agent.V1.VmSnapshots{
@@ -279,7 +299,7 @@ defmodule Svmm.Grpc.AgentServerTest do
   test "pool volumes reach the store", %{channel: channel} do
     id = "agent-#{System.unique_integer([:positive])}"
     Phoenix.PubSub.subscribe(Svmm.PubSub, Svmm.Agents.Ingress.agent_topic(id))
-    stream = Stub.connect(channel)
+    stream = open(channel, id)
     Phoenix.PubSub.subscribe(Svmm.PubSub, "agents")
 
     report = %Svmm.Agent.V1.PoolVolumes{
@@ -302,7 +322,7 @@ defmodule Svmm.Grpc.AgentServerTest do
   test "a payload that cannot be decoded is dropped", %{channel: channel} do
     id = "agent-#{System.unique_integer([:positive])}"
     Phoenix.PubSub.subscribe(Svmm.PubSub, Svmm.Agents.Ingress.agent_topic(id))
-    stream = Stub.connect(channel)
+    stream = open(channel, id)
 
     GRPC.Stub.send_request(stream, %CloudEvent{
       id: "1",
@@ -323,7 +343,7 @@ defmodule Svmm.Grpc.AgentServerTest do
     defp connect_agent(channel) do
       id = "agent-#{System.unique_integer([:positive])}"
       Phoenix.PubSub.subscribe(Svmm.PubSub, Svmm.Agents.Ingress.agent_topic(id))
-      stream = Stub.connect(channel)
+      stream = open(channel, id)
       GRPC.Stub.send_request(stream, Events.new_heartbeat("svmm-agent/#{id}", "0.1.0"))
       assert_receive %Event{kind: :heartbeat, agent_id: ^id}, 5_000
       {id, stream}

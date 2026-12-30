@@ -19,20 +19,10 @@ defmodule Svmm.Grpc.CommandDispatcher do
     GenServer.start_link(__MODULE__, opts, name: name)
   end
 
-  @doc "Makes `pid` the stream of the agent, whoever has it now."
+  @doc "Makes `pid` the stream of the agent. One that loses its place gets `:stream_replaced`."
   @spec register_stream(String.t(), pid(), GenServer.server()) :: :ok
   def register_stream(agent_id, pid, server \\ @name) do
-    GenServer.call(server, {:claim_stream, agent_id, pid, :any})
-  end
-
-  @doc """
-  Makes `pid` the stream of the agent only when it has none, or when the one it has is `over`.
-  Otherwise gives the pid that has it. A stream that loses its place gets `:stream_replaced`.
-  """
-  @spec claim_stream(String.t(), pid(), pid() | nil, GenServer.server()) ::
-          :ok | {:error, {:held_by, pid()}}
-  def claim_stream(agent_id, pid, over \\ nil, server \\ @name) do
-    GenServer.call(server, {:claim_stream, agent_id, pid, over})
+    GenServer.call(server, {:register_stream, agent_id, pid})
   end
 
   @doc "Ends the stream of the agent if it is `pid`, and says whether it was."
@@ -77,13 +67,10 @@ defmodule Svmm.Grpc.CommandDispatcher do
   end
 
   @impl true
-  def handle_call({:claim_stream, agent_id, pid, over}, _from, state) do
+  def handle_call({:register_stream, agent_id, pid}, _from, state) do
     case Map.get(state.streams, agent_id) do
       {^pid, _ref} ->
         {:reply, :ok, state}
-
-      {held_by, _ref} when over not in [:any, held_by] ->
-        {:reply, {:error, {:held_by, held_by}}, state}
 
       {held_by, _ref} ->
         send(held_by, :stream_replaced)
