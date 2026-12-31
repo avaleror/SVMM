@@ -59,6 +59,11 @@ defmodule Svmm.Agents.Ingress do
   alias Svmm.Topology
 
   @spec handle(Event.t()) :: :ok
+  def handle(%Event{kind: :registration} = ev) do
+    _ = register(ev, fn -> :ok end)
+    :ok
+  end
+
   def handle(%Event{} = ev) do
     now = ev.received_at || DateTime.utc_now()
     Registry.touch_at(ev.agent_id, registry_metadata(ev), now)
@@ -73,8 +78,36 @@ defmodule Svmm.Agents.Ingress do
     :ok
   end
 
+  @doc """
+  Takes a registration. `accepted` runs once the topology took it and before anybody is told, so
+  that whoever reacts to it can already send the agent a command. One that is refused changes
+  nothing of what the runtime layer knows of the agent. The options are those of
+  `Svmm.Topology.register/4`.
+  """
+  @spec register(Event.t(), (-> term()), alive_elsewhere?: boolean()) ::
+          :ok | {:error, :invalid_registration | :host_claimed | :identity_changed}
+  def register(%Event{kind: :registration, agent_id: id} = ev, accepted, opts \\ []) do
+    now = ev.received_at || DateTime.utc_now()
+    before = Topology.refusals(id)
+
+    case Topology.register(id, ev.payload, now, opts) do
+      :ok ->
+        accepted.()
+        Registry.touch_at(id, registry_metadata(ev), now)
+        Registry.clear_goodbye(id)
+        broadcast(ev)
+
+      {:error, reason} = error ->
+        # The agent keeps trying: only the first time says something.
+        if reason == :invalid_registration or Topology.refusals(id) != before,
+          do: report_refused(reason, id, ev.payload)
+
+        error
+    end
+  end
+
   # An agent that claimed a host that belongs to another agent says nothing about that host or its
-  # VMs (see `Svmm.Topology.register/3`); it can still say it is there and answer commands.
+  # VMs (see `Svmm.Topology.register/4`). Its connection is closed too (`Svmm.Grpc.AgentServer`).
   defp refused_claim?(%Event{kind: kind, agent_id: agent_id})
        when kind in [:vm, :vm_sync_complete, :host_resources],
        do: Topology.refused?(agent_id)
@@ -122,12 +155,65 @@ defmodule Svmm.Agents.Ingress do
 
   defp registry_metadata(%Event{payload: payload}), do: payload
 
-  defp bound_host(agent_id) do
-    case Topology.get_connection(agent_id) do
-      %{host_uuid: uuid} -> uuid
-      _ -> nil
-    end
+  @doc """
+  Another machine, the host of the registration `payload`, connected with the id of an agent. It is
+  logged and shown to the administrators, once: the machine keeps trying. While the agent is
+  connected (`agent: :connected`) nothing of it changes. When it is `:away`, the claim waits for an
+  administrator, as after a reinstall. What the runtime layer knows of the agent stays either way.
+  """
+  @spec copy_refused(String.t(), map(), agent: :connected | :away) :: :ok
+  def copy_refused(agent_id, %{host: %{uuid: uuid}} = payload, agent: where) do
+    before = Topology.refusals(agent_id)
+
+    if where == :connected,
+      do: Topology.note_refusal(agent_id, payload),
+      else: Topology.register(agent_id, payload, DateTime.utc_now())
+
+    if Topology.refusals(agent_id) != before, do: report_copy(agent_id, uuid)
+    :ok
   end
+
+  defp report_copy(agent_id, host) do
+    bound = Topology.bound_host(agent_id)
+
+    Logger.warning(
+      "Refused #{agent_id}: duplicate agent id or certificate, it belongs to the host #{bound} " <>
+        "and was used by the host #{host}"
+    )
+
+    Svmm.Audit.record(%{
+      actor: agent_id,
+      via: :none,
+      action: "agent.identity_changed",
+      target: host,
+      outcome: :denied,
+      detail: %{
+        agent_id: agent_id,
+        claimed_host: host,
+        bound_host: bound,
+        duplicate: "agent id or certificate"
+      }
+    })
+  end
+
+  defp report_refused(:identity_changed, agent_id, %{host: %{uuid: uuid}}),
+    do: report_copy(agent_id, uuid)
+
+  defp report_refused(:host_claimed, agent_id, %{host: %{uuid: uuid}}) do
+    Logger.warning("Refused #{agent_id}: duplicate host UUID, #{uuid} belongs to another agent")
+
+    Svmm.Audit.record(%{
+      actor: agent_id,
+      via: :none,
+      action: "agent.host_claim_refused",
+      target: uuid,
+      outcome: :denied,
+      detail: %{agent_id: agent_id, duplicate: "host UUID"}
+    })
+  end
+
+  defp report_refused(reason, agent_id, _payload),
+    do: Logger.warning("Bad registration from #{agent_id}: #{inspect(reason)}")
 
   defp store(%Event{kind: :heartbeat} = ev, _now) do
     Registry.clear_goodbye(ev.agent_id)
@@ -143,54 +229,6 @@ defmodule Svmm.Agents.Ingress do
 
   defp store(%Event{kind: :vm_snapshots, payload: payload} = ev, _now),
     do: VmSnapshots.put(ev.agent_id, payload)
-
-  defp store(%Event{kind: :registration} = ev, now) do
-    Registry.clear_goodbye(ev.agent_id)
-
-    case Topology.register(ev.agent_id, ev.payload, now) do
-      :ok ->
-        :ok
-
-      {:error, :identity_changed} ->
-        host = get_in(ev.payload, [:host, :uuid])
-
-        Logger.warning(
-          "Refused #{ev.agent_id}: its certificate belongs to another host, it now says #{host}"
-        )
-
-        Svmm.Audit.record(%{
-          actor: ev.agent_id,
-          via: :none,
-          action: "agent.identity_changed",
-          target: host,
-          outcome: :denied,
-          detail: %{
-            agent_id: ev.agent_id,
-            claimed_host: host,
-            bound_host: bound_host(ev.agent_id)
-          }
-        })
-
-      {:error, :host_claimed} ->
-        host = get_in(ev.payload, [:host, :uuid])
-
-        Logger.warning(
-          "Refused #{ev.agent_id}: it claims host #{host}, which belongs to another agent"
-        )
-
-        Svmm.Audit.record(%{
-          actor: ev.agent_id,
-          via: :none,
-          action: "agent.host_claim_refused",
-          target: host,
-          outcome: :denied,
-          detail: %{agent_id: ev.agent_id}
-        })
-
-      {:error, reason} ->
-        Logger.warning("Bad registration from #{ev.agent_id}: #{inspect(reason)}")
-    end
-  end
 
   defp store(%Event{kind: :vm, payload: %{change: :removed, uuid: uuid}} = ev, _now)
        when is_binary(uuid) and uuid != "" do

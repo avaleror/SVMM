@@ -141,10 +141,255 @@ defmodule Svmm.TopologyTest do
       assert {:error, :not_found} = Topology.bind("nobody", "h1")
     end
 
+    test "an administrator's decision waits for a claim that is being decided" do
+      :ok = Topology.register("a1", registration("h1"), @now)
+      {:error, :host_claimed} = Topology.register("a2", registration("h1"), @now)
+      refused = Topology.get_connection("a2")
+
+      task =
+        :global.trans({{Topology, {:host, "h1"}}, self()}, fn ->
+          task = Task.async(fn -> Topology.bind("a2", "h1") end)
+          assert Task.yield(task, 100) == nil
+          EKV.put(:topology_test, "topology/connections/a2", refused)
+          task
+        end)
+
+      assert :ok = Task.await(task)
+      refute Topology.refused?("a2")
+    end
+
+    test "what is decided about an agent stays locked after a registration inside it" do
+      task =
+        Topology.one_agent_at_a_time("a1", fn ->
+          :ok = Topology.register("a1", registration("h1"), @now)
+          task = Task.async(fn -> Topology.note_refusal("a1", registration("h2")) end)
+          assert Task.yield(task, 100) == nil
+          task
+        end)
+
+      assert Task.await(task) == :ok
+      assert catch_throw(Topology.one_agent_at_a_time("a1", fn -> throw(:x) end)) == :x
+
+      assert Task.await(Task.async(fn -> Topology.note_refusal("a1", registration("h2")) end)) ==
+               :ok
+
+      assert Topology.refusals("a1") == [%{host: "h2", kind: :system}]
+    end
+
+    test "an agent let in as a session one cannot come back as a second system one" do
+      :ok = Topology.register("a1", registration("h1", :system, %{cpu_count: 16}), @now)
+      :ok = Topology.register("a2", registration("h1", :session), @now)
+
+      # Not even after a registration without a host that says it is a system one.
+      down = %{host: nil, connection_type: :system, user: ""}
+      :ok = Topology.register("a2", down, @now)
+      assert %{connection_type: :session, user: "alice"} = Topology.get_connection("a2")
+
+      assert {:error, :host_claimed} =
+               Topology.register("a2", registration("h1", :system, %{cpu_count: 99}), @now)
+
+      assert Topology.get_host("h1").cpu_count == 16
+      assert Topology.refused?("a2")
+
+      # As the session agent it was, it is welcome again.
+      assert :ok = Topology.register("a2", registration("h1", :session), @now)
+      refute Topology.refused?("a2")
+    end
+
+    test "a refused agent stays bound to the host it had, until an administrator says so" do
+      :ok = Topology.register("a1", registration("h1"), @now)
+      :ok = Topology.register("a2", registration("h1", :session), @now)
+      {:error, :host_claimed} = Topology.register("a2", registration("h1"), @now)
+
+      assert %{host_uuid: "h1", refused_uuid: "h1"} = Topology.get_connection("a2")
+      # Asking again changes nothing, and neither does another host in between.
+      assert {:error, :host_claimed} = Topology.register("a2", registration("h1"), @now)
+      assert {:error, :identity_changed} = Topology.register("a2", registration("h2"), @now)
+      assert Topology.get_host("h2") == nil
+      assert {:error, :host_claimed} = Topology.register("a2", registration("h1"), @now)
+
+      # It does not stand in the way of the agent that has the host.
+      assert :ok = Topology.register("a1", registration("h1"), @now)
+
+      :ok = Topology.bind("a2", "h1")
+      assert :ok = Topology.register("a2", registration("h1"), @now)
+      assert %{host_uuid: "h1", connection_type: :system} = Topology.get_connection("a2")
+      refute Topology.refused?("a2")
+    end
+
+    test "a refused agent does not hold the host against a new one" do
+      :ok = Topology.register("a1", registration("h1"), @now)
+      :ok = Topology.register("a2", registration("h1", :session), @now)
+      {:error, :host_claimed} = Topology.register("a2", registration("h1"), @now)
+      EKV.delete(:topology_test, "topology/connections/a1")
+
+      assert :ok = Topology.register("a9", registration("h1"), @now)
+    end
+
+    test "an agent that does not say how it connects counts as a system one" do
+      :ok = Topology.register("a1", registration("h1", :system, %{cpu_count: 16}), @now)
+
+      assert {:error, :host_claimed} =
+               Topology.register("a2", registration("h1", :unknown, %{cpu_count: 99}), @now)
+
+      assert Topology.get_host("h1").cpu_count == 16
+    end
+
+    test "an agent may change its kind when no other agent has that kind" do
+      :ok = Topology.register("a1", registration("h1", :session), @now)
+      assert :ok = Topology.register("a1", registration("h1", :system), @now)
+      assert :ok = Topology.register("a1", registration("h1", :session), @now)
+      assert %{connection_type: :session} = Topology.get_connection("a1")
+    end
+
+    test "two agents an administrator allowed on one host keep registering" do
+      :ok = Topology.register("a1", registration("h1"), @now)
+      {:error, :host_claimed} = Topology.register("a2", registration("h1"), @now)
+      :ok = Topology.bind("a2", "h1")
+
+      for agent <- ["a2", "a1", "a2"] do
+        assert :ok = Topology.register(agent, %{host: nil, connection_type: :unknown}, @now)
+        assert :ok = Topology.register(agent, registration("h1"), @now)
+      end
+    end
+
+    test "a refused agent stays refused when it registers without a host" do
+      :ok = Topology.register("a1", registration("h1"), @now)
+      {:error, :host_claimed} = Topology.register("a2", registration("h1"), @now)
+      :ok = Topology.register("a2", %{host: nil, connection_type: :unknown}, @now)
+
+      assert Topology.refused?("a2")
+      assert %{host_uuid: nil, refused_uuid: "h1"} = Topology.get_connection("a2")
+    end
+
+    test "of several agents that claim a new host at once, one gets it" do
+      results =
+        1..6
+        |> Task.async_stream(&Topology.register("r#{&1}", registration("h1"), @now),
+          max_concurrency: 6,
+          timeout: 60_000
+        )
+        |> Enum.map(&elem(&1, 1))
+
+      assert Enum.count(results, &(&1 == :ok)) == 1
+      assert Enum.count(results, &(&1 == {:error, :host_claimed})) == 5
+    end
+
     test "a host with no connection left can be taken by a new agent" do
       :ok = Topology.register("a1", registration("h1"), @now)
       EKV.delete(:topology_test, "topology/connections/a1")
       assert :ok = Topology.register("a9", registration("h1"), @now)
+    end
+  end
+
+  describe "connections written by an older release" do
+    # As an older release left it: the agent has the host, and nothing says it was checked.
+    defp old_release(agent) do
+      :ok = Topology.register(agent, registration("h1"), @now)
+      forget_check(agent)
+    end
+
+    defp forget_check(agent) do
+      record = agent |> Topology.get_connection() |> Map.delete(:checked_as)
+      EKV.put(:topology_test, "topology/connections/" <> agent, record)
+    end
+
+    defp two_old_agents do
+      :ok = old_release("a1")
+
+      EKV.put(:topology_test, "topology/connections/a2", %{
+        Topology.get_connection("a1")
+        | agent_id: "a2"
+      })
+    end
+
+    test "an agent alone on its host registers and is checked from then on" do
+      :ok = old_release("a1")
+      # A session agent of the machine is another kind.
+      :ok = Topology.register("s1", registration("h1", :session), @now)
+      :ok = forget_check("s1")
+
+      # Without libvirt there is nothing to check yet.
+      :ok = Topology.register("a1", %{host: nil, connection_type: :unknown}, @now)
+      refute Map.has_key?(Topology.get_connection("a1"), :checked_as)
+
+      assert :ok = Topology.register("a1", registration("h1"), @now)
+      assert :ok = Topology.register("s1", registration("h1", :session), @now)
+      assert %{checked_as: [:system]} = Topology.get_connection("a1")
+      assert %{checked_as: [{:session, "alice"}]} = Topology.get_connection("s1")
+    end
+
+    test "two agents of one kind on a host are both refused until one is allowed" do
+      :ok = two_old_agents()
+
+      for agent <- ["a1", "a2", "a1", "a2"] do
+        assert {:error, :host_claimed} =
+                 Topology.register(agent, registration("h1", :system, %{cpu_count: 99}), @now)
+      end
+
+      assert Topology.get_host("h1").cpu_count == 16
+      # Nor does a new agent get the host while nobody decided.
+      assert {:error, :host_claimed} = Topology.register("a3", registration("h1"), @now)
+
+      :ok = Topology.bind("a2", "h1")
+
+      for _ <- 1..2 do
+        assert :ok = Topology.register("a2", registration("h1"), @now)
+        assert {:error, :host_claimed} = Topology.register("a1", registration("h1"), @now)
+      end
+
+      refute Topology.refused?("a2")
+      assert Topology.refused?("a1")
+    end
+
+    test "both agents can be allowed, and keep registering" do
+      :ok = two_old_agents()
+      {:error, :host_claimed} = Topology.register("a1", registration("h1"), @now)
+      {:error, :host_claimed} = Topology.register("a2", registration("h1"), @now)
+      :ok = Topology.bind("a1", "h1")
+      :ok = Topology.bind("a2", "h1")
+
+      for agent <- ["a1", "a2", "a1"] do
+        assert :ok = Topology.register(agent, %{host: nil, connection_type: :unknown}, @now)
+        assert :ok = Topology.register(agent, registration("h1"), @now)
+      end
+    end
+
+    test "one that comes back as another kind does not block the agent that has that kind" do
+      :ok = Topology.register("a1", registration("h1"), @now)
+      :ok = Topology.register("a2", registration("h1", :session), @now)
+      :ok = forget_check("a1")
+      :ok = forget_check("a2")
+
+      assert {:error, :host_claimed} = Topology.register("a2", registration("h1"), @now)
+      assert :ok = Topology.register("a1", registration("h1"), @now)
+
+      # It stays refused as a system agent, and is welcome as the session one it was.
+      assert {:error, :host_claimed} = Topology.register("a2", registration("h1"), @now)
+      assert :ok = Topology.register("a2", registration("h1", :session), @now)
+      assert {:error, :host_claimed} = Topology.register("a2", registration("h1"), @now)
+    end
+
+    test "the allowed agent comes back to its host although the other one is still refused" do
+      :ok = two_old_agents()
+      {:error, :host_claimed} = Topology.register("a1", registration("h1"), @now)
+      {:error, :host_claimed} = Topology.register("a2", registration("h1"), @now)
+      :ok = Topology.bind("a1", "h1")
+
+      {:error, :identity_changed} = Topology.register("a1", registration("h2"), @now)
+      assert :ok = Topology.register("a1", registration("h1"), @now)
+
+      :ok = Topology.register("a1", registration("h1", :session), @now)
+      assert :ok = Topology.register("a1", registration("h1"), @now)
+      assert {:error, :host_claimed} = Topology.register("a2", registration("h1"), @now)
+    end
+
+    test "being checked as one kind does not count for another" do
+      :ok = two_old_agents()
+      {:error, :host_claimed} = Topology.register("a1", registration("h1"), @now)
+
+      assert :ok = Topology.register("a2", registration("h1", :session), @now)
+      assert {:error, :host_claimed} = Topology.register("a2", registration("h1"), @now)
     end
   end
 
@@ -158,8 +403,56 @@ defmodule Svmm.TopologyTest do
       # Nothing was taken from it: not the old host, not a new one.
       assert Topology.get_host("h2") == nil
       assert Topology.get_host("h1").cpu_count == 16
-      assert %{host_uuid: "h1", refused_uuid: "h2"} = Topology.get_connection("a1")
+      assert %{host_uuid: "h1", refused_uuid: "h2"} = conn = Topology.get_connection("a1")
+      # Its pools and networks are not those of the host any more.
+      assert %{libvirt_status: :unavailable, libvirt_error: "the agent belongs to" <> _} = conn
       assert Topology.refused?("a1")
+
+      # Libvirt going down on the other machine does not make it the old host again.
+      :ok = Topology.register("a1", %{host: nil, connection_type: :unknown}, @now)
+      assert Topology.refused?("a1")
+
+      # The right host does.
+      :ok = Topology.register("a1", registration("h1"), @now)
+      refute Topology.refused?("a1")
+      assert %{libvirt_status: :ok, libvirt_error: ""} = Topology.get_connection("a1")
+    end
+
+    test "it is allowed as what it claimed to be, not as what it was" do
+      :ok = Topology.register("a1", registration("h1"), @now)
+      :ok = Topology.register("s1", registration("h2", :session), @now)
+
+      # A former system agent comes from h2 as the session agent of the same user as s1.
+      claim = registration("h2", :session)
+      {:error, :identity_changed} = Topology.register("a1", claim, @now)
+      :ok = Topology.bind("a1", "h2")
+      assert %{checked_as: [{:session, "alice"}]} = conn = Topology.get_connection("a1")
+      assert %{connection_type: :session, user: "alice", host_uuid: "h2"} = conn
+      assert :ok = Topology.register("a1", claim, @now)
+      assert {:error, :host_claimed} = Topology.register("s2", claim, @now)
+    end
+
+    test "a claim refused while the agent is alive elsewhere only leaves a record" do
+      :ok = Topology.register("a1", registration("h1"), @now)
+      :ok = Topology.register("s1", registration("h1", :session), @now)
+      before = Topology.get_connection("s1")
+
+      for _ <- 1..2 do
+        assert {:error, :host_claimed} =
+                 Topology.register("s1", registration("h1"), @now, alive_elsewhere?: true)
+      end
+
+      assert Map.delete(Topology.get_connection("s1"), :refusals) == before
+      assert Topology.refusals("s1") == [%{host: "h1", kind: :system}]
+      :ok = Topology.register("s1", registration("h1", :session), @now)
+      assert Topology.refusals("s1") == []
+    end
+
+    test "the refusals that are kept have a limit" do
+      :ok = Topology.register("a1", registration("h1"), @now)
+      for n <- 1..30, do: Topology.note_refusal("a1", registration("copy#{n}"))
+      assert [%{host: "copy11"} | _] = kept = Topology.refusals("a1")
+      assert length(kept) == 20
     end
 
     test "the host may change its name and its hardware, the UUID stays" do

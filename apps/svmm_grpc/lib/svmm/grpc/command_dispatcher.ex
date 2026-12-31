@@ -19,14 +19,28 @@ defmodule Svmm.Grpc.CommandDispatcher do
     GenServer.start_link(__MODULE__, opts, name: name)
   end
 
+  @doc "Makes `pid` the stream of the agent. One that loses its place gets `:stream_replaced`."
   @spec register_stream(String.t(), pid(), GenServer.server()) :: :ok
   def register_stream(agent_id, pid, server \\ @name) do
     GenServer.call(server, {:register_stream, agent_id, pid})
   end
 
-  @spec unregister_stream(String.t(), GenServer.server()) :: :ok
-  def unregister_stream(agent_id, server \\ @name) do
-    GenServer.call(server, {:unregister_stream, agent_id})
+  @doc "Ends the stream of the agent if it is `pid`, and says whether it was."
+  @spec unregister_stream(String.t(), pid(), GenServer.server()) :: boolean()
+  def unregister_stream(agent_id, pid, server \\ @name) do
+    GenServer.call(server, {:unregister_stream, agent_id, pid})
+  end
+
+  @doc "The pid of the agent's stream, or `nil`."
+  @spec stream(String.t(), GenServer.server()) :: pid() | nil
+  def stream(agent_id, server \\ @name) do
+    GenServer.call(server, {:stream, agent_id})
+  end
+
+  @doc "Takes the stream away from the agent, whoever has it. That one gets `:stream_replaced`."
+  @spec drop_stream(String.t(), GenServer.server()) :: :ok
+  def drop_stream(agent_id, server \\ @name) do
+    GenServer.call(server, {:drop_stream, agent_id})
   end
 
   @spec send_command(String.t(), Command.t(), GenServer.server()) ::
@@ -54,29 +68,43 @@ defmodule Svmm.Grpc.CommandDispatcher do
 
   @impl true
   def handle_call({:register_stream, agent_id, pid}, _from, state) do
-    # Demonitor previous pid for this agent if any
-    state =
-      case Map.get(state.streams, agent_id) do
-        {_old_pid, ref} ->
-          Process.demonitor(ref, [:flush])
-          %{state | monitors: Map.delete(state.monitors, ref)}
+    case Map.get(state.streams, agent_id) do
+      {^pid, _ref} ->
+        {:reply, :ok, state}
 
-        _ ->
-          state
-      end
+      {held_by, _ref} ->
+        send(held_by, :stream_replaced)
+        {:reply, :ok, state |> remove_agent_stream(agent_id) |> add_agent_stream(agent_id, pid)}
 
-    ref = Process.monitor(pid)
-    streams = Map.put(state.streams, agent_id, {pid, ref})
-    monitors = Map.put(state.monitors, ref, agent_id)
-
-    Logger.info("Agent #{agent_id} registered gRPC command stream (pid: #{inspect(pid)})")
-    {:reply, :ok, %{state | streams: streams, monitors: monitors}}
+      nil ->
+        {:reply, :ok, add_agent_stream(state, agent_id, pid)}
+    end
   end
 
   @impl true
-  def handle_call({:unregister_stream, agent_id}, _from, state) do
-    state = remove_agent_stream(state, agent_id)
-    {:reply, :ok, state}
+  def handle_call({:unregister_stream, agent_id, pid}, _from, state) do
+    case Map.get(state.streams, agent_id) do
+      {^pid, _ref} -> {:reply, true, remove_agent_stream(state, agent_id)}
+      _ -> {:reply, false, state}
+    end
+  end
+
+  @impl true
+  def handle_call({:stream, agent_id}, _from, state) do
+    case Map.get(state.streams, agent_id) do
+      {pid, _ref} -> {:reply, pid, state}
+      nil -> {:reply, nil, state}
+    end
+  end
+
+  @impl true
+  def handle_call({:drop_stream, agent_id}, {caller, _tag}, state) do
+    case Map.get(state.streams, agent_id) do
+      {pid, _ref} when pid != caller -> send(pid, :stream_replaced)
+      _ -> :ok
+    end
+
+    {:reply, :ok, remove_agent_stream(state, agent_id)}
   end
 
   @impl true
@@ -111,6 +139,17 @@ defmodule Svmm.Grpc.CommandDispatcher do
         Logger.info("Agent #{agent_id} gRPC command stream disconnected")
         {:noreply, remove_agent_stream(state, agent_id)}
     end
+  end
+
+  defp add_agent_stream(state, agent_id, pid) do
+    ref = Process.monitor(pid)
+    Logger.info("Agent #{agent_id} registered gRPC command stream (pid: #{inspect(pid)})")
+
+    %{
+      state
+      | streams: Map.put(state.streams, agent_id, {pid, ref}),
+        monitors: Map.put(state.monitors, ref, agent_id)
+    }
   end
 
   defp remove_agent_stream(state, agent_id) do
