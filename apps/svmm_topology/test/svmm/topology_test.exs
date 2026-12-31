@@ -162,14 +162,18 @@ defmodule Svmm.TopologyTest do
       task =
         Topology.one_agent_at_a_time("a1", fn ->
           :ok = Topology.register("a1", registration("h1"), @now)
-          task = Task.async(fn -> Topology.note_copy("a1", "h2") end)
+          task = Task.async(fn -> Topology.note_refusal("a1", registration("h2")) end)
           assert Task.yield(task, 100) == nil
           task
         end)
 
-      assert Task.await(task) == :new
+      assert Task.await(task) == :ok
       assert catch_throw(Topology.one_agent_at_a_time("a1", fn -> throw(:x) end)) == :x
-      assert Task.await(Task.async(fn -> Topology.note_copy("a1", "h2") end)) == :known
+
+      assert Task.await(Task.async(fn -> Topology.note_refusal("a1", registration("h2")) end)) ==
+               :ok
+
+      assert Topology.refusals("a1") == [%{host: "h2", kind: :system}]
     end
 
     test "an agent let in as a session one cannot come back as a second system one" do
@@ -412,6 +416,43 @@ defmodule Svmm.TopologyTest do
       :ok = Topology.register("a1", registration("h1"), @now)
       refute Topology.refused?("a1")
       assert %{libvirt_status: :ok, libvirt_error: ""} = Topology.get_connection("a1")
+    end
+
+    test "it is allowed as what it claimed to be, not as what it was" do
+      :ok = Topology.register("a1", registration("h1"), @now)
+      :ok = Topology.register("s1", registration("h2", :session), @now)
+
+      # A former system agent comes from h2 as the session agent of the same user as s1.
+      claim = registration("h2", :session)
+      {:error, :identity_changed} = Topology.register("a1", claim, @now)
+      :ok = Topology.bind("a1", "h2")
+      assert %{checked_as: [{:session, "alice"}]} = conn = Topology.get_connection("a1")
+      assert %{connection_type: :session, user: "alice", host_uuid: "h2"} = conn
+      assert :ok = Topology.register("a1", claim, @now)
+      assert {:error, :host_claimed} = Topology.register("s2", claim, @now)
+    end
+
+    test "a claim refused while the agent is alive elsewhere only leaves a record" do
+      :ok = Topology.register("a1", registration("h1"), @now)
+      :ok = Topology.register("s1", registration("h1", :session), @now)
+      before = Topology.get_connection("s1")
+
+      for _ <- 1..2 do
+        assert {:error, :host_claimed} =
+                 Topology.register("s1", registration("h1"), @now, alive_elsewhere?: true)
+      end
+
+      assert Map.delete(Topology.get_connection("s1"), :refusals) == before
+      assert Topology.refusals("s1") == [%{host: "h1", kind: :system}]
+      :ok = Topology.register("s1", registration("h1", :session), @now)
+      assert Topology.refusals("s1") == []
+    end
+
+    test "the refusals that are kept have a limit" do
+      :ok = Topology.register("a1", registration("h1"), @now)
+      for n <- 1..30, do: Topology.note_refusal("a1", registration("copy#{n}"))
+      assert [%{host: "copy11"} | _] = kept = Topology.refusals("a1")
+      assert length(kept) == 20
     end
 
     test "the host may change its name and its hardware, the UUID stays" do

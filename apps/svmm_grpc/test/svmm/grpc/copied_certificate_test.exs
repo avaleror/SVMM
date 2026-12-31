@@ -44,9 +44,9 @@ defmodule Svmm.Grpc.CopiedCertificateTest do
     assert stream_of(ctx.id) == ctx.good_pid
     assert %{status: :online} = Registry.get_agent(ctx.id)
 
-    assert Map.delete(Topology.get_connection(ctx.id), :copy_seen) == before
+    assert Map.delete(Topology.get_connection(ctx.id), :refusals) == before
     refute Topology.refused?(ctx.id)
-    assert %{copy_seen: "copy-" <> _} = Topology.get_connection(ctx.id)
+    assert %{refusals: [%{host: "copy-" <> _, kind: :system}]} = Topology.get_connection(ctx.id)
 
     # The agent still gets commands, and what it says is still taken.
     assert {:ok, _} = Svmm.Agents.command(ctx.id, :ping)
@@ -275,6 +275,78 @@ defmodule Svmm.Grpc.CopiedCertificateTest do
     refute CommandDispatcher.connected?(id)
     assert Topology.refused?(id)
     assert stream_of(ctx.id) == ctx.good_pid
+  end
+
+  test "a second connection of another kind is recorded once, and does not get in later", ctx do
+    id = "ses-#{ctx.id}"
+    session = connect(ctx.port)
+    register(session, id, ctx.host, :CONNECTION_TYPE_SESSION)
+    assert eventually(fn -> CommandDispatcher.connected?(id) end)
+    before = Topology.get_connection(id)
+
+    for _ <- 1..2 do
+      other = connect(ctx.port)
+      register(other, id, ctx.host)
+      assert {:error, %GRPC.RPCError{status: 7}} = closed(other)
+    end
+
+    assert [_once] = Audit.list(action: "agent.host_claim_refused", actor: id)
+    assert %{refusals: [%{host: host, kind: :system}]} = Topology.get_connection(id)
+    assert host == ctx.host
+    assert Map.delete(Topology.get_connection(id), :refusals) == before
+
+    # The accepted one says its libvirt is down, on its own stream: it stays, and so does the record.
+    register(session, id, nil, :CONNECTION_TYPE_SESSION)
+
+    assert eventually(fn ->
+             match?(%{libvirt_status: :unavailable}, Topology.get_connection(id))
+           end)
+
+    assert CommandDispatcher.connected?(id)
+
+    leave(%{good_pid: stream_of(id), good: session})
+    other = connect(ctx.port)
+    register(other, id, nil)
+    assert {:error, %GRPC.RPCError{status: 7}} = closed(other)
+    refute CommandDispatcher.connected?(id)
+
+    # With its own host and kind it is the agent again.
+    again = connect(ctx.port)
+    register(again, id, ctx.host, :CONNECTION_TYPE_SESSION)
+    assert eventually(fn -> CommandDispatcher.connected?(id) end)
+    refute is_map_key(Topology.get_connection(id), :refusals)
+  end
+
+  test "a copy seen while the agent was connected does not get in without a host later", ctx do
+    copy = connect(ctx.port)
+    register(copy, ctx.id, "copy-#{ctx.id}")
+    assert {:error, _} = closed(copy)
+    leave(ctx)
+
+    copy = connect(ctx.port)
+    register(copy, ctx.id, nil)
+    assert {:error, %GRPC.RPCError{status: 7}} = closed(copy)
+    refute CommandDispatcher.connected?(ctx.id)
+
+    good = connect(ctx.port)
+    register(good, ctx.id, ctx.host)
+    assert eventually(fn -> CommandDispatcher.connected?(ctx.id) end)
+  end
+
+  test "two copies that take turns are recorded once each, with the agent there or away", ctx do
+    try_both = fn ->
+      for name <- ["copy1", "copy2", "copy1", "copy2"] do
+        copy = connect(ctx.port)
+        register(copy, ctx.id, "#{name}-#{ctx.id}")
+        assert {:error, %GRPC.RPCError{status: 7}} = closed(copy)
+      end
+    end
+
+    try_both.()
+    assert length(Audit.list(action: "agent.identity_changed", actor: ctx.id)) == 2
+    leave(ctx)
+    try_both.()
+    assert length(Audit.list(action: "agent.identity_changed", actor: ctx.id)) == 2
   end
 
   test "nothing but a registration makes a stream the agent's", ctx do

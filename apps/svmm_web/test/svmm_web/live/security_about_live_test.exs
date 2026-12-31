@@ -67,15 +67,35 @@ defmodule SvmmWeb.SecurityAboutLiveTest do
       {:ok, view, _} = live(conn, ~p"/admin/security")
       refute has_element?(view, "#copied-agents")
 
-      Ingress.copy_refused("sec-c1", %{host: %{uuid: "sec-h6"}}, agent: :connected)
+      for host <- ["sec-h6", "sec-h7", "sec-h6"],
+          do: Ingress.copy_refused("sec-c1", %{host: %{uuid: host}}, agent: :connected)
+
       view |> element("#refresh-log") |> render_click()
-      assert has_element?(view, "#copy-sec-c1", "sec-h6")
+      assert has_element?(view, "#copied-agents [data-agent=sec-c1]", "sec-h6")
+      assert has_element?(view, "#copied-agents [data-agent=sec-c1]", "sec-h7")
       assert has_element?(view, "#refused-empty")
       refute has_element?(view, "#allow-sec-c1")
 
       register("sec-c1", "sec-h5")
       view |> element("#refresh-log") |> render_click()
       refute has_element?(view, "#copied-agents")
+    end
+
+    test "says what else was refused with the id of an agent", %{conn: conn} do
+      register("sec-d1", "sec-h8")
+      register("sec-d2", "sec-h8", :session)
+      host = %{uuid: "sec-h8"}
+      Svmm.Topology.note_refusal("sec-d2", %{host: host, connection_type: :system})
+      register("sec-d3", "sec-h9")
+      # It never had a host of its own, and claimed two.
+      register("sec-d4", "sec-h8")
+      register("sec-d4", "sec-h9")
+
+      {:ok, view, _} = live(conn, ~p"/admin/security")
+      others = "#copied-agents [data-agent="
+      assert has_element?(view, others <> "sec-d2]", "as the system agent too")
+      assert has_element?(view, "#refused-sec-d4", "sec-h9")
+      assert has_element?(view, others <> "sec-d4]", "claimed the host sec-h8 before")
     end
 
     test "says when an agent connects to its host as another one does, and can allow it",

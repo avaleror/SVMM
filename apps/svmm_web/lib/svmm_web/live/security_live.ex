@@ -69,8 +69,12 @@ defmodule SvmmWeb.SecurityLive do
     socket
     |> assign(:entries, Audit.list([limit: @limit] ++ opts))
     |> assign(:refused, Enum.filter(connections, &is_binary(&1[:refused_uuid])))
-    |> assign(:copies, Enum.filter(connections, &is_binary(&1[:copy_seen])))
+    |> assign(:others, for(c <- connections, r <- others(c), do: {c, r}))
   end
+
+  # What was refused with the id of an agent, except what waits for a decision (listed above it).
+  defp others(c),
+    do: Enum.reject(Map.get(c, :refusals, []), &(&1.host == c[:refused_uuid]))
 
   defp limit, do: @limit
 
@@ -89,15 +93,29 @@ defmodule SvmmWeb.SecurityLive do
     do: "duplicate host UUID: claims the host #{uuid}, which belongs to another agent"
 
   defp reason(%{host_uuid: uuid, refused_uuid: uuid} = c),
-    do: "connects to its host #{uuid} as #{kind(c)}, and so does another agent"
+    do: "connects to its host #{uuid} as #{kind(c[:refused_as])}, and so does another agent"
 
   defp reason(%{host_uuid: bound, refused_uuid: uuid}),
     do:
       "duplicate agent id or certificate: it belongs to the host #{bound}, " <>
         "but was used by the host #{uuid}"
 
-  defp kind(%{connection_type: :session, user: user}), do: "the session agent of #{user}"
-  defp kind(_conn), do: "the system agent"
+  # What was refused to a stream while the agent was connected on another one.
+  defp other_reason(%{host_uuid: nil}, %{host: host}),
+    do: "claimed the host #{host} before, which belongs to another agent. It was refused"
+
+  defp other_reason(%{host_uuid: host}, %{host: host, kind: kind}),
+    do:
+      "tried to connect to its host #{host} as #{kind(kind)} too, as another agent does. " <>
+        "That connection was refused, and the agent is not affected"
+
+  defp other_reason(%{host_uuid: bound}, %{host: host}),
+    do:
+      "belongs to the host #{bound}, which is not affected. The host #{host} used the same agent " <>
+        "id or certificate and was refused"
+
+  defp kind({:session, user}), do: "the session agent of #{user}"
+  defp kind(_system), do: "the system agent"
 
   @impl true
   def render(assigns) do
@@ -162,21 +180,20 @@ defmodule SvmmWeb.SecurityLive do
       </section>
 
       <section
-        :if={@copies != []}
+        :if={@others != []}
         id="copied-agents"
         class="mb-8 rounded-xl border border-error/50 p-4 text-sm"
         aria-labelledby="copies-title"
       >
-        <h2 id="copies-title" class="mb-2 font-semibold">Another machine used the id of an agent</h2>
+        <h2 id="copies-title" class="mb-2 font-semibold">Refused with the id of a known agent</h2>
         <ul class="list-disc pl-5">
-          <li :for={c <- @copies} id={"copy-#{c.agent_id}"}>
+          <li :for={{c, r} <- @others} data-agent={c.agent_id} data-host={r.host}>
             <span class="font-mono text-xs">{c.agent_id}</span>
-            belongs to the host {c.host_uuid}, which is not affected. The host {c.copy_seen} connected with the same
-            agent id or certificate and was refused.
+            {other_reason(c, r)}.
           </li>
         </ul>
         <p class="mt-2 text-base-content/65">
-          If you did not copy it, replace the certificate. If the agent moved to the other host, stop it on the
+          If another host has the certificate and you did not copy it, replace the certificate. If the agent moved to the other host, stop it on the
           first one: the other then appears above, to be allowed.
         </p>
       </section>

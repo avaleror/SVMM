@@ -20,7 +20,7 @@ defmodule Svmm.Grpc.AgentServer do
     * It names the agent's host: it takes the place of an older stream, which is what an agent
       that was restarted looks like.
     * It cannot name a host (libvirt is down), or the agent has no host yet: only when no other
-      stream of the agent is alive, and the agent was not refused before.
+      stream of the agent is alive, and nothing was refused with its id since it last registered.
     * It names another host: refused. It is a copied certificate, or a host that was reinstalled.
     * It names a host that belongs to another agent: refused.
 
@@ -205,10 +205,7 @@ defmodule Svmm.Grpc.AgentServer do
     cond do
       bound not in [nil, uuid] -> refuse_host(ev, other?)
       bound == nil and other? -> wait(id)
-      # Refused without a trace on the agent, which is alive: once it is gone, the next try waits
-      # for an administrator.
-      other? and not Topology.may_claim?(id, ev.payload) -> refuse_kind(id, uuid)
-      true -> accept(ev, in?)
+      true -> accept(ev, in?, other?)
     end
   end
 
@@ -217,25 +214,29 @@ defmodule Svmm.Grpc.AgentServer do
       other_alive?(id) ->
         wait(id)
 
-      Topology.refused?(id) ->
+      # A stream that is in is the agent, whatever was refused to others.
+      Topology.refused?(id) or (not in? and Topology.refusals(id) != []) ->
         leave(id)
 
         {:refused, GRPC.Status.permission_denied(),
-         "#{id} was refused the host it claimed: it waits for an administrator, or for a " <>
+         "a host was refused with the id of #{id}: it waits for an administrator, or for a " <>
            "registration with its own host"}
 
       true ->
-        accept(ev, in?)
+        accept(ev, in?, false)
     end
   end
 
-  defp accept(%Event{agent_id: id} = ev, in?) do
-    case Ingress.register(ev, fn -> CommandDispatcher.register_stream(id, self()) end) do
+  # With `other?`, another stream has the agent, and keeps it when this one is refused.
+  defp accept(%Event{agent_id: id} = ev, in?, other?) do
+    accepted = fn -> CommandDispatcher.register_stream(id, self()) end
+
+    case Ingress.register(ev, accepted, alive_elsewhere?: other?) do
       :ok ->
         :ok
 
       {:error, :host_claimed} ->
-        leave(id)
+        unless other?, do: leave(id)
         refuse_claim(id, ev.payload.host.uuid)
 
       {:error, _invalid} ->
@@ -254,15 +255,6 @@ defmodule Svmm.Grpc.AgentServer do
   defp refuse_claim(id, uuid) do
     {:refused, GRPC.Status.permission_denied(),
      "duplicate host UUID: #{uuid} belongs to another agent than #{id}"}
-  end
-
-  defp refuse_kind(id, uuid) do
-    Logger.warning(
-      "Refused a second connection of #{id}: it is of another kind (system or session) than " <>
-        "the one that is alive, and another agent has the host #{uuid} as that kind"
-    )
-
-    refuse_claim(id, uuid)
   end
 
   # Another machine with the id of this agent (`Svmm.Agents.Ingress.copy_refused/3`).

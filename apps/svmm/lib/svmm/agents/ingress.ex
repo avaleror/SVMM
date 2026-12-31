@@ -81,15 +81,16 @@ defmodule Svmm.Agents.Ingress do
   @doc """
   Takes a registration. `accepted` runs once the topology took it and before anybody is told, so
   that whoever reacts to it can already send the agent a command. One that is refused changes
-  nothing of what the runtime layer knows of the agent.
+  nothing of what the runtime layer knows of the agent. The options are those of
+  `Svmm.Topology.register/4`.
   """
-  @spec register(Event.t(), (-> term())) ::
+  @spec register(Event.t(), (-> term()), alive_elsewhere?: boolean()) ::
           :ok | {:error, :invalid_registration | :host_claimed | :identity_changed}
-  def register(%Event{kind: :registration, agent_id: id} = ev, accepted) do
+  def register(%Event{kind: :registration, agent_id: id} = ev, accepted, opts \\ []) do
     now = ev.received_at || DateTime.utc_now()
-    before = claim(id)
+    before = Topology.refusals(id)
 
-    case Topology.register(id, ev.payload, now) do
+    case Topology.register(id, ev.payload, now, opts) do
       :ok ->
         accepted.()
         Registry.touch_at(id, registry_metadata(ev), now)
@@ -98,21 +99,15 @@ defmodule Svmm.Agents.Ingress do
 
       {:error, reason} = error ->
         # The agent keeps trying: only the first time says something.
-        if reason == :invalid_registration or claim(id) != before,
+        if reason == :invalid_registration or Topology.refusals(id) != before,
           do: report_refused(reason, id, ev.payload)
 
         error
     end
   end
 
-  # What a refused registration leaves on the connection: the host, and as what it was claimed.
-  defp claim(agent_id) do
-    with %{} = conn <- Topology.get_connection(agent_id),
-         do: Map.take(conn, [:refused_uuid, :connection_type, :user])
-  end
-
   # An agent that claimed a host that belongs to another agent says nothing about that host or its
-  # VMs (see `Svmm.Topology.register/3`). Its connection is closed too (`Svmm.Grpc.AgentServer`).
+  # VMs (see `Svmm.Topology.register/4`). Its connection is closed too (`Svmm.Grpc.AgentServer`).
   defp refused_claim?(%Event{kind: kind, agent_id: agent_id})
        when kind in [:vm, :vm_sync_complete, :host_resources],
        do: Topology.refused?(agent_id)
@@ -167,18 +162,14 @@ defmodule Svmm.Agents.Ingress do
   administrator, as after a reinstall. What the runtime layer knows of the agent stays either way.
   """
   @spec copy_refused(String.t(), map(), agent: :connected | :away) :: :ok
-  def copy_refused(agent_id, %{host: %{uuid: uuid}}, agent: :connected) do
-    if Topology.note_copy(agent_id, uuid) == :new, do: report_copy(agent_id, uuid)
-    :ok
-  end
+  def copy_refused(agent_id, %{host: %{uuid: uuid}} = payload, agent: where) do
+    before = Topology.refusals(agent_id)
 
-  def copy_refused(agent_id, %{host: %{uuid: uuid}} = payload, agent: :away) do
-    before = Topology.get_connection(agent_id)
+    if where == :connected,
+      do: Topology.note_refusal(agent_id, payload),
+      else: Topology.register(agent_id, payload, DateTime.utc_now())
 
-    if Topology.register(agent_id, payload, DateTime.utc_now()) == {:error, :identity_changed} and
-         before[:refused_uuid] != uuid,
-       do: report_copy(agent_id, uuid)
-
+    if Topology.refusals(agent_id) != before, do: report_copy(agent_id, uuid)
     :ok
   end
 
