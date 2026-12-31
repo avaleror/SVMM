@@ -296,30 +296,41 @@ defmodule Svmm.Topology do
   so a lock on this node is enough.
   """
   @spec one_agent_at_a_time(String.t(), (-> result)) :: result when result: term()
-  def one_agent_at_a_time(agent_id, fun) do
+  def one_agent_at_a_time(agent_id, fun), do: locked({:agent, agent_id}, fun)
+
+  @doc """
+  Runs `fun` while nobody else decides who may have the host `uuid`. May be nested. Whoever also
+  needs `one_agent_at_a_time/2` takes that one first.
+  """
+  @spec one_host_at_a_time(String.t(), (-> result)) :: result when result: term()
+  def one_host_at_a_time(uuid, fun), do: locked({:host, uuid}, fun)
+
+  # Claims of one host are decided one after the other too. Always the agent first, then the host.
+  defp one_agent_and_host(agent_id, uuid, fun),
+    do: one_agent_at_a_time(agent_id, fn -> one_host_at_a_time(uuid, fun) end)
+
+  defp locked(what, fun) do
     # `:global` does not count: an inner lock on the same thing would release the outer one.
-    held = {__MODULE__, :agent, agent_id}
+    held = {__MODULE__, what}
 
     if Process.get(held) do
       fun.()
     else
-      locked({:agent, agent_id}, fn ->
-        Process.put(held, true)
+      :global.trans(
+        {held, self()},
+        fn ->
+          Process.put(held, true)
 
-        try do
-          fun.()
-        after
-          Process.delete(held)
-        end
-      end)
+          try do
+            fun.()
+          after
+            Process.delete(held)
+          end
+        end,
+        [node()]
+      )
     end
   end
-
-  # Claims of one host are decided one after the other too. Always the agent first, then the host.
-  defp one_agent_and_host(agent_id, uuid, fun),
-    do: one_agent_at_a_time(agent_id, fn -> locked({:host, uuid}, fun) end)
-
-  defp locked(what, fun), do: :global.trans({{__MODULE__, what}, self()}, fun, [node()])
 
   @doc """
   Whether the connection of `agent_id` was refused the host it claimed: that host UUID already

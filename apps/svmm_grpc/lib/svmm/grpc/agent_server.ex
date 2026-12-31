@@ -24,6 +24,11 @@ defmodule Svmm.Grpc.AgentServer do
     * It names another host: refused. It is a copied certificate, or a host that was reinstalled.
     * It names a host that belongs to another agent: refused.
 
+  On one host, a system agent and session agents are never connected at the same time. Session
+  agents of several users may be. When a system agent registers, the session agents of its host
+  are disconnected and told why, and they are refused while it is connected. What the server knows
+  of their VMs stays. Only the streams count, so a system agent that is gone keeps nobody out.
+
   A refused stream is closed. The agent connects again on its own (at most every 30 seconds), so
   one that had to wait gets in when the older stream ends or has been silent for two minutes, and
   one that waits for an administrator when that one allows it.
@@ -110,6 +115,10 @@ defmodule Svmm.Grpc.AgentServer do
           status: GRPC.Status.aborted(),
           message: "a newer connection of this agent took its place"
 
+      {:displaced, message} ->
+        Logger.info("Closing the stream of #{agent_id}: #{message}")
+        raise GRPC.RPCError, status: GRPC.Status.failed_precondition(), message: message
+
       :client_finished ->
         disconnected(agent_id)
 
@@ -190,9 +199,18 @@ defmodule Svmm.Grpc.AgentServer do
   defp decide(id, in?, fun) do
     Topology.one_agent_at_a_time(id, fn ->
       if in? and CommandDispatcher.stream(id) != self(),
-        do: {:refused, GRPC.Status.aborted(), "this stream is no longer the one of the agent"},
+        do: no_longer_in(),
         else: fun.()
     end)
+  end
+
+  # An event that was waiting when the stream lost its place: say why, when that is known.
+  defp no_longer_in do
+    receive do
+      {:displaced, message} -> {:refused, GRPC.Status.failed_precondition(), message}
+    after
+      0 -> {:refused, GRPC.Status.aborted(), "this stream is no longer the one of the agent"}
+    end
   end
 
   # Whether a stream may speak for the agent (see the moduledoc). It becomes the agent's stream
@@ -228,7 +246,81 @@ defmodule Svmm.Grpc.AgentServer do
   end
 
   # With `other?`, another stream has the agent, and keeps it when this one is refused.
-  defp accept(%Event{agent_id: id} = ev, in?, other?) do
+  defp accept(%Event{agent_id: id, payload: payload} = ev, in?, other?) do
+    host = (payload[:host] || %{})[:uuid] || Topology.bound_host(id)
+
+    # Who is connected to the host is decided together with who comes in: of a system and a session
+    # agent that come at once, the system one stays.
+    alone_on(host, fn ->
+      system = if session?(id, payload), do: system_agent(host, id)
+
+      if system,
+        do: refuse_session(id, host, system, other?),
+        else: take_and_make_room(ev, host, in?, other?)
+    end)
+  end
+
+  defp take_and_make_room(%Event{agent_id: id} = ev, host, in?, other?),
+    do: with(:ok <- take_registration(ev, in?, other?), do: make_room(host, id))
+
+  defp refuse_session(id, host, system, other?) do
+    unless other?, do: leave(id)
+    {:refused, GRPC.Status.failed_precondition(), no_session(host, system)}
+  end
+
+  defp alone_on(nil, fun), do: fun.()
+  defp alone_on(host, fun), do: Topology.one_host_at_a_time(host, fun)
+
+  # What an agent without libvirt says of its kind does not count: it keeps the one it had.
+  defp session?(_id, %{host: %{}} = payload), do: payload[:connection_type] == :session
+
+  defp session?(id, payload),
+    do: (Topology.get_connection(id) || payload)[:connection_type] == :session
+
+  # The system agent that is connected to the host now, or `nil`.
+  defp system_agent(host, except) do
+    Enum.find_value(connected_to(host, except), fn conn ->
+      if conn.connection_type != :session and not silent?(conn.agent_id), do: conn.agent_id
+    end)
+  end
+
+  # The other agents with a stream that belong to the host.
+  defp connected_to(nil, _except), do: []
+
+  defp connected_to(host, except) do
+    for conn <- Topology.list_connections(),
+        conn.host_uuid == host and conn.agent_id != except,
+        CommandDispatcher.stream(conn.agent_id) != nil,
+        do: conn
+  end
+
+  # A system agent sends the session ones away. A session agent only got in next to a system one
+  # that has been silent for long: that one is taken for dead, and comes back with a registration.
+  defp make_room(host, id) do
+    session? = match?(%{connection_type: :session}, Topology.get_connection(id))
+
+    for conn <- connected_to(host, id), conn.connection_type == :session != session? do
+      unless session?, do: Ingress.session_closed(conn, id)
+
+      message =
+        if session?,
+          do:
+            "nothing was heard of this system agent for long, and a session agent took its host",
+          else: no_session(host, id)
+
+      CommandDispatcher.drop_stream(conn.agent_id, CommandDispatcher, {:displaced, message})
+      Registry.mark_offline(conn.agent_id, :disconnected)
+    end
+
+    :ok
+  end
+
+  defp no_session(host, system) do
+    "the system agent #{system} is connected to the host #{host}, so this server takes no " <>
+      "session agents of it. The VMs of the session were not touched"
+  end
+
+  defp take_registration(%Event{agent_id: id} = ev, in?, other?) do
     accepted = fn -> CommandDispatcher.register_stream(id, self()) end
 
     case Ingress.register(ev, accepted, alive_elsewhere?: other?) do

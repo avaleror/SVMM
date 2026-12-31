@@ -37,10 +37,10 @@ defmodule Svmm.Grpc.CommandDispatcher do
     GenServer.call(server, {:stream, agent_id})
   end
 
-  @doc "Takes the stream away from the agent, whoever has it. That one gets `:stream_replaced`."
-  @spec drop_stream(String.t(), GenServer.server()) :: :ok
-  def drop_stream(agent_id, server \\ @name) do
-    GenServer.call(server, {:drop_stream, agent_id})
+  @doc "Takes the stream away from the agent, whoever has it. That one gets `notice`."
+  @spec drop_stream(String.t(), GenServer.server(), term()) :: :ok
+  def drop_stream(agent_id, server \\ @name, notice \\ :stream_replaced) do
+    GenServer.call(server, {:drop_stream, agent_id, notice})
   end
 
   @spec send_command(String.t(), Command.t(), GenServer.server()) ::
@@ -98,9 +98,9 @@ defmodule Svmm.Grpc.CommandDispatcher do
   end
 
   @impl true
-  def handle_call({:drop_stream, agent_id}, {caller, _tag}, state) do
+  def handle_call({:drop_stream, agent_id, notice}, {caller, _tag}, state) do
     case Map.get(state.streams, agent_id) do
-      {pid, _ref} when pid != caller -> send(pid, :stream_replaced)
+      {pid, _ref} when pid != caller -> send(pid, notice)
       _ -> :ok
     end
 

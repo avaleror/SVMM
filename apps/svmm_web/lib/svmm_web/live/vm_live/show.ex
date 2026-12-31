@@ -995,7 +995,8 @@ defmodule SvmmWeb.VmLive.Show do
     offline? = not (vm.alive? and not socket.assigns.removed?)
 
     if offline? do
-      {:noreply, put_flash(socket, :error, "The host is offline: the VM cannot be deleted now.")}
+      {:noreply,
+       put_flash(socket, :error, Svmm.VmActions.away(vm) <> ": the VM cannot be deleted now.")}
     else
       {:noreply,
        assign(socket,
@@ -1043,7 +1044,12 @@ defmodule SvmmWeb.VmLive.Show do
          edit_form: to_form(%{"xml" => socket.assigns.vm.xml || ""}, as: :xml_edit)
        )}
     else
-      {:noreply, put_flash(socket, :error, "The host is offline: the XML cannot be changed now.")}
+      {:noreply,
+       put_flash(
+         socket,
+         :error,
+         Svmm.VmActions.away(socket.assigns.vm) <> ": the XML cannot be changed now."
+       )}
     end
   end
 
@@ -1228,8 +1234,8 @@ defmodule SvmmWeb.VmLive.Show do
   # What an operator should look at first; shown at the top of the summary.
   defp attention(a) do
     [
-      {not a.vm.alive?, :host_offline, "The host is offline: the power state is unknown.", nil,
-       nil},
+      {not a.vm.alive?, :host_offline,
+       Svmm.VmActions.away(a.vm) <> ": the power state is unknown.", nil, nil},
       {a.removed?, :removed, "This VM no longer exists on its host.", nil, nil},
       {a.pending_changes != [], :pending,
        "#{length(a.pending_changes)} setting(s) change at the next restart.", "options",
@@ -1791,7 +1797,7 @@ defmodule SvmmWeb.VmLive.Show do
           </section>
 
           <p :if={@tab == "summary" and !@vm.alive?} class="mt-3 text-sm text-base-content/65">
-            The host is offline. Power state is unknown; the XML on the Advanced page is the last one reported.
+            {Svmm.VmActions.away(@vm)}. Power state is unknown; the XML on the Advanced page is the last one reported.
           </p>
 
           <section :if={@tab == "summary"} id="vm-overview" class="mt-6 grid gap-4 lg:grid-cols-2">

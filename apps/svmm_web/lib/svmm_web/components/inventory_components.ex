@@ -160,13 +160,19 @@ defmodule SvmmWeb.InventoryComponents do
   defp state_icon(:paused), do: "hero-pause-micro"
   defp state_icon(:blocked), do: "hero-no-symbol-micro"
   defp state_icon(:crashed), do: "hero-x-circle-micro"
-  defp state_icon(:unknown_host_offline), do: "hero-question-mark-circle-micro"
+
+  defp state_icon(s) when s in [:unknown_host_offline, :unknown_session_closed],
+    do: "hero-question-mark-circle-micro"
+
   defp state_icon(_), do: "hero-stop-micro"
 
   defp state_class(:running), do: "bg-success/10 text-success"
   defp state_class(:paused), do: "bg-warning/10 text-warning"
   defp state_class(:blocked), do: "bg-warning/10 text-warning"
   defp state_class(:crashed), do: "bg-error/10 text-error"
-  defp state_class(:unknown_host_offline), do: "bg-base-300/60 text-base-content/65 italic"
+
+  defp state_class(s) when s in [:unknown_host_offline, :unknown_session_closed],
+    do: "bg-base-300/60 text-base-content/65 italic"
+
   defp state_class(_), do: "bg-base-300/60 text-base-content/70"
 end

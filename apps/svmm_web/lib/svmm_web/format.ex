@@ -39,6 +39,7 @@ defmodule SvmmWeb.Format do
   @doc "Human label for a VM state atom."
   @spec state_label(atom()) :: String.t()
   def state_label(:unknown_host_offline), do: "unknown (host offline)"
+  def state_label(:unknown_session_closed), do: "unknown (session closed)"
 
   def state_label(state) when is_atom(state),
     do: state |> Atom.to_string() |> String.replace("_", " ")
