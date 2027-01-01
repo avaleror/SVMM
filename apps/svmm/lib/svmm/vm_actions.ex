@@ -100,40 +100,41 @@ defmodule Svmm.VmActions do
   @doc """
   The file disks of `vm` as the delete dialog and the API offer them. What only this VM uses
   is `checked?`; a CD-ROM or ISO, a read-only or shareable image are not; an image another VM
-  of the same host uses is `taken?` and can never be removed with this VM.
+  uses, on the same host or on another one (shared storage), is `taken?` and can never be removed
+  with this VM.
   """
   @spec delete_disks(map()) :: [map()]
   def delete_disks(vm) do
     others =
-      Svmm.Inventory.list_vms()
-      |> Enum.filter(&(&1.agent_id == vm.agent_id and &1.uuid != vm.uuid))
-      |> Enum.flat_map(fn other ->
-        for d <- file_sources(other), do: {d.source, other.name}
-      end)
-      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      Enum.reject(
+        Svmm.Inventory.list_vms(),
+        &(&1.agent_id == vm.agent_id and &1.uuid == vm.uuid)
+      )
 
-    for d <- file_sources(vm), d.type == "file" do
-      users = Map.get(others, d.source, [])
+    connections = Svmm.Inventory.list_connections()
 
+    for {d, users} <-
+          Svmm.Storage.image_users(vm.agent_id, file_disks(vm), connections, others) do
       %{
         path: d.source,
         target: d.target,
         checked?: users == [] and d.device == "disk" and not d.readonly? and not d.shareable?,
         taken?: users != [],
-        note: delete_note(d, users)
+        note: delete_note(d, Svmm.Storage.describe(users, vm.agent_id))
       }
     end
   end
 
-  # The disks of a VM's definition that have a source (none when it cannot be read).
-  defp file_sources(vm) do
+  @doc "The disks of a VM's definition that are image files (none when it cannot be read)."
+  @spec file_disks(map()) :: [Svmm.VmDevices.disk()]
+  def file_disks(vm) do
     case Svmm.VmDevices.parse(vm.xml) do
-      {:ok, %{disks: disks}} -> Enum.filter(disks, &(&1.source != ""))
+      {:ok, %{disks: disks}} -> Enum.filter(disks, &(&1.type == "file" and &1.source != ""))
       _ -> []
     end
   end
 
-  defp delete_note(_disk, [_ | _] = users), do: "used by #{Enum.join(users, ", ")}: it stays"
+  defp delete_note(_disk, users) when users != "", do: "used by #{users}: it stays"
   defp delete_note(%{device: device}, _) when device != "disk", do: "CD-ROM or floppy"
   defp delete_note(%{readonly?: true}, _), do: "read-only"
   defp delete_note(%{shareable?: true}, _), do: "shareable"

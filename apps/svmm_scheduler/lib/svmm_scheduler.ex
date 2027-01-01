@@ -59,7 +59,7 @@ defmodule SvmmScheduler do
     vms = Inventory.list_vms()
 
     with {:ok, agent_id} <- Placement.target(action, params, pin, vms),
-         :ok <- check_shared_storage(action, agent_id, params),
+         :ok <- check_shared_storage(action, agent_id, params, vms),
          :ok <- check_claims(action, agent_id, params, vms),
          {:ok, id} <- Agents.command(agent_id, action, params) do
       {:ok, %{id: id, agent_id: agent_id}}
@@ -68,14 +68,48 @@ defmodule SvmmScheduler do
 
   # An agent only knows the VMs of its own host. An image on shared storage (NFS) may be a disk
   # of a VM on another host, which the server alone can see: refuse what would corrupt it.
-  defp check_shared_storage(:delete_volume, agent_id, %{pool: pool, name: name}),
+  defp check_shared_storage(:delete_volume, agent_id, %{pool: pool, name: name}, _vms),
     do: Svmm.Storage.check_delete(agent_id, pool, name)
 
-  defp check_shared_storage(:change_disk, agent_id, %{op: :add, pool: pool, volume: volume} = p)
+  defp check_shared_storage(
+         :change_disk,
+         agent_id,
+         %{op: :add, pool: pool, volume: volume} = p,
+         _vms
+       )
        when pool != "" and volume != "",
        do: Svmm.Storage.check_attach(agent_id, pool, volume, p)
 
-  defp check_shared_storage(_action, _agent_id, _params), do: :ok
+  defp check_shared_storage(:change_disk, agent_id, %{op: :remove, delete_image: true} = p, vms) do
+    disks = for d <- vm_disks(agent_id, p, vms), d.target == p[:target], do: d
+    Svmm.Storage.check_delete_disks(agent_id, disks, vms)
+  end
+
+  defp check_shared_storage(:delete_vm, agent_id, p, vms) do
+    paths = p[:remove_paths] || []
+    # Without paths the agent deletes the disks the VM owns.
+    all? = paths == [] and p[:remove_storage] == true
+    own? = &(all? and &1.device == "disk" and not &1.readonly? and not &1.shareable?)
+    disks = for d <- vm_disks(agent_id, p, vms), d.source in paths or own?.(d), do: d
+    Svmm.Storage.check_delete_disks(agent_id, disks, vms)
+  end
+
+  defp check_shared_storage(
+         :pool_action,
+         agent_id,
+         %{op: :delete, delete_volumes: true} = p,
+         vms
+       ),
+       do: Svmm.Storage.check_delete_pool(agent_id, p[:name], vms)
+
+  defp check_shared_storage(_action, _agent_id, _params, _vms), do: :ok
+
+  defp vm_disks(agent_id, params, vms) do
+    case Enum.find(vms, &(&1.agent_id == agent_id and &1.uuid == params[:vm_uuid])) do
+      nil -> []
+      vm -> Svmm.VmActions.file_disks(vm)
+    end
+  end
 
   # A new tuning must not take what another VM of the host holds: its pinned CPUs, or more huge
   # pages than the host reserves for all of them (`Svmm.HostClaims`). The VM's own devices stay.

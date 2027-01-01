@@ -93,6 +93,69 @@ defmodule Svmm.StorageTest do
     end
   end
 
+  describe "images by path, and by pool and volume" do
+    defp volume_vm(agent, name, pool, volume) do
+      xml = """
+      <domain type='kvm'><name>#{name}</name><devices>
+        <disk type='volume' device='disk'><source pool='#{pool}' volume='#{volume}'/><target dev='vda'/></disk>
+      </devices></domain>
+      """
+
+      %{agent_id: agent, uuid: "u-" <> name, name: name, xml: xml}
+    end
+
+    defp names(path, conns, vms) do
+      [{_disk, users}] = Storage.image_users("a", [%{type: "file", source: path}], conns, vms)
+      Enum.map(users, & &1.vm_name)
+    end
+
+    test "a disk given by pool and volume counts, also in a pool without a path" do
+      rbd = [type: "rbd", source: "ceph/vms", path: ""]
+
+      conns = [
+        conn("a", [pool("nas"), pool("r1", rbd)]),
+        conn("b", [pool("img"), pool("r2", rbd)])
+      ]
+
+      vms = [volume_vm("b", "nfs", "img", "d.qcow2"), volume_vm("b", "ceph", "r2", "d.qcow2")]
+
+      assert [%{vm_name: "nfs"}] = Storage.other_users("a", "nas", "d.qcow2", conns, vms)
+      assert [%{vm_name: "ceph"}] = Storage.other_users("a", "r1", "d.qcow2", conns, vms)
+
+      assert Storage.other_users("a", "nas", "d.qcow2", conns, [volume_vm("b", "x", "no", "d")]) ==
+               []
+    end
+
+    test "a host that mounts only a directory of the export has the same image" do
+      conns = [
+        conn("a", [pool("nas", path: "/mnt/nas")]),
+        conn("b", [pool("sub", source: "nas:/export/sub", path: "/srv/sub")])
+      ]
+
+      vms = [vm("b", "web", "/srv/sub/d.qcow2")]
+      assert names("/mnt/nas/sub/d.qcow2", conns, vms) == ["web"]
+      assert names("/mnt/nas//sub/d.qcow2", conns, vms) == ["web"]
+      assert names("/mnt/nas/d.qcow2", conns, vms) == []
+    end
+
+    test "the deepest pool holds the file, and a directory with a longer name is another one" do
+      conns = [
+        conn("a", [
+          pool("nas", path: "/mnt/nas"),
+          pool("in", source: "nas:/else", path: "/mnt/nas/in")
+        ]),
+        conn("b", [
+          pool("else", source: "nas:/else", path: "/srv/else"),
+          pool("img", path: "/srv/img")
+        ])
+      ]
+
+      vms = [vm("b", "deep", "/srv/else/d.qcow2"), vm("b", "top", "/srv/img/in/d.qcow2")]
+      assert names("/mnt/nas/in/d.qcow2", conns, vms) == ["deep"]
+      assert names("/mnt/nas2/in/d.qcow2", conns, vms) == []
+    end
+  end
+
   describe "check_attach" do
     defp user(writable?), do: %{agent_id: "b", vm_uuid: "u", vm_name: "web", writable?: writable?}
 

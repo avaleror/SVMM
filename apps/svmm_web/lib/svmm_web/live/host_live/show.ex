@@ -536,6 +536,9 @@ defmodule SvmmWeb.HostLive.Show do
       {:error, reason} when reason in [:not_connected, :no_transport] ->
         {:noreply, put_flash(socket, :error, "The agent of this connection is not connected.")}
 
+      {:error, {:conflict, message}} ->
+        {:noreply, put_flash(socket, :error, message)}
+
       {:error, reason} ->
         {:noreply, put_flash(socket, :error, "The request was not sent (#{inspect(reason)}).")}
     end
