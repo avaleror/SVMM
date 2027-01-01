@@ -1,12 +1,13 @@
 defmodule Svmm.Auth.EKVBackend do
   @moduledoc """
   Local users stored in EKV at `auth/users/<username>` as
-  `%{password_hash, roles, created_at}`.
+  `%{password_hash, roles, created_at}` (and `session_key` once the hash was made again).
 
   Passwords are hashed with PBKDF2-HMAC-SHA256 (OTP `:crypto`, no extra
   dependency) and a random salt, stored as
   `pbkdf2-sha256$<iterations>$<salt>$<hash>` (base64). The iteration count comes
-  from `config :svmm, :password_iterations` (default 210000).
+  from `config :svmm, :password_iterations` (default 600000, as OWASP recommends). A
+  password with fewer is hashed again at the next login.
 
   `bootstrap/0` makes the `admin` user's password follow `SVMM_ADMIN_PASSWORD`
   on the primary: it creates the user, or resets the password when it differs.
@@ -18,7 +19,7 @@ defmodule Svmm.Auth.EKVBackend do
 
   @ekv :svmm_cluster
   @prefix "auth/users/"
-  @default_iterations 210_000
+  @default_iterations 600_000
   @key_length 32
 
   @impl true
@@ -27,7 +28,14 @@ defmodule Svmm.Auth.EKVBackend do
       when is_binary(username) and is_binary(password) do
     case EKV.get(@ekv, @prefix <> username) do
       %{password_hash: hash} = user ->
-        if verify(password, hash), do: {:ok, public(username, user)}, else: invalid()
+        if verify(password, hash) do
+          hash_again(username, password, hash, rounds(hash) < iterations())
+          {:ok, public(username, user)}
+        else
+          # As slow as for a user that does not exist, which has all the rounds.
+          missing_rounds(hash)
+          invalid()
+        end
 
       nil ->
         # Same work as a real check, so timing does not reveal which users exist.
@@ -50,14 +58,33 @@ defmodule Svmm.Auth.EKVBackend do
   def get_user(_), do: nil
 
   # The stored hash has a random salt, so the same password set again makes another key too.
+  # A hash made again at login (`hash_again/4`) keeps the key: the password is the same.
   @impl true
   @spec session_key(String.t()) :: String.t() | nil
   def session_key(username) when is_binary(username) do
-    with %{password_hash: hash} <- EKV.get(@ekv, @prefix <> username),
-         do: b64(:crypto.hash(:sha256, hash))
+    with %{} = user <- EKV.get(@ekv, @prefix <> username), do: key_of(user)
   end
 
   def session_key(_), do: nil
+
+  defp key_of(%{session_key: key}), do: key
+  defp key_of(%{password_hash: hash}), do: b64(:crypto.hash(:sha256, hash))
+
+  # The user is read again: somebody may have changed them while the hash was made.
+  defp hash_again(_username, _password, _old, false), do: :ok
+
+  defp hash_again(username, password, old, true) do
+    new = hash(password)
+
+    case EKV.get(@ekv, @prefix <> username) do
+      %{password_hash: ^old} = user ->
+        user = Map.merge(user, %{password_hash: new, session_key: key_of(user)})
+        EKV.put(@ekv, @prefix <> username, user)
+
+      _ ->
+        :ok
+    end
+  end
 
   @doc """
   Creates or replaces a user. The clusters the user may see (`opts[:clusters]`, ids) are kept
@@ -130,7 +157,7 @@ defmodule Svmm.Auth.EKVBackend do
   end
 
   defp apply_attr(user, :password, pw) when is_binary(pw) and pw != "",
-    do: {:ok, %{user | password_hash: hash(pw)}}
+    do: {:ok, user |> Map.put(:password_hash, hash(pw)) |> Map.delete(:session_key)}
 
   defp apply_attr(_user, _key, _value), do: {:error, :invalid}
 
@@ -192,6 +219,21 @@ defmodule Svmm.Auth.EKVBackend do
   defp invalid, do: {:error, :invalid_credentials}
 
   defp iterations, do: Application.get_env(:svmm, :password_iterations, @default_iterations)
+
+  defp rounds(stored) do
+    with [_, n | _] <- String.split(stored, "$"), {n, ""} <- Integer.parse(n) do
+      n
+    else
+      _ -> 0
+    end
+  end
+
+  defp missing_rounds(stored) do
+    case iterations() - rounds(stored) do
+      n when n > 0 -> derive("", "salt", n)
+      _ -> :ok
+    end
+  end
 
   defp hash(password) do
     salt = :crypto.strong_rand_bytes(16)

@@ -4,7 +4,8 @@ defmodule Svmm.Agents.RuntimeTables do
   `Svmm.Agents.VmStates` (power state), `Svmm.Agents.VmUsage` (CPU and memory use) and
   `Svmm.Agents.HostResources` (virtual networks and storage pools) and `Svmm.Agents.PoolVolumes`
   (the volumes of a pool, when asked for) and `Svmm.Agents.VmAddresses` (IP addresses of the VMs) and `Svmm.Agents.VmSnapshots` (snapshots of the VMs)
-  and `Svmm.Audit` (what nobody in particular was refused this hour).
+  and `Svmm.Audit` (what nobody in particular was refused this hour) and `Svmm.Auth.Throttle`
+  (failed logins).
 
   Those modules are plain functions over public ETS tables, so reads never go through
   a process. A table dies with its owner, which is why one small process owns all of
@@ -19,7 +20,8 @@ defmodule Svmm.Agents.RuntimeTables do
     Svmm.Agents.PoolVolumes,
     Svmm.Agents.VmAddresses,
     Svmm.Agents.VmSnapshots,
-    Svmm.Audit
+    Svmm.Audit,
+    Svmm.Auth.Throttle
   ]
 
   @spec start_link(keyword()) :: GenServer.on_start()

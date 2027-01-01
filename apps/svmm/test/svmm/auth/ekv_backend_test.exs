@@ -33,6 +33,27 @@ defmodule Svmm.Auth.EKVBackendTest do
     assert Auth.get_user(nil) == nil
   end
 
+  test "a hash with fewer rounds is made again at login, and the sessions stay", %{name: name} do
+    :ok = EKVBackend.put_user(name, "s3cret")
+    key = EKVBackend.session_key(name)
+    Application.put_env(:svmm, :password_iterations, 2_000)
+    on_exit(fn -> Application.put_env(:svmm, :password_iterations, 1_000) end)
+    hash = fn -> EKV.get(:svmm_cluster, "auth/users/" <> name).password_hash end
+
+    login = &Auth.authenticate(%{"username" => name, "password" => &1})
+    assert {:error, _} = login.("wrong")
+    assert "pbkdf2-sha256$1000$" <> _ = hash.()
+
+    assert {:ok, _} = login.("s3cret")
+    assert "pbkdf2-sha256$2000$" <> _ = again = hash.()
+    assert EKVBackend.session_key(name) == key
+    assert {:ok, _} = login.("s3cret")
+    assert hash.() == again
+
+    {:ok, _} = Auth.update_user(name, %{password: "s3cret"})
+    refute EKVBackend.session_key(name) == key
+  end
+
   test "passwords are not stored in clear and salts differ", %{name: name} do
     :ok = EKVBackend.put_user(name, "s3cret")
     stored = EKV.get(:svmm_cluster, "auth/users/" <> name)

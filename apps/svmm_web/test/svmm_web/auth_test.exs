@@ -7,6 +7,8 @@ defmodule SvmmWeb.AuthTest do
   alias SvmmWeb.UserAuth
 
   setup do
+    :ets.delete_all_objects(Svmm.Auth.Throttle)
+    :ets.delete_all_objects(Svmm.Audit)
     name = "login-" <> Base.encode16(:crypto.strong_rand_bytes(4), case: :lower)
     :ok = EKVBackend.put_user(name, "password123")
     on_exit(fn -> EKV.delete(:svmm_cluster, "auth/users/" <> name) end)
@@ -70,6 +72,38 @@ defmodule SvmmWeb.AuthTest do
       answer = EKVBackend.authenticate(credentials)
       {:ok, _} = EKVBackend.update_user(credentials["username"], %{password: "another-pass-1"})
       answer
+    end
+  end
+
+  describe "failed logins" do
+    defp try_login(conn, name, password),
+      do: post(conn, ~p"/login", %{"user" => %{"username" => name, "password" => password}})
+
+    test "have to wait, also with the right password, and are audited", ctx do
+      %{conn: conn, name: name} = ctx
+      for _ <- 1..5, do: assert(try_login(conn, name, "s3cret-typo").status == 200)
+
+      conn2 = try_login(conn, name, "password123")
+      assert html_response(conn2, 429) =~ "Try again in 1 s."
+      assert get_resp_header(conn2, "retry-after") == ["1"]
+      assert get_session(conn2, "username") == nil
+
+      for _ <- 1..4, do: try_login(conn, name, "s3cret-typo")
+      try_login(conn, "my-s3cret-by-mistake", "x")
+
+      entries = Svmm.Audit.list(action: "user.login", limit: 1000)
+
+      assert [%{outcome: :denied, detail: %{times: "10 or more"}}] =
+               for(e <- entries, e.target == name, do: e)
+
+      assert Enum.any?(entries, &(&1.target == "(unknown user)"))
+      refute inspect(entries) =~ "s3cret"
+    end
+
+    test "of somebody else at another address do not keep a user out", ctx do
+      %{conn: conn, name: name} = ctx
+      for _ <- 1..6, do: try_login(%{conn | remote_ip: {10, 9, 9, 9}}, name, "wrong")
+      assert redirected_to(try_login(conn, name, "password123")) == "/"
     end
   end
 

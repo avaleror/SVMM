@@ -5,6 +5,8 @@ defmodule SvmmWeb.AccountLive.Password do
   """
   use SvmmWeb, :live_view
 
+  alias Svmm.Auth.Throttle
+
   @min_length 8
 
   @impl true
@@ -20,12 +22,13 @@ defmodule SvmmWeb.AccountLive.Password do
     username = socket.assigns.current_user.username
 
     with :ok <- check_new(params),
+         :ok <- Throttle.attempt({:session, username}, username) |> wait(),
          {:ok, _user} <-
            Svmm.Auth.authenticate(%{
              "username" => username,
              "password" => params["current"] || ""
            })
-           |> wrong_current(),
+           |> wrong_current(username),
          {:ok, _user} <- Svmm.Auth.update_user(username, %{password: params["new"]}) do
       Svmm.Audit.record(%{
         actor: username,
@@ -64,8 +67,26 @@ defmodule SvmmWeb.AccountLive.Password do
 
   defp check_new(_params), do: {:error, "Fill in every field."}
 
-  defp wrong_current({:ok, _} = ok), do: ok
-  defp wrong_current({:error, _}), do: {:error, "The current password is wrong."}
+  # Somebody with a borrowed session may not guess it here either.
+  defp wait(:ok), do: :ok
+  defp wait({:wait, s}), do: {:error, "Too many wrong passwords. Try again in #{s} s."}
+
+  defp wrong_current({:ok, _} = ok, username) do
+    Throttle.succeeded({:session, username}, username)
+    ok
+  end
+
+  defp wrong_current({:error, _}, username) do
+    Svmm.Audit.record(%{
+      actor: username,
+      via: :session,
+      action: "user.password",
+      target: username,
+      outcome: :denied
+    })
+
+    {:error, "The current password is wrong."}
+  end
 
   @impl true
   def render(assigns) do
