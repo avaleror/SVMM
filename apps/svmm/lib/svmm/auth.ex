@@ -14,12 +14,20 @@ defmodule Svmm.Auth do
 
   @callback authenticate(credentials :: map()) :: {:ok, user()} | {:error, :invalid_credentials}
   @callback get_user(username :: String.t()) :: user() | nil
+  @callback session_key(username :: String.t()) :: String.t() | nil
 
   @spec authenticate(map()) :: {:ok, user()} | {:error, :invalid_credentials}
   def authenticate(credentials), do: backend().authenticate(credentials)
 
   @spec get_user(String.t()) :: user() | nil
   def get_user(username), do: backend().get_user(username)
+
+  @doc """
+  A text that is another one after each change of the user's password, or `nil` without the user.
+  A web session keeps it, so a session from before the change is no longer valid.
+  """
+  @spec session_key(String.t()) :: String.t() | nil
+  def session_key(username), do: backend().session_key(username)
 
   @doc "Every user (the local backend only)."
   @spec list_users() :: [user()]

@@ -2,9 +2,13 @@ defmodule SvmmWeb.UserAuth do
   @moduledoc """
   Session-based login for the web UI.
 
-  The session cookie (signed by Phoenix) holds the username. Every request and
-  every LiveView mount re-reads the user through `Svmm.Auth`, so a deleted user
-  loses access immediately.
+  The session cookie (signed by Phoenix) holds the username, when they logged in and
+  `Svmm.Auth.session_key/1`. Every request and every LiveView mount re-reads the user
+  (`session_user/1`), so a session ends when the user is deleted, when the password changes,
+  and after 24 hours.
+
+  Whoever changes a user calls `disconnect/1` after it: the open pages of that user connect
+  again, and get the new role and clusters or the login page.
 
   The `:authorize` hook enforces the roles (see `SvmmWeb.Permissions`): it assigns the
   `:principal` and `:current_scope` (the principal and the cluster picked in the header), refuses a page the role may not open, refuses an event the role may not send,
@@ -15,6 +19,7 @@ defmodule SvmmWeb.UserAuth do
 
   @session_key "username"
   @cluster_key "cluster"
+  @max_age 24 * 60 * 60
 
   @doc "The session key that holds the cluster the user picked in the header."
   @spec cluster_key() :: String.t()
@@ -23,7 +28,7 @@ defmodule SvmmWeb.UserAuth do
   @doc "Plug: assigns `:current_user` (or nil) from the session."
   @spec fetch_current_user(Plug.Conn.t(), keyword()) :: Plug.Conn.t()
   def fetch_current_user(conn, _opts) do
-    assign(conn, :current_user, user_from_session(get_session(conn, @session_key)))
+    assign(conn, :current_user, session_user(get_session(conn)))
   end
 
   @doc "Plug: redirects to the login page unless a user is logged in."
@@ -50,15 +55,56 @@ defmodule SvmmWeb.UserAuth do
   end
 
   @doc "Stores the user in a fresh session."
-  @spec log_in_user(Plug.Conn.t(), Svmm.Auth.user()) :: Plug.Conn.t()
-  def log_in_user(conn, user) do
+  @spec log_in_user(Plug.Conn.t(), Svmm.Auth.user(), String.t() | nil) :: Plug.Conn.t()
+  def log_in_user(conn, user, session_key) do
     conn
     |> configure_session(renew: true)
     |> clear_session()
-    |> put_session(@session_key, user.username)
-    |> put_session(:live_socket_id, "users_sessions:#{user.username}")
+    |> then(fn conn ->
+      Enum.reduce(new_session(user.username, session_key), conn, fn {k, v}, conn ->
+        put_session(conn, k, v)
+      end)
+    end)
     |> redirect(to: "/")
   end
+
+  @doc "What the session of a user who logs in now holds."
+  @spec new_session(String.t(), String.t() | nil) :: %{String.t() => term()}
+  def new_session(username, session_key \\ nil) do
+    %{
+      @session_key => username,
+      "session_key" => session_key || Svmm.Auth.session_key(username),
+      "logged_in_at" => System.system_time(:second),
+      "live_socket_id" => topic(username)
+    }
+  end
+
+  @doc "The user of a session, or `nil` when it is not valid (any more)."
+  @spec session_user(map()) :: Svmm.Auth.user() | nil
+  def session_user(%{@session_key => username, "session_key" => key, "logged_in_at" => at})
+      when is_binary(username) and is_binary(key) and is_integer(at) do
+    if System.system_time(:second) - at < @max_age and key == Svmm.Auth.session_key(username),
+      do: Svmm.Auth.get_user(username)
+  end
+
+  def session_user(_session), do: nil
+
+  @doc """
+  Disconnects the open pages and consoles of a user. The pages connect again by themselves.
+  `except` is the `transport_pid` of a page that still has an answer to show.
+  """
+  @spec disconnect(String.t(), pid() | nil) :: :ok
+  def disconnect(username, except \\ nil) do
+    if except,
+      do: SvmmWeb.Endpoint.broadcast_from(except, topic(username), "disconnect", %{}),
+      else: SvmmWeb.Endpoint.broadcast(topic(username), "disconnect", %{})
+
+    :ok
+  end
+
+  @doc "The topic that gets the `disconnect` of a user."
+  @spec topic(String.t()) :: String.t()
+  def topic(username), do: "users_sessions:#{username}"
 
   @doc "Drops the session and disconnects the user's LiveViews."
   @spec log_out_user(Plug.Conn.t()) :: Plug.Conn.t()
@@ -77,7 +123,7 @@ defmodule SvmmWeb.UserAuth do
   @spec on_mount(:require_authenticated, map(), map(), Phoenix.LiveView.Socket.t()) ::
           {:cont, Phoenix.LiveView.Socket.t()} | {:halt, Phoenix.LiveView.Socket.t()}
   def on_mount(:require_authenticated, _params, session, socket) do
-    case user_from_session(session[@session_key]) do
+    case session_user(session) do
       nil ->
         {:halt,
          socket
@@ -153,7 +199,4 @@ defmodule SvmmWeb.UserAuth do
       detail: detail
     })
   end
-
-  defp user_from_session(username) when is_binary(username), do: Svmm.Auth.get_user(username)
-  defp user_from_session(_), do: nil
 end

@@ -14,7 +14,7 @@ defmodule SvmmWeb.ConsoleSocketTest do
     {:ok, session: s, owner: owner}
   end
 
-  defp logged_in_as(name), do: %{session: %{"username" => name}}
+  defp logged_in_as(name), do: %{session: SvmmWeb.UserAuth.new_session(name)}
 
   test "refuses a connection without a login, or with an unknown user", %{owner: owner} do
     assert {:error, _} = ConsoleSocket.connect(%{params: %{"session" => "x"}, connect_info: %{}})

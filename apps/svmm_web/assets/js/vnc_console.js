@@ -125,7 +125,8 @@ export function connect(el, hook) {
   rfb.addEventListener("disconnect", () => {
     if (rfb._svmmCleanup) rfb._svmmCleanup()
     hook.rfb = null
-    hook.pushEvent("console_ended", {})
+    // The page may have lost its connection too (the user was logged out): nobody to tell then.
+    hook.pushEvent("console_ended", {}).catch(() => {})
   })
   return rfb
 }

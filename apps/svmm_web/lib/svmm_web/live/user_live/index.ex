@@ -98,6 +98,8 @@ defmodule SvmmWeb.UserLive.Index do
         password: if(password != "", do: "changed")
       })
 
+      SvmmWeb.UserAuth.disconnect(username)
+
       {:noreply,
        socket
        |> assign(editing: nil, edit_error: nil)
@@ -126,6 +128,7 @@ defmodule SvmmWeb.UserLive.Index do
 
       true ->
         Svmm.Auth.delete_user(username)
+        SvmmWeb.UserAuth.disconnect(username)
         audit(socket, "user.delete", username, %{})
         {:noreply, socket |> put_flash(:info, "User #{username} deleted.") |> load()}
     end

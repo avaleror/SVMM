@@ -49,6 +49,16 @@ defmodule Svmm.Auth.EKVBackend do
 
   def get_user(_), do: nil
 
+  # The stored hash has a random salt, so the same password set again makes another key too.
+  @impl true
+  @spec session_key(String.t()) :: String.t() | nil
+  def session_key(username) when is_binary(username) do
+    with %{password_hash: hash} <- EKV.get(@ekv, @prefix <> username),
+         do: b64(:crypto.hash(:sha256, hash))
+  end
+
+  def session_key(_), do: nil
+
   @doc """
   Creates or replaces a user. The clusters the user may see (`opts[:clusters]`, ids) are kept
   from the existing user when not given; admins see every cluster whatever the list says.
