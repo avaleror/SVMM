@@ -34,10 +34,12 @@ defmodule SvmmWeb.AccountLive.Password do
         target: username
       })
 
+      SvmmWeb.UserAuth.disconnect(username, socket.transport_pid)
+
       {:noreply,
        socket
-       |> assign(error: nil, form: blank_form())
-       |> put_flash(:info, "Password changed.")}
+       |> put_flash(:info, "Password changed. Log in again with the new one.")
+       |> redirect(to: ~p"/login")}
     else
       {:error, message} when is_binary(message) ->
         {:noreply, assign(socket, error: message, form: blank_form())}
@@ -69,7 +71,10 @@ defmodule SvmmWeb.AccountLive.Password do
   def render(assigns) do
     ~H"""
     <Layouts.app flash={@flash} current_user={@current_user}>
-      <.page_header title="Password" subtitle="Change the password you log in to the web UI with." />
+      <.page_header
+        title="Password"
+        subtitle="Change the password you log in to the web UI with. It ends all your web sessions, also this one. Your API tokens stay."
+      />
 
       <p
         :if={@error}

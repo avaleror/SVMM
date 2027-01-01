@@ -12,7 +12,8 @@ defmodule SvmmWeb.ConsoleSocket do
   session cookie, the same one the rest of the UI uses, so a console cannot be
   reached without logging in, and the origin is checked by the endpoint.
 
-  The socket ends when either side does.
+  The socket ends when either side does, and when the user is disconnected
+  (`SvmmWeb.UserAuth.disconnect/1`).
   """
   @behaviour Phoenix.Socket.Transport
 
@@ -25,8 +26,7 @@ defmodule SvmmWeb.ConsoleSocket do
   def connect(%{params: params, connect_info: connect_info}) do
     session = Map.get(connect_info, :session) || %{}
 
-    with username when is_binary(username) <- session["username"],
-         %{} = user <- Svmm.Auth.get_user(username),
+    with %{} = user <- SvmmWeb.UserAuth.session_user(session),
          id when is_binary(id) and id != "" <- params["session"] do
       {:ok, %{owner: user.username, session_id: id}}
     else
@@ -36,6 +36,8 @@ defmodule SvmmWeb.ConsoleSocket do
 
   @impl true
   def init(%{owner: owner, session_id: id} = state) do
+    :ok = SvmmWeb.Endpoint.subscribe(SvmmWeb.UserAuth.topic(owner))
+
     case Console.attach_browser(id, owner, self()) do
       {:ok, _session} ->
         {:ok, Map.put(state, :attached?, true)}
@@ -66,6 +68,11 @@ defmodule SvmmWeb.ConsoleSocket do
     do: {:stop, :normal, state}
 
   def handle_info(:refused, state), do: {:stop, :normal, state}
+
+  # The user logged out, was deleted, or has another password or role.
+  def handle_info(%Phoenix.Socket.Broadcast{event: "disconnect"}, state),
+    do: {:stop, :normal, state}
+
   def handle_info(_msg, state), do: {:ok, state}
 
   @impl true

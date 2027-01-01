@@ -1,7 +1,10 @@
 defmodule SvmmWeb.AuthTest do
   use SvmmWeb.ConnCase, async: false
 
+  require Phoenix.LiveViewTest
+
   alias Svmm.Auth.EKVBackend
+  alias SvmmWeb.UserAuth
 
   setup do
     name = "login-" <> Base.encode16(:crypto.strong_rand_bytes(4), case: :lower)
@@ -42,18 +45,83 @@ defmodule SvmmWeb.AuthTest do
   end
 
   test "logout clears the session", %{conn: conn, name: name} do
-    conn = conn |> Plug.Test.init_test_session(%{"username" => name}) |> delete(~p"/logout")
+    conn = conn |> Plug.Test.init_test_session(UserAuth.new_session(name)) |> delete(~p"/logout")
     assert redirected_to(conn) == "/login"
     assert get_session(conn, "username") == nil
   end
 
   test "a logged-in user is redirected away from the login page", %{conn: conn, name: name} do
-    conn = conn |> Plug.Test.init_test_session(%{"username" => name}) |> get(~p"/login")
+    conn = conn |> Plug.Test.init_test_session(UserAuth.new_session(name)) |> get(~p"/login")
     assert redirected_to(conn) == "/"
   end
 
   test "a session for a deleted user is rejected", %{conn: conn} do
-    conn = conn |> Plug.Test.init_test_session(%{"username" => "ghost"}) |> get(~p"/hosts")
+    conn = conn |> Plug.Test.init_test_session(UserAuth.new_session("ghost")) |> get(~p"/hosts")
     assert redirected_to(conn) == "/login"
+  end
+
+  defmodule ChangedMeanwhile do
+    @moduledoc false
+    # The password changes while the old one is being checked.
+    defdelegate get_user(name), to: EKVBackend
+    defdelegate session_key(name), to: EKVBackend
+
+    def authenticate(credentials) do
+      answer = EKVBackend.authenticate(credentials)
+      {:ok, _} = EKVBackend.update_user(credentials["username"], %{password: "another-pass-1"})
+      answer
+    end
+  end
+
+  describe "a session" do
+    test "of a login during a password change is not valid", %{conn: conn, name: name} do
+      Application.put_env(:svmm, :auth_backend, ChangedMeanwhile)
+      on_exit(fn -> Application.delete_env(:svmm, :auth_backend) end)
+
+      login = %{"user" => %{"username" => name, "password" => "password123"}}
+      conn = post(conn, ~p"/login", login)
+      assert conn |> recycle() |> get(~p"/vms") |> redirected_to() == "/login"
+    end
+
+    defp status(conn, session),
+      do: conn |> Plug.Test.init_test_session(session) |> get(~p"/vms") |> Map.fetch!(:status)
+
+    test "ends when the password changes, not when the role does", %{conn: conn, name: name} do
+      session = UserAuth.new_session(name)
+      assert status(conn, session) == 200
+
+      {:ok, _} = Svmm.Auth.update_user(name, %{roles: ["viewer"]})
+      assert status(conn, session) == 200
+
+      # Also when it is the same password, and when the user is made again.
+      for change <- [
+            fn -> Svmm.Auth.update_user(name, %{password: "password123"}) end,
+            fn ->
+              Svmm.Auth.delete_user(name)
+              EKVBackend.put_user(name, "password123")
+            end
+          ] do
+        session = UserAuth.new_session(name)
+        change.()
+        assert status(conn, session) == 302
+        assert status(conn, UserAuth.new_session(name)) == 200
+      end
+    end
+
+    test "ends after 24 hours, and one of an older release is not valid", ctx do
+      %{conn: conn, name: name} = ctx
+      session = UserAuth.new_session(name)
+      age = fn hours -> Map.update!(session, "logged_in_at", &(&1 - hours * 3600)) end
+      assert status(conn, age.(23)) == 200
+      assert status(conn, age.(24)) == 302
+      assert status(conn, %{"username" => name}) == 302
+    end
+
+    test "an open page does not come back after a password change", %{conn: conn, name: name} do
+      conn = conn |> Plug.Test.init_test_session(UserAuth.new_session(name)) |> get(~p"/vms")
+      {:ok, _} = Svmm.Auth.update_user(name, %{password: "another-pass-1"})
+
+      assert {:error, {:redirect, %{to: "/login"}}} = Phoenix.LiveViewTest.live(conn)
+    end
   end
 end

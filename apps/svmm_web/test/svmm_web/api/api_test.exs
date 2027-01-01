@@ -1535,7 +1535,15 @@ defmodule SvmmWeb.APITest do
              }).status == 422
 
       assert call(conn, :delete, "/api/v1/users/#{u["admin"]}", admin).status == 422
+      # Open pages of the user must not go on with what they had.
+      SvmmWeb.Endpoint.subscribe(SvmmWeb.UserAuth.topic(name))
+
+      assert call(conn, :patch, "/api/v1/users/#{name}", admin, %{"roles" => ["viewer"]}).status ==
+               200
+
+      assert_received %Phoenix.Socket.Broadcast{event: "disconnect"}
       assert call(conn, :delete, "/api/v1/users/#{name}", admin).status == 204
+      assert_received %Phoenix.Socket.Broadcast{event: "disconnect"}
       assert call(conn, :get, "/api/v1/users/#{name}", admin).status == 404
     end
 
