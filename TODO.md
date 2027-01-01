@@ -224,7 +224,9 @@ Documentation: the wiki pages *Storage*, *SAP workloads* and the CI and release 
 
 - [x] Refactor `Placement` into filters and scoring; reserve memory for in-flight creates (PR #6, `SvmmScheduler.Reservations`)
 - [x] A replica runs nothing of the scheduler or of the gRPC transport; only clustering and the EKV observer (2026-12-18, architecture §10)
-- [ ] Workloads (desired state) in topology and a reconciler: replicas, `spread` required/preferred/none
+- [x] Workloads API v1, store and routes (`Svmm.WorkloadSpecs`, `GET /workloads`, `GET|PUT|DELETE /workloads/:id`, what `svmmctl apply`, `diff` and `gitops pull` use; architecture §23.10). A PUT only stores
+- [ ] Workloads API v1, the rest: adopt route `POST /vms/:agent_id/:uuid/workload`, `cloud_init`, `host_selector`, `remove_storage` (§23.10)
+- [ ] Reconciler for the stored workloads: replicas, `spread` required/preferred/none
 - [ ] Placement mode per workload: pinned (libvirt autostart, toggle) or cluster-managed (agent waits for the scheduler after reconnect)
 - [x] `goodbye` event (reboot, poweroff, maintenance, agent_restart) shown as the host badge; `autostart` and `persistent` reported per VM
 - [x] `set_autostart` and `undefine_vm` actions (VM page toggle and *Advanced*, REST); undefine removes the definition only (§21.28)

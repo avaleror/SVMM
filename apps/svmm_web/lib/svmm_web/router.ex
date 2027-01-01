@@ -150,6 +150,11 @@ defmodule SvmmWeb.Router do
     delete "/vms/:agent_id/:uuid/filesystems/:target", FilesystemController, :delete
     put "/vms/:agent_id/:uuid/interfaces/:mac/link", InterfaceController, :link
 
+    get "/workloads", WorkloadController, :index
+    get "/workloads/:id", WorkloadController, :show
+    put "/workloads/:id", WorkloadController, :put
+    delete "/workloads/:id", WorkloadController, :delete
+
     get "/commands", CommandController, :index
     get "/commands/:id", CommandController, :show
 

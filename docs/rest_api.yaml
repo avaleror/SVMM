@@ -1,0 +1,257 @@
+openapi: 3.0.3
+info:
+  title: SVMM REST API
+  version: "1"
+  description: |
+    Covers the workload routes only. The other routes of /api/v1 are in
+    apps/svmm_web/lib/svmm_web/router.ex and SVMM_ARCHITECTURE.md section 21.16; they are not
+    described here yet.
+
+    A workload is the VM somebody wants to exist. These routes only store it: there is no
+    reconciler yet, so no VM is created, changed or removed, and the status is always pending.
+servers:
+  - url: /api/v1
+security:
+  - token: []
+paths:
+  /workloads:
+    get:
+      summary: The workloads the caller can see, by id
+      description: Any role. Who sees a workload follows its cluster, as for VMs.
+      parameters:
+        - {name: cluster_id, in: query, schema: {type: string}}
+        - {name: managed_by, in: query, schema: {type: string}}
+        - name: phase
+          in: query
+          description: Every workload is pending for now.
+          schema: {type: string}
+      responses:
+        "200":
+          description: The workloads
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [workloads]
+                properties:
+                  workloads:
+                    type: array
+                    items: {$ref: "#/components/schemas/Workload"}
+        "401": {$ref: "#/components/responses/Error"}
+  /workloads/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The UUID of the VM, lowercase 8-4-4-4-12.
+        schema: {type: string, format: uuid}
+    get:
+      summary: One workload
+      description: Any role. 404 also for a workload of a cluster the caller does not see.
+      responses:
+        "200": {$ref: "#/components/responses/Workload"}
+        "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+    put:
+      summary: Create or replace a workload
+      description: |
+        Role power_user or admin. Needs If-None-Match or If-Match, not both. Only stores: no VM is
+        created or changed.
+      parameters:
+        - name: If-None-Match
+          in: header
+          description: "`*` creates the workload; 412 when it exists."
+          schema: {type: string, enum: ["*"]}
+        - name: If-Match
+          in: header
+          description: The ETag that was read, such as `"3"`; 412 when the workload is at another generation.
+          schema: {type: string}
+        - name: force
+          in: query
+          description: "`true` takes the workload over from another `managed_by`. The generation must still match."
+          schema: {type: boolean, default: false}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [spec]
+              additionalProperties: false
+              properties:
+                spec: {$ref: "#/components/schemas/WorkloadSpec"}
+                managed_by:
+                  type: string
+                  maxLength: 255
+                  default: ""
+                  description: Who writes it, for example svmmctl or gitops:<repo_id>.
+      responses:
+        "200": {$ref: "#/components/responses/Workload"}
+        "201": {$ref: "#/components/responses/Workload"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404":
+          description: The workload exists in a cluster the caller does not see.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "409":
+          description: "`managed_elsewhere`: another manager wrote it, and `force` is not true."
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "412":
+          description: "`generation_mismatch`"
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "422":
+          description: "`invalid`, with `fields`: the message for each wrong or unknown field."
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "428":
+          description: "`precondition_required`: neither If-None-Match nor If-Match was sent."
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "503": {$ref: "#/components/responses/Unconfirmed"}
+    delete:
+      summary: Remove a workload
+      description: |
+        Role power_user or admin. Removes the stored workload only: no VM and no disk is touched.
+      parameters:
+        - name: If-Match
+          in: header
+          description: Optional. 412 when the workload is at another generation.
+          schema: {type: string}
+        - name: remove_storage
+          in: query
+          description: Accepted, but nothing uses it yet.
+          schema: {type: boolean, default: false}
+      responses:
+        "202":
+          description: Removed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: {type: string, format: uuid}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "412":
+          description: "`generation_mismatch`"
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "503": {$ref: "#/components/responses/Unconfirmed"}
+components:
+  securitySchemes:
+    token: {type: http, scheme: bearer}
+  responses:
+    Workload:
+      description: The workload
+      headers:
+        ETag:
+          description: The generation in quotes, such as `"3"`.
+          schema: {type: string}
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [workload]
+            properties:
+              workload: {$ref: "#/components/schemas/Workload"}
+    Error:
+      description: Refused
+      content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+    Unconfirmed:
+      description: "`unconfirmed`: it is not known whether the change was stored. Read the workload again."
+      content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: {type: string}
+            message: {type: string}
+            fields:
+              type: object
+              additionalProperties: {type: string}
+    Workload:
+      type: object
+      required: [id, spec, managed_by, cluster_id, generation, status]
+      properties:
+        id: {type: string, format: uuid}
+        spec:
+          description: Exactly what the last PUT sent.
+          allOf: [{$ref: "#/components/schemas/WorkloadSpec"}]
+        managed_by: {type: string}
+        cluster_id:
+          type: string
+          nullable: true
+          description: |
+            The cluster the workload is in. A pinned one is in the cluster its host has now. Null is
+            no cluster: only administrators see it.
+        generation: {type: integer, minimum: 1, description: Raised by every PUT and never used twice for an id.}
+        status: {$ref: "#/components/schemas/WorkloadStatus"}
+    WorkloadStatus:
+      type: object
+      description: The same for every workload until there is a reconciler.
+      properties:
+        phase: {type: string, enum: [pending]}
+        host_uuid: {type: string, nullable: true}
+        agent_id: {type: string, nullable: true}
+        reasons: {type: array, items: {type: object}}
+        observed_generation: {type: integer, example: 0}
+    WorkloadSpec:
+      type: object
+      description: |
+        The fields of `vm` in POST /vms, with the same rules, and those of a workload. Unknown
+        fields and values of the wrong type are refused, except whole numbers sent as text. At most
+        64 KiB of JSON. `cloud_init` is not supported yet and is refused.
+      required: [name, memory_mib, vcpus]
+      additionalProperties: false
+      properties:
+        name: {type: string}
+        memory_mib: {type: integer, minimum: 64}
+        vcpus: {type: integer, minimum: 1, maximum: 1024}
+        os_variant: {type: string}
+        firmware: {type: string, enum: [bios, uefi], default: bios}
+        disk_kind: {type: string, enum: [new_qcow2, new_raw, existing, none], default: new_qcow2}
+        disk_size_gib: {type: integer, default: 10}
+        pool: {type: string}
+        disk_path: {type: string, description: For disk_kind existing.}
+        source_kind: {type: string, enum: [none, iso, pxe], default: none}
+        source_path: {type: string, description: For source_kind iso.}
+        network: {type: string}
+        vnc: {type: boolean, default: true}
+        serial: {type: boolean, default: true}
+        tuning: {type: object}
+        uuid: {type: string, format: uuid, description: The id of the workload when given.}
+        host_devices: {type: array, maxItems: 8, items: {type: string}}
+        device_requests:
+          type: array
+          maxItems: 8
+          items:
+            type: object
+            required: [vendor_id]
+            properties:
+              vendor_id: {type: string}
+              product_id: {type: string}
+              count: {type: integer, minimum: 1, maximum: 8, default: 1}
+        placement:
+          type: object
+          description: |
+            Exactly one of `pinned` and `cluster`. On a create an administrator may leave
+            `placement` out, and a user with one cluster gets that one; a replace without it keeps
+            the cluster the workload is in. `host_selector` is not supported yet.
+          additionalProperties: false
+          minProperties: 1
+          maxProperties: 1
+          properties:
+            pinned: {type: string, description: UUID of a host the caller sees.}
+            cluster: {type: string, description: Id of a cluster the caller sees.}
+        lifecycle:
+          type: string
+          enum: [create, libvirt-autostart, cluster]
+          description: libvirt-autostart needs a pinned placement.
+        failover: {type: string, enum: [none, on_goodbye, on_loss]}
+        restart_grace: {type: integer, minimum: 0, description: Seconds.}
+        power: {type: string, enum: [running, stopped]}
+        orphan: {type: string, enum: [enforce, strict]}
