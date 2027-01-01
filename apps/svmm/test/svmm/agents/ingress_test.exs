@@ -283,6 +283,30 @@ defmodule Svmm.Agents.IngressTest do
       assert_receive {:command_updated, %{id: "ingress-cmd", status: :ok}}
     end
 
+    test "a VM cloned by a command that had timed out is marked as made by SVMM" do
+      uuid = "ingress-late-#{System.unique_integer([:positive])}"
+      on_exit(fn -> Svmm.Workloads.unmark(uuid) end)
+      :ok = Commands.track(%Command{id: uuid, action: :clone_vm, params: %{}}, "ingress-agent")
+      :ok = Commands.sweep(Commands, DateTime.add(DateTime.utc_now(), 61))
+      assert %{status: :timeout} = Commands.get(uuid)
+
+      Ingress.handle(%Event{
+        kind: :command_result,
+        agent_id: "ingress-agent",
+        payload: %{
+          command_id: uuid,
+          status: :ok,
+          error_code: nil,
+          message: "",
+          data: %{"vm_uuid" => uuid}
+        },
+        received_at: DateTime.utc_now()
+      })
+
+      assert %{status: :ok} = Commands.get(uuid)
+      assert %{source: :created} = Svmm.Workloads.get(uuid)
+    end
+
     test "results for unknown commands or from another agent are ignored" do
       cmd = %Command{id: "ingress-cmd2", action: :ping, params: %{echo: ""}}
       :ok = Commands.track(cmd, "ingress-agent")

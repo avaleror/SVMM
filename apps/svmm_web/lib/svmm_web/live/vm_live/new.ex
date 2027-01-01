@@ -63,6 +63,8 @@ defmodule SvmmWeb.VmLive.New do
      |> assign(
        page_title: "Create VM",
        command: nil,
+       # The commands that timed out: their results may still come, also during a retry.
+       late: [],
        created: nil,
        failure: nil,
        error: nil,
@@ -84,7 +86,7 @@ defmodule SvmmWeb.VmLive.New do
   def handle_info(:reload, socket), do: {:noreply, load_hosts(socket)}
 
   def handle_info({:command_updated, %{id: id} = record}, socket) do
-    if id == socket.assigns.command do
+    if id == socket.assigns.command or id in socket.assigns.late do
       {:noreply, command_update(socket, record)}
     else
       {:noreply, socket}
@@ -112,6 +114,9 @@ defmodule SvmmWeb.VmLive.New do
   def handle_info(_other, socket), do: {:noreply, socket}
 
   defp command_update(socket, %{status: :ok, agent_id: agent} = record) do
+    # A late one takes the page over from the failure it showed and from a retry.
+    socket = assign(socket, command: record.id, late: [], failure: nil, error: nil, progress: nil)
+
     case get_in(record, [:result, :data, "vm_uuid"]) do
       uuid when is_binary(uuid) ->
         send(self(), :await_vm)
@@ -132,7 +137,13 @@ defmodule SvmmWeb.VmLive.New do
         _ -> nil
       end
 
-    assign(socket, command: nil, failure: %{text: failure_text(record), existing: existing})
+    %{command: command, late: late} = socket.assigns
+
+    assign(socket,
+      command: if(command != record.id, do: command),
+      late: if(status == :timeout, do: [record.id | late], else: late -- [record.id]),
+      failure: %{text: failure_text(record), existing: existing}
+    )
   end
 
   # The agent reports how far a long creation has got (copying the template disk).

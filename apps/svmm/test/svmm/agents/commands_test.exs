@@ -76,8 +76,30 @@ defmodule Svmm.Agents.CommandsTest do
     :ok = Commands.sweep(s, DateTime.add(sent, 60, :second))
     assert %{status: :timeout, completed_at: %DateTime{}} = Commands.get("c1", s)
     assert_receive {:command_updated, %{id: "c1", status: :timeout}}
+  end
 
-    # A late result does not resurrect it.
+  test "a command that timed out is purged after the longest time an agent takes", %{server: s} do
+    :ok = Commands.track(cmd("c1"), "agent-1", s)
+    :ok = Commands.sweep(s, DateTime.add(DateTime.utc_now(), 61))
+    %{status: :timeout, completed_at: at} = Commands.get("c1", s)
+
+    :ok = Commands.sweep(s, DateTime.add(at, 12 * 3600 - 1))
+    assert Commands.get("c1", s)
+    :ok = Commands.sweep(s, DateTime.add(at, 12 * 3600))
+    assert Commands.get("c1", s) == nil
+  end
+
+  test "a result that comes after the timeout counts, once", %{server: s} do
+    :ok = Commands.track(cmd("c1", :clone_vm), "agent-1", s)
+    %{sent_at: sent} = Commands.get("c1", s)
+    :ok = Commands.sweep(s, DateTime.add(sent, 60, :second))
+    :ok = Commands.sweep(s, DateTime.add(sent, 11 * 3600, :second))
+    assert %{status: :timeout} = Commands.get("c1", s)
+
+    assert {:error, :wrong_agent} = Commands.complete("c1", "agent-2", ok_result(), s)
+    assert :ok = Commands.complete("c1", "agent-1", ok_result(), s)
+    assert %{status: :ok, result: %{status: :ok}} = Commands.get("c1", s)
+    assert_receive {:command_updated, %{id: "c1", status: :ok}}
     assert {:error, :not_pending} = Commands.complete("c1", "agent-1", ok_result(), s)
   end
 

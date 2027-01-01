@@ -227,6 +227,60 @@ defmodule SvmmWeb.VmNewLiveTest do
     assert_redirect(view, "/vms/#{agent}/#{uuid}")
   end
 
+  test "a VM made after the timeout is opened too", %{conn: conn, agent: agent} = ctx do
+    {:ok, view, _} = live(conn, ~p"/vms/new")
+    view |> form("#create-vm-form", vm: options_form(ctx)) |> render_submit()
+    assert_receive {:sent, ^agent, %{id: id, action: :create_vm}}
+
+    send(view.pid, {:command_updated, %{Commands.get(id) | status: :timeout}})
+    assert has_element?(view, "#create-failure", "did not answer in time")
+
+    uuid = "late-uuid-#{System.unique_integer([:positive])}"
+    add_vm(agent, uuid, ctx.name)
+    :ok = Commands.complete(id, agent, %{status: :ok, data: %{"vm_uuid" => uuid}})
+    assert_redirect(view, "/vms/#{agent}/#{uuid}")
+  end
+
+  test "a late VM is opened while a retry runs, and after it failed", %{conn: conn} = ctx do
+    for retry <- [:pending, :error] do
+      {:ok, view, _} = live(conn, ~p"/vms/new")
+      first = submit_create(view, ctx)
+      send(view.pid, {:command_updated, %{Commands.get(first) | status: :timeout}})
+      second = submit_create(view, ctx)
+      assert second != first
+
+      if retry == :error,
+        do: :ok = Commands.complete(second, ctx.agent, %{status: :error, message: "no space"})
+
+      uuid = "late-uuid-#{System.unique_integer([:positive])}"
+      :ok = Commands.complete(first, ctx.agent, %{status: :ok, data: %{"vm_uuid" => uuid}})
+      # Until the inventory has the VM: no failure on the page, and no third create.
+      refute has_element?(view, "#create-failure")
+      view |> form("#create-vm-form", vm: options_form(ctx)) |> render_submit()
+      refute_receive {:sent, _, %{action: :create_vm}}, 50
+
+      add_vm(ctx.agent, uuid, ctx.name)
+      assert_redirect(view, "/vms/#{ctx.agent}/#{uuid}", 2_000)
+    end
+  end
+
+  test "a timed out create that fails late does not end the retry", %{conn: conn} = ctx do
+    {:ok, view, _} = live(conn, ~p"/vms/new")
+    first = submit_create(view, ctx)
+    send(view.pid, {:command_updated, %{Commands.get(first) | status: :timeout}})
+    submit_create(view, ctx)
+    :ok = Commands.complete(first, ctx.agent, %{status: :error, message: "no space"})
+    assert has_element?(view, "#create-failure", "no space")
+    view |> form("#create-vm-form", vm: options_form(ctx)) |> render_submit()
+    refute_receive {:sent, _, %{action: :create_vm}}, 50
+  end
+
+  defp submit_create(view, %{agent: agent} = ctx) do
+    view |> form("#create-vm-form", vm: options_form(ctx)) |> render_submit()
+    assert_receive {:sent, ^agent, %{id: id, action: :create_vm}}
+    id
+  end
+
   test "the tuning section is sent with the spec", %{conn: conn} = ctx do
     {:ok, view, _} = live(conn, ~p"/vms/new")
 

@@ -18,7 +18,10 @@ defmodule SvmmWeb.API.CommandController do
     end
   end
 
-  @doc "One command: `pending` until the agent answers, then `ok`, `error` or `timeout`."
+  @doc """
+  One command: `pending` until the agent answers, then `ok` or `error`. `timeout` when it does not
+  answer in time; it becomes `ok` or `error` if the answer still comes.
+  """
   def show(conn, %{"id" => id}) do
     with :ok <- authorize(conn, :read),
          %{} = command <- Commands.get(id) || {:error, :not_found},
