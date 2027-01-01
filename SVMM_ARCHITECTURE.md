@@ -1652,7 +1652,13 @@ not say) lets the feature through and leaves refusal to the agent. The host page
 every gate; the create form disables UEFI and network boot for a host that cannot do them and refuses them
 if sent anyway.
 
-**System over session.** A machine can have a system and a session agent, sharing one host record. The system
+**System over session.** The system and the session agents of a machine share one host record, but on one server
+they are never connected at the same time (`Svmm.Grpc.AgentServer`). Session agents of several users can be. When
+the system agent registers, the session agents of the host are disconnected, told why and written in the audit
+log (`agent.session_closed`), and they are refused while it is connected. Their VMs are not touched. The host page
+still lists them as "in the session of alice, not managed", with what the agent last said: SVMM cannot know if they
+still run or exist. When the system agent goes, a session agent gets in again on its next try. Every server
+decides on its own, so a session agent can use another server meanwhile. The system
 connection sees more (all domains, full capabilities), so it has priority: a session registration never
 overwrites the host's hardware or capabilities once a system connection has described it, in either order of
 arrival (`Svmm.Topology.register/3`). The scheduler likewise prefers the system connection of a host.

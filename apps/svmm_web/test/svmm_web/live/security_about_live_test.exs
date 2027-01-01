@@ -90,12 +90,17 @@ defmodule SvmmWeb.SecurityAboutLiveTest do
       # It never had a host of its own, and claimed two.
       register("sec-d4", "sec-h8")
       register("sec-d4", "sec-h9")
+      # The same host twice, as another kind each time.
+      register("sec-d5", "sec-h8", :session)
+      register("sec-d5", "sec-h8")
 
       {:ok, view, _} = live(conn, ~p"/admin/security")
       others = "#copied-agents [data-agent="
       assert has_element?(view, others <> "sec-d2]", "as the system agent too")
       assert has_element?(view, "#refused-sec-d4", "sec-h9")
       assert has_element?(view, others <> "sec-d4]", "claimed the host sec-h8 before")
+      assert has_element?(view, "#refused-sec-d5", "sec-h8")
+      assert has_element?(view, others <> "sec-d5]", "sec-h8")
     end
 
     test "says when an agent connects to its host as another one does, and can allow it",

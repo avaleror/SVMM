@@ -187,6 +187,29 @@ defmodule SvmmWeb.InventoryLiveTest do
       assert render(server) =~ "1 without libvirt"
     end
 
+    test "keeps the VMs of a session that ended because the system agent came", %{conn: conn} do
+      register("a1", "h1", type: :session, user: "alice")
+      vm("a1", "v1")
+      register("a2", "h1")
+      Svmm.Agents.Registry.mark_offline("a1", :disconnected)
+
+      {:ok, view, _} = live(conn, ~p"/hosts/h1")
+      assert has_element?(view, "#vm-a1-v1", "in the session of alice, not managed")
+      assert has_element?(view, "#vm-a1-v1", "unknown (session closed)")
+      refute has_element?(view, "#vm-a1-v1-start")
+      assert has_element?(view, "#conn-a1", "this host has a system agent")
+      refute has_element?(view, "#conn-a2", "this host has a system agent")
+
+      {:ok, vm_page, _} = live(conn, ~p"/vms/a1/v1")
+      assert render(vm_page) =~ "The session of alice is closed"
+      refute render(vm_page) =~ "The host is offline"
+
+      # Without the system agent it is an agent that is away, like any other.
+      Svmm.Agents.Registry.mark_offline("a2", :disconnected)
+      {:ok, view, _} = live(conn, ~p"/hosts/h1")
+      refute has_element?(view, "#vm-a1-v1", "not managed")
+    end
+
     test "flags a session-only host as limited visibility", %{conn: conn} do
       register("a1", "h1", type: :session, user: "alice")
       {:ok, view, _} = live(conn, ~p"/hosts")

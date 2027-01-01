@@ -287,6 +287,7 @@ defmodule Svmm.Inventory do
       hosts: Map.new(Topology.list_hosts(), &{&1.uuid, &1}),
       connections: Topology.list_connections(),
       last_seen: registry_last_seen(),
+      online: registry_online(),
       goodbyes: registry_goodbyes(),
       vm_counts: Enum.frequencies_by(Topology.list_vms(), & &1.agent_id),
       workloads: Svmm.Workloads.all()
@@ -326,9 +327,28 @@ defmodule Svmm.Inventory do
     |> Map.put_new(:libvirt_error, "")
     |> Map.put(:last_seen, last_seen)
     |> Map.put(:resources, HostResources.get(conn.agent_id))
-    |> Map.put(:alive?, Liveness.alive?(last_seen, ctx.now))
+    |> Map.put(:closed_session?, closed_session?(conn, ctx))
+    |> Map.put(:alive?, Liveness.alive?(last_seen, ctx.now) and not session_away?(conn, ctx))
     |> Map.put(:goodbye, announced(Map.get(ctx.goodbyes, conn.agent_id), ctx.now))
   end
+
+  # A session agent that is out because the system agent of its host is connected (the rule is in
+  # `Svmm.Grpc.AgentServer`). Its VMs are still known, and nothing can be asked of them.
+  defp closed_session?(%{connection_type: :session, host_uuid: host, agent_id: id}, ctx)
+       when is_binary(host) do
+    not MapSet.member?(ctx.online, id) and
+      Enum.any?(ctx.connections, fn conn ->
+        conn.host_uuid == host and conn.connection_type != :session and
+          MapSet.member?(ctx.online, conn.agent_id) and
+          Liveness.alive?(Map.get(ctx.last_seen, conn.agent_id), ctx.now)
+      end)
+  end
+
+  defp closed_session?(_conn, _ctx), do: false
+
+  # Also after the system agent left, until the session one is back.
+  defp session_away?(conn, ctx),
+    do: conn.connection_type == :session and not MapSet.member?(ctx.online, conn.agent_id)
 
   # How long past its expected absence a goodbye still explains an offline agent.
   @goodbye_grace 300
@@ -344,10 +364,8 @@ defmodule Svmm.Inventory do
   defp vm_view(vm, ctx) do
     conn = Enum.find(ctx.connections, &(&1.agent_id == vm.agent_id))
     host = conn && Map.get(ctx.hosts, conn.host_uuid)
-    # An agent that was refused (a host claim, a changed identity) is not one to send work to.
-    alive? =
-      conn != nil and not is_binary(Map.get(conn, :refused_uuid)) and
-        connection_view(conn, ctx).alive?
+    alive? = takes_work?(conn, ctx)
+    closed? = closed_session?(conn, ctx)
 
     cluster_id = host && host.cluster_id
     state = VmStates.get(vm.agent_id, vm.uuid)
@@ -361,12 +379,24 @@ defmodule Svmm.Inventory do
       cluster_id: cluster_id,
       cluster_name: cluster_name(cluster_id, ctx),
       connection_type: conn && conn.connection_type,
+      connection_user: conn && Map.get(conn, :user),
+      closed_session?: closed?,
       alive?: alive?,
       usage: usage(vm, alive?, state, ctx),
-      effective_state: if(alive?, do: state, else: :unknown_host_offline)
+      effective_state: effective_state(alive?, closed?, state)
     })
     |> put_origin(ctx)
   end
+
+  # An agent that was refused (a host claim, a changed identity) is not one to send work to.
+  defp takes_work?(nil, _ctx), do: false
+
+  defp takes_work?(conn, ctx),
+    do: not is_binary(Map.get(conn, :refused_uuid)) and connection_view(conn, ctx).alive?
+
+  defp effective_state(true, _closed?, state), do: state
+  defp effective_state(false, true, _state), do: :unknown_session_closed
+  defp effective_state(false, false, _state), do: :unknown_host_offline
 
   # `xml` is the saved definition, as every consumer expects (edit, devices, checks); the agent
   # sends the running one in `xml` and the saved one in `inactive_xml` when they differ.
@@ -408,6 +438,12 @@ defmodule Svmm.Inventory do
     |> Map.new(&{&1.agent_id, &1.goodbye})
   catch
     :exit, _ -> %{}
+  end
+
+  defp registry_online do
+    for %{status: :online, agent_id: id} <- Registry.list_agents(), into: MapSet.new(), do: id
+  catch
+    :exit, _ -> MapSet.new()
   end
 
   defp registry_last_seen do

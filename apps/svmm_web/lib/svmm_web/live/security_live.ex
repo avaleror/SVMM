@@ -74,7 +74,7 @@ defmodule SvmmWeb.SecurityLive do
 
   # What was refused with the id of an agent, except what waits for a decision (listed above it).
   defp others(c),
-    do: Enum.reject(Map.get(c, :refusals, []), &(&1.host == c[:refused_uuid]))
+    do: Map.get(c, :refusals, []) -- [%{host: c[:refused_uuid], kind: c[:refused_as]}]
 
   defp limit, do: @limit
 

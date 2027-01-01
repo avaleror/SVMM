@@ -747,7 +747,12 @@ defmodule SvmmWeb.HostLive.Show do
                   </.link>
                 </td>
                 <td class="px-4 py-2"><.state_badge state={vm.effective_state} /></td>
-                <td class="px-4 py-2"><.connection_badge type={vm.connection_type} /></td>
+                <td class="px-4 py-2">
+                  <.connection_badge type={vm.connection_type} user={vm.connection_user} />
+                  <div :if={vm.closed_session?} class="text-xs text-warning">
+                    in the session of {vm.connection_user}, not managed
+                  </div>
+                </td>
                 <td class="px-4 py-2 text-right tabular-nums">
                   {vm.vcpus} vCPU<span :if={vm.usage && is_float(vm.usage.cpu_percent)}>
                     &middot; {Format.percent(vm.usage.cpu_percent)}
@@ -874,6 +879,9 @@ defmodule SvmmWeb.HostLive.Show do
                     <.connection_badge type={conn.connection_type} user={conn.user} />
                     <div :if={conn.connection_type == :session} class="text-xs text-warning">
                       limited visibility
+                    </div>
+                    <div :if={conn.closed_session?} class="text-xs text-warning">
+                      not connected: this host has a system agent. Its VMs were not touched.
                     </div>
                     <div :if={conn.libvirt_status == :unavailable} class="text-xs text-warning">
                       libvirt unavailable<span :if={conn.libvirt_error != ""}>: {conn.libvirt_error}</span>

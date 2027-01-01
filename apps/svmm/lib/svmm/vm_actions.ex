@@ -286,7 +286,7 @@ defmodule Svmm.VmActions do
           "The name must be 1-64 letters, digits, '.', '_' or '-' and start with a letter or digit."}}
 
       not vm.alive? ->
-        {:error, {:conflict, "The host is offline."}}
+        {:error, {:conflict, away(vm) <> "."}}
 
       vm.effective_state != :shutoff ->
         {:error, {:conflict, "Stop the VM first: only a shut-off VM can be cloned."}}
@@ -320,7 +320,14 @@ defmodule Svmm.VmActions do
   end
 
   defp online(%{alive?: true}), do: :ok
-  defp online(_vm), do: {:error, {:conflict, "The host is offline."}}
+  defp online(vm), do: {:error, {:conflict, away(vm) <> "."}}
+
+  @doc "Why nothing can be asked of a VM that is not `alive?`, as the start of a sentence."
+  @spec away(map()) :: String.t()
+  def away(%{closed_session?: true} = vm),
+    do: "The session of #{vm.connection_user} is closed, because its host has a system agent"
+
+  def away(_vm), do: "The host is offline"
 
   defp snapshot_gate(vm, kind) do
     caps = Svmm.Inventory.capabilities_of_agent(vm.agent_id)

@@ -155,7 +155,7 @@ defmodule Svmm.Grpc.CopiedCertificateTest do
   end
 
   test "an older stream does not take its place back with a late registration", ctx do
-    :erlang.suspend_process(ctx.good_pid)
+    suspend(ctx.good_pid)
     register(ctx.good, ctx.id, ctx.host)
 
     assert eventually(fn ->
@@ -189,7 +189,7 @@ defmodule Svmm.Grpc.CopiedCertificateTest do
   end
 
   test "an older stream writes nothing after it was replaced", ctx do
-    :erlang.suspend_process(ctx.good_pid)
+    suspend(ctx.good_pid)
     heartbeat(ctx.good, ctx.id)
 
     assert eventually(fn ->
@@ -256,6 +256,8 @@ defmodule Svmm.Grpc.CopiedCertificateTest do
   end
 
   test "a session agent that turns into a second system agent loses its commands", ctx do
+    # The host still belongs to the system agent, which is away.
+    leave(ctx)
     id = "ses-#{ctx.id}"
     session = connect(ctx.port)
     register(session, id, ctx.host, :CONNECTION_TYPE_SESSION)
@@ -274,10 +276,11 @@ defmodule Svmm.Grpc.CopiedCertificateTest do
     assert {:error, %GRPC.RPCError{status: 7}} = closed(session)
     refute CommandDispatcher.connected?(id)
     assert Topology.refused?(id)
-    assert stream_of(ctx.id) == ctx.good_pid
   end
 
   test "a second connection of another kind is recorded once, and does not get in later", ctx do
+    # The host still belongs to the system agent, which is away.
+    leave(ctx)
     id = "ses-#{ctx.id}"
     session = connect(ctx.port)
     register(session, id, ctx.host, :CONNECTION_TYPE_SESSION)
@@ -471,6 +474,13 @@ defmodule Svmm.Grpc.CopiedCertificateTest do
         host: host
       })
     )
+  end
+
+  # Stops the process of a stream when it is done with what it got.
+  defp suspend(pid) do
+    idle = {:current_function, {Svmm.Grpc.AgentServer, :loop, 3}}
+    assert eventually(fn -> Process.info(pid, :current_function) == idle end)
+    :erlang.suspend_process(pid)
   end
 
   # The error the server closed the stream with.

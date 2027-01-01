@@ -173,6 +173,21 @@ defmodule Svmm.Agents.Ingress do
     :ok
   end
 
+  @doc "Records that the session agent of `conn` was disconnected because `system` came."
+  @spec session_closed(Topology.connection(), String.t()) :: :ok
+  def session_closed(%{agent_id: agent_id, host_uuid: host} = conn, system) do
+    Svmm.Audit.record(%{
+      actor: agent_id,
+      via: :none,
+      action: "agent.session_closed",
+      target: host,
+      outcome: :denied,
+      detail: %{agent_id: agent_id, user: conn.user, system_agent: system}
+    })
+
+    :ok
+  end
+
   defp report_copy(agent_id, host) do
     bound = Topology.bound_host(agent_id)
 
