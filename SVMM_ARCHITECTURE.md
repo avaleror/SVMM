@@ -1086,7 +1086,7 @@ EKV keys:
 - `svmm/auth/users/<username>` → `%{password_hash: ..., roles: [...], created_at: ...}`
 - `svmm/auth/agents/<agent_id>` → `%{token_hash: ..., created_at: ...}`
 
-Exposes `bootstrap/0`, called from `start_primary_services/0`. It applies `SVMM_ADMIN_PASSWORD` to the `admin` user: it creates the user, or resets the password when it differs from the stored one. Without the variable an existing user is left unchanged. This override is a stopgap until a proper password management flow exists. Bootstrap runs only on the primary; credentials replicate to replicas automatically via EKV observer mode.
+Exposes `bootstrap/0`, called from `start_primary_services/0`. When no user has the admin role, it creates `admin` from `SVMM_ADMIN_PASSWORD`. It never changes an existing one: when the variable holds another password, it is ignored and a warning is logged. When the password is lost, `sudo svmm rpc 'Svmm.Auth.EKVBackend.reset_admin_password()'` on the primary prints a new random one, gives `admin` the admin role again (or creates it) and writes `user.password` to the audit trail with the actor `server`. Bootstrap runs only on the primary; credentials replicate to replicas automatically via EKV observer mode.
 
 ### OIDC backend (`apps/svmm/lib/svmm/auth/oidc_backend.ex`)
 
