@@ -36,15 +36,6 @@ jobs:
         run: MIX_ENV=prod mix deps.get --only prod
       - name: Build the web assets
         run: |
-          # Erlang cannot verify the certificate chain github.com serves since 2027-01-01
-          # (ISRG Root YE/X2/X1: max_path_length_reached), so the Tailwind binary is fetched with
-          # curl, to where `mix tailwind.install --if-missing` looks for it.
-          TW=$(sed -n '/^config :tailwind/,/^$/p' config/config.exs | sed -n 's/.*version: "\(.*\)",/\1/p' | head -1)
-          test -n "$TW"
-          mkdir -p _build
-          curl --fail -sSL -o "_build/tailwind-linux-x64-$TW" \
-            "https://github.com/tailwindlabs/tailwindcss/releases/download/v$TW/tailwindcss-linux-x64"
-          chmod +x "_build/tailwind-linux-x64-$TW"
           MIX_ENV=prod mix assets.setup
           cd apps/svmm_web && MIX_ENV=prod mix assets.deploy
       - name: Pack the bundle
