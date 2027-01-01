@@ -57,10 +57,11 @@ defmodule Svmm.Fencing do
   @doc """
   Saves the settings of a host: `kind` (`redfish` or `ipmi`), `address`, `system`, `username`,
   `password` and `verify_tls`. An empty `password` keeps the one stored, so the form does not have
-  to ask for it again. `system` is the Redfish id of the computer system of this host; it is only
-  needed when the controller has several (IPMI has none, so it is not kept there). When it is not
-  given and the address is the same, the stored one stays; an empty one clears it. Answers the
-  field errors when something is not valid.
+  to ask for it again, unless `kind` or `address` changes or the certificate is no longer
+  checked: a password goes only to the controller it was written for. `system` is the Redfish id
+  of the computer system of this host; it is only needed when the controller has several (IPMI has
+  none, so it is not kept there). When it is not given and the address is the same, the stored one
+  stays; an empty one clears it. Answers the field errors when something is not valid.
   """
   @spec put(String.t(), map()) :: {:ok, settings()} | {:error, %{atom() => String.t()}}
   def put(host_uuid, attrs) when is_binary(host_uuid) and is_map(attrs) do
@@ -71,6 +72,7 @@ defmodule Svmm.Fencing do
     parsed = Address.parse(address)
     system = system(kind, attrs, address, previous)
     username = text(attrs, "username")
+    verify_tls = verify_tls(attrs)
     password = Map.get(attrs, "password") || Map.get(attrs, :password) || ""
 
     errors =
@@ -92,7 +94,7 @@ defmodule Svmm.Fencing do
         "must be the id of a system, up to 255 characters"
       )
       |> validate(:username, username != "", "is required")
-      |> validate(:password, password != "" or previous != nil, "is required")
+      |> validate_password(password, previous, {kind, address, verify_tls})
 
     if errors == %{} do
       entry = %{
@@ -101,7 +103,7 @@ defmodule Svmm.Fencing do
         system: system,
         username: username,
         password: if(password == "", do: previous.password, else: Secret.encrypt(password)),
-        verify_tls: verify_tls(attrs),
+        verify_tls: verify_tls,
         updated_at: DateTime.utc_now() |> DateTime.to_iso8601()
       }
 
@@ -247,6 +249,21 @@ defmodule Svmm.Fencing do
     |> Map.put(:system, Map.get(entry, :system, ""))
     |> Map.put(:password_set, entry.password != "")
   end
+
+  # Without a new password the stored one stays, but only to go where it went before, as safely.
+  defp validate_password(errors, "", nil, _new), do: Map.put(errors, :password, "is required")
+
+  defp validate_password(errors, "", previous, {kind, address, verify_tls}) do
+    validate(
+      errors,
+      :password,
+      previous.kind == kind and previous.address == address and
+        (verify_tls or not previous.verify_tls),
+      "must be entered again for a new kind or address, or to stop checking the certificate"
+    )
+  end
+
+  defp validate_password(errors, _password, _previous, _new), do: errors
 
   defp text(attrs, key) do
     case Map.get(attrs, key) || Map.get(attrs, String.to_existing_atom(key)) do
