@@ -5,7 +5,6 @@ defmodule SvmmWeb.API.VmController do
   alias Svmm.Agents.VmSpec
 
   @mib 1024 * 1024
-  @gib 1024 * @mib
 
   def index(conn, params) do
     with :ok <- authorize(conn, :view) do
@@ -428,51 +427,11 @@ defmodule SvmmWeb.API.VmController do
   end
 
   defp source(%{"vm" => vm}) when is_map(vm) do
-    attrs = %{
-      name: vm["name"],
-      memory_bytes: scaled(vm["memory_mib"], @mib),
-      vcpus: vm["vcpus"],
-      os_variant: vm["os_variant"],
-      firmware: vm["firmware"],
-      disk_kind: vm["disk_kind"],
-      disk_size_bytes: scaled(vm["disk_size_gib"], @gib),
-      pool: vm["pool"],
-      disk_path: vm["disk_path"],
-      source_kind: vm["source_kind"],
-      source_path: vm["source_path"],
-      network: vm["network"],
-      vnc: vm["vnc"],
-      serial: vm["serial"],
-      tuning: vm["tuning"],
-      uuid: vm["uuid"],
-      host_devices: vm["host_devices"],
-      device_requests: vm["device_requests"]
-    }
-
-    case VmSpec.normalize(attrs) do
+    case VmSpec.from_api(vm) do
       {:ok, spec} -> {:ok, {:spec, spec}}
-      {:error, errors} -> {:error, {:invalid, rename(errors)}}
+      {:error, errors} -> {:error, {:invalid, errors}}
     end
   end
 
   defp source(_), do: {:error, {:invalid, %{vm: "or xml is required"}}}
-
-  defp scaled(n, unit) when is_integer(n) and n > 0, do: n * unit
-
-  defp scaled(n, unit) when is_binary(n) do
-    case Integer.parse(String.trim(n)) do
-      {n, ""} when n > 0 -> n * unit
-      _ -> 0
-    end
-  end
-
-  defp scaled(_, _), do: 0
-
-  defp rename(errors) do
-    Map.new(errors, fn
-      {:memory_bytes, m} -> {:memory_mib, m}
-      {:disk_size, m} -> {:disk_size_gib, m}
-      other -> other
-    end)
-  end
 end

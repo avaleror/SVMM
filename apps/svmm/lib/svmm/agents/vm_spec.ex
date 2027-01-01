@@ -35,9 +35,11 @@ defmodule Svmm.Agents.VmSpec do
   before the spec goes to the agent.
   """
 
-  @min_memory 64 * 1024 * 1024
+  @mib 1024 * 1024
+  @gib 1024 * @mib
+  @min_memory 64 * @mib
   @max_vcpus 1024
-  @default_disk_size 10 * 1024 * 1024 * 1024
+  @default_disk_size 10 * @gib
 
   @name ~r/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
   @pci ~r/^[0-9a-f]{4,8}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$/
@@ -115,6 +117,46 @@ defmodule Svmm.Agents.VmSpec do
       errors -> {:error, errors}
     end
   end
+
+  @api_fields ~w(name memory_mib vcpus os_variant firmware disk_kind disk_size_gib pool disk_path
+                 source_kind source_path network vnc serial tuning uuid host_devices device_requests)
+
+  @doc "The fields a VM has in the REST API."
+  @spec api_fields() :: [String.t()]
+  def api_fields, do: @api_fields
+
+  @doc """
+  `normalize/1` for a VM as the REST API takes it: string keys, `memory_mib` and `disk_size_gib`.
+  The errors name those fields. Other keys are ignored.
+  """
+  @spec from_api(map()) :: {:ok, t()} | {:error, %{atom() => String.t()}}
+  def from_api(vm) when is_map(vm) do
+    attrs =
+      vm
+      |> Map.take(@api_fields)
+      |> Map.put("memory_bytes", scaled(vm["memory_mib"], @mib))
+      |> Map.put("disk_size_bytes", scaled(vm["disk_size_gib"], @gib))
+
+    with {:error, errors} <- normalize(attrs) do
+      {:error,
+       Map.new(errors, fn
+         {:memory_bytes, m} -> {:memory_mib, m}
+         {:disk_size, m} -> {:disk_size_gib, m}
+         other -> other
+       end)}
+    end
+  end
+
+  defp scaled(n, unit) when is_integer(n) and n > 0, do: n * unit
+
+  defp scaled(n, unit) when is_binary(n) do
+    case Integer.parse(String.trim(n)) do
+      {n, ""} when n > 0 -> n * unit
+      _ -> 0
+    end
+  end
+
+  defp scaled(_, _), do: 0
 
   @doc "True when `spec` is already a valid normalized spec."
   @spec valid?(term()) :: boolean()
@@ -268,9 +310,11 @@ defmodule Svmm.Agents.VmSpec do
   defp uuid(v) when is_binary(v), do: v |> String.trim() |> String.downcase()
   defp uuid(_), do: ""
 
-  defp uuid?(v),
+  @doc "True for a lowercase 8-4-4-4-12 UUID other than the nil one."
+  @spec uuid?(String.t()) :: boolean()
+  def uuid?(v),
     do:
-      v =~ ~r/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/ and
+      v =~ ~r/\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/ and
         v != "00000000-0000-0000-0000-000000000000"
 
   defp text(v) when is_binary(v), do: String.trim(v)

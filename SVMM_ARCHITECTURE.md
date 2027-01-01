@@ -1983,23 +1983,30 @@ reports the host's bridges) and the builder to put the network device first in t
 also needs the iPXE ROMs for QEMU (usually the `ipxe-qemu` package); the agent should report if they are
 missing.
 
-### 23.10 Workloads API v1 (proposed)
+### 23.10 Workloads API v1 (store and routes built, no reconciler)
+
+**Built:** the store (`Svmm.WorkloadSpecs`, EKV `workload_specs/<id>`, not the `workloads/` records of
+§23.9) and the four `/workloads` routes (`SvmmWeb.API.WorkloadController`, schemas in
+`docs/rest_api.yaml`). **Not built:** the reconciler, so a stored workload has no effect on any VM and its
+`status` is always `pending`; the adopt route; `cloud_init` and `host_selector`, which are refused with 422.
 
 The REST contract for §23.1 workloads, so `svmmctl`, the UI and gitops speak to one store. A PUT only
-stores; the reconciler (§23.2) is the only thing that creates, starts, stops or moves a VM. Nothing here
+stores; the reconciler (§23.2) will be the only thing that creates, starts, stops or moves a VM. Nothing here
 changes `/api/v1/vms`: a workload points at its VM by uuid, and the VM routes keep working on it.
 
 #### Routes
 
-Permissions are those of `Svmm.Auth.Policy`: `view` is any role, `operate` is `power_user` or `admin`.
+Permissions are those of `Svmm.Auth.Policy`: `view` is any role, `manage` (as for `POST /vms`) is
+`power_user` or `admin`. Who sees a workload follows its cluster, as for VMs; outside it is a 404. A pinned
+workload is in the cluster its host has now; the others keep the cluster they were stored with.
 
 | Route | Permission | What it does |
 |---|---|---|
 | `GET /api/v1/workloads` | view | Workloads the caller can see; filters `cluster_id`, `managed_by`, `phase` |
 | `GET /api/v1/workloads/:id` | view | One workload: `spec`, `status`, `generation`; `ETag: "<generation>"` |
-| `PUT /api/v1/workloads/:id` | operate | Create (`If-None-Match: *`) or replace (`If-Match: "<generation>"`) the spec |
-| `DELETE /api/v1/workloads/:id` | operate | Removes the workload; `remove_storage` as in `DELETE /vms`, default false; honours `If-Match` |
-| `POST /api/v1/vms/:agent_id/:uuid/workload` | operate | Turns an existing managed VM into a workload (adopt, §23.9) |
+| `PUT /api/v1/workloads/:id` | manage | Create (`If-None-Match: *`) or replace (`If-Match: "<generation>"`) the spec |
+| `DELETE /api/v1/workloads/:id` | manage | Removes the workload, no VM and no disk; honours `If-Match`. `remove_storage` is accepted and does nothing until there is a reconciler |
+| `POST /api/v1/vms/:agent_id/:uuid/workload` | manage | **Not built.** Turns an existing managed VM into a workload (adopt, §23.9) |
 
 `:id` is the VM uuid, lower case 8-4-4-4-12. It is the identity for the life of the workload, also after a
 failover: the reconciler creates the VM with that uuid (`VmSpec.uuid`, proto v0.4.0). v1 covers workloads of
@@ -2010,14 +2017,17 @@ and a workload id of their own; they are not part of v1.
 
 The fields of `POST /vms` `vm` (name, memory_mib, vcpus, firmware, network, disk, source, tuning) plus:
 
-* `placement`: `{"pinned": host_uuid}` or `{"cluster": cluster_id, "host_selector": {...}}`.
+* `placement`: `{"pinned": host_uuid}` or `{"cluster": cluster_id}`; `host_selector` beside `cluster` is not
+  built. A create without `placement` follows the rules of `POST /vms`: an admin may leave it out (the workload is then
+  in no cluster and only admins see it), a user with one cluster gets that one, others must say it.
+  A replace without `placement` keeps the cluster the workload is in.
 * `lifecycle`: `create` (made once, then left alone), `libvirt-autostart` (pinned only; the agent sets
   autostart) or `cluster` (the reconciler restarts it, on another host when `failover` allows; §23.4).
 * `failover`: `none` (default), `on_goodbye`, `on_loss`; `restart_grace` in seconds (default 300).
 * `power`: `running` or `stopped`, the desired power at creation. A stop from the UI or CLI later is kept.
 * `orphan`: what the reconciler does when gitops drops the workload, `enforce` (keep it from starting) or
   `strict` (delete the VM and its disks, as answered in #4). Default from the cluster.
-* `cloud_init`: `user_data`, `meta_data`, `network_config`; the agent builds the seed ISO (TODO, "Cloud-init
+* `cloud_init` (**not built**, refused: it can hold passwords that every viewer would read): `user_data`, `meta_data`, `network_config`; the agent builds the seed ISO (TODO, "Cloud-init
   install"). Never stored in the domain XML (TODO, "Never persist secrets").
 * `managed_by`: free text set by the writer, for example `gitops:<repo_id>`. A PUT whose `managed_by`
   differs from the stored one is refused (409 `managed_elsewhere`) unless `force=true`, so two writers do not fight.
@@ -2029,7 +2039,8 @@ when nothing changed.
 
 #### Status
 
-Written only by the reconciler:
+Until there is a reconciler every workload has `phase` `pending`, no host and no agent, empty `reasons` and
+`observed_generation` 0. The rest is the design. Written only by the reconciler:
 
 * `phase`: `pending` (not placed yet), `creating`, `running`, `stopped`, `failed`, `orphaned`.
 * `host_uuid`, `agent_id`: where it runs or last ran.
@@ -2041,7 +2052,8 @@ Written only by the reconciler:
 
 #### Concurrency
 
-Every PUT raises `generation`. `If-Match` with an older one gets 412; a create on an id that exists gets 412
+Every PUT raises `generation`, and a delete keeps the last one, so a generation is never used twice for an id.
+Each write is one EKV compare-and-set on the record that was checked. `If-Match` with an older one gets 412; a create on an id that exists gets 412
 with `If-None-Match: *`. A `DELETE` with `If-Match` on an older generation gets 412 too, so a writer that read
 the workload before someone else changed or took it over does not remove it; gitops always sends it when it
 prunes. The `ETag` names the spec generation only: the reconciler changes `status` without changing it, so a
@@ -2050,8 +2062,13 @@ placed at once do not land on the same last gigabytes.
 
 #### Errors
 
+* Size and types: a `spec` over 64 KiB of JSON, or a field of the wrong type, is a 422 with
+  `spec` or that field in `fields`; numbers as text are accepted.
+* Audit: `name` and `managed_by` are cut to 255 characters in the detail, also for a refused request.
+
 The usual shape `{"error": {"code", "message", "fields"}}`: 404, 409 `managed_elsewhere`, 412
-`generation_mismatch`, 422 with `fields`, 428 `precondition_required` for a PUT with neither `If-Match` nor `If-None-Match`.
+`generation_mismatch`, 422 with `fields`, 428 `precondition_required` for a PUT with neither `If-Match` nor
+`If-None-Match`, 503 `unconfirmed` when the store did not say whether the write was done (read it again).
 
 ### 21.12 UI organisation
 
