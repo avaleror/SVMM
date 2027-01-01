@@ -162,6 +162,31 @@ defmodule Svmm.Grpc.SessionOrSystemTest do
     assert {:error, %GRPC.RPCError{status: 9}} = closed(alice)
   end
 
+  test "an event that was being taken does not put the agent online again", ctx do
+    alice = come(ctx, ctx.alice, "alice")
+    pid = CommandDispatcher.stream(ctx.alice)
+    suspend(pid)
+    come(ctx, ctx.sys)
+    # What the event does when it ends after the stream lost its place.
+    Registry.touch(ctx.alice)
+    assert Registry.online?(ctx.alice)
+
+    :erlang.resume_process(pid)
+    assert {:error, %GRPC.RPCError{status: 9}} = closed(alice)
+    refute Registry.online?(ctx.alice)
+  end
+
+  test "a session that ended is not alive when the system agent leaves before it is back", ctx do
+    come(ctx, ctx.alice, "alice")
+    vm(ctx.alice, "vm-#{ctx.alice}")
+    system = come(ctx, ctx.sys)
+    leave(ctx.sys, system)
+    assert eventually(fn -> not Registry.online?(ctx.sys) end)
+
+    assert %{closed_session?: false, alive?: false} = connection(ctx, ctx.alice)
+    assert %{alive?: false} = Inventory.get_vm(ctx.alice, "vm-#{ctx.alice}")
+  end
+
   defp come(ctx, id, user \\ nil, host \\ :own) do
     stream = try_in(ctx, id, user, host)
     assert eventually(fn -> CommandDispatcher.connected?(id) end)

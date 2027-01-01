@@ -328,7 +328,7 @@ defmodule Svmm.Inventory do
     |> Map.put(:last_seen, last_seen)
     |> Map.put(:resources, HostResources.get(conn.agent_id))
     |> Map.put(:closed_session?, closed_session?(conn, ctx))
-    |> Map.put(:alive?, Liveness.alive?(last_seen, ctx.now) and not closed_session?(conn, ctx))
+    |> Map.put(:alive?, Liveness.alive?(last_seen, ctx.now) and not session_away?(conn, ctx))
     |> Map.put(:goodbye, announced(Map.get(ctx.goodbyes, conn.agent_id), ctx.now))
   end
 
@@ -345,6 +345,10 @@ defmodule Svmm.Inventory do
   end
 
   defp closed_session?(_conn, _ctx), do: false
+
+  # Also after the system agent left, until the session one is back.
+  defp session_away?(conn, ctx),
+    do: conn.connection_type == :session and not MapSet.member?(ctx.online, conn.agent_id)
 
   # How long past its expected absence a goodbye still explains an offline agent.
   @goodbye_grace 300

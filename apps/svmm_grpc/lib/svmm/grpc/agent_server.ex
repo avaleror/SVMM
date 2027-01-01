@@ -116,6 +116,7 @@ defmodule Svmm.Grpc.AgentServer do
           message: "a newer connection of this agent took its place"
 
       {:displaced, message} ->
+        Topology.one_agent_at_a_time(agent_id, fn -> offline_without_stream(agent_id) end)
         Logger.info("Closing the stream of #{agent_id}: #{message}")
         raise GRPC.RPCError, status: GRPC.Status.failed_precondition(), message: message
 
@@ -199,13 +200,15 @@ defmodule Svmm.Grpc.AgentServer do
   defp decide(id, in?, fun) do
     Topology.one_agent_at_a_time(id, fn ->
       if in? and CommandDispatcher.stream(id) != self(),
-        do: no_longer_in(),
+        do: no_longer_in(id),
         else: fun.()
     end)
   end
 
   # An event that was waiting when the stream lost its place: say why, when that is known.
-  defp no_longer_in do
+  defp no_longer_in(id) do
+    offline_without_stream(id)
+
     receive do
       {:displaced, message} -> {:refused, GRPC.Status.failed_precondition(), message}
     after
@@ -371,6 +374,10 @@ defmodule Svmm.Grpc.AgentServer do
       nil -> false
     end
   end
+
+  # An event that was being taken when the stream lost its place puts the agent online again. Only
+  # this process knows when that is over.
+  defp offline_without_stream(id), do: if(CommandDispatcher.stream(id) == nil, do: leave(id))
 
   # Nobody speaks for the agent now.
   defp leave(id) do
