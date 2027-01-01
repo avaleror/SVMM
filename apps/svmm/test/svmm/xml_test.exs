@@ -112,6 +112,30 @@ defmodule Svmm.XmlTest do
       assert error == {:error, :too_many_namespaces}
       assert micros < 2_000_000
     end
+
+    test "what is slow only when many tags do it together is refused too" do
+      # The parser copies the rest of the document for each of these references.
+      refs = String.duplicate("<e a='&lt;'/>", 2_000)
+      assert {:error, :too_many_attributes} = Xml.parse(domain(refs))
+
+      long = String.duplicate("p", 180)
+      attrs = Enum.map_join(1..250, " ", &"#{long}1:a#{&1}='1'")
+      spaces = Enum.map_join(1..60, &" xmlns:#{long}#{&1}='urn:#{&1}'")
+      tags = String.duplicate("<e #{attrs}/>", 20)
+      assert {:error, :too_many_attributes} = Xml.parse(domain(tags, spaces))
+
+      # Every element inherits this URI, and has its own copy of it.
+      uri = " xmlns='#{String.duplicate("u", 500_000)}'"
+      assert {:error, :name_too_long} = Xml.parse(domain(String.duplicate("<a/>", 15_000), uri))
+    end
+
+    test "a declared encoding does not change how the bytes are read" do
+      for encoding <- ["iso-8859-1", "utf-16", "UTF-8"] do
+        xml = "<?xml version='1.0' encoding='#{encoding}'?><domain><name>é</name></domain>"
+        assert {:ok, doc} = Xml.parse(xml)
+        assert Xml.text(doc, "/domain/name") == "é"
+      end
+    end
   end
 
   describe "check_raw/1" do

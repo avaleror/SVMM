@@ -7,10 +7,16 @@ defmodule Svmm.Xml do
   an atom for every new element and attribute name, which needed a size limit, a pre-check and a
   budget of new names, and still left normal VMs unreadable once the budget was spent).
 
-  A document is refused when it is too big, has a DOCTYPE or an entity, is nested too deeply, has
-  too many elements, attributes or characters in one name, or is not well formed. The limits keep
-  the time of a read small whatever the input; they are far above a real domain (some tens of
-  KiB, a few hundred elements, a depth of about 8).
+  A document is refused when it is too big, is not UTF-8, has a DOCTYPE or an entity, is nested too
+  deeply, has too many elements, attributes, namespaces, references in attribute values or
+  characters in one name, or is not well formed. The limits keep the time of a read small whatever
+  the input; they are far above a real domain (some tens of KiB, a few hundred elements, a depth of
+  about 8).
+
+  What makes the parser itself slow (attributes, namespaces, references, long names) is counted in
+  one pass over the bytes before the parser starts. That pass only counts: the parser still decides
+  what is well formed. The other limits are checked while it reads, and the first one that is
+  passed stops it.
 
   `all/2`, `first/2`, `attr/2` and `text/3` read the tree with a small subset of XPath: steps
   separated by `/` (a leading `/` starts at the document element), `*`, `@attribute` last, and the
@@ -37,11 +43,22 @@ defmodule Svmm.Xml do
 
   # A domain of a large VM is some tens of KiB.
   @max_bytes 1_048_576
+  # The parser compares the names of a tag with each other, character by character. Also the limit
+  # of a namespace URI, which is read again for every element that inherits it.
   @max_name 200
   @max_depth 64
   @max_elements 20_000
+  # In one tag: the parser compares each attribute with all the others.
   @max_attrs 256
-  @max_foreign 64
+  # In the document: the parser looks through them for every name. libvirt declares one or two,
+  # and a tool may declare its own again for every element of <metadata>.
+  @max_namespaces 256
+  # In the document: the parser compares a name with the namespaces and with the attributes before it
+  # in the tag. This is the sum of those comparisons, for when many tags stay just under the limits.
+  @max_work 262_144
+  # The parser copies the rest of the document for a reference (`&lt;`) in an attribute value, which
+  # takes as long as some hundred comparisons: 1,024 references are the most a document can have.
+  @ref_work 256
 
   # Namespaces that may be used in the body of a domain: libosinfo only describes the guest.
   @allowed_ns ["http://libosinfo.org/xmlns/libvirt/domain/1.0"]
@@ -95,24 +112,93 @@ defmodule Svmm.Xml do
     end
   end
 
-  # -- reading with SAX --------------------------------------------------------------------
-
   @spec read(term()) :: {:ok, parsed()} | {:error, reason()}
   defp read(xml) when is_binary(xml) do
     cond do
       byte_size(xml) > @max_bytes -> {:error, :too_big}
+      not String.valid?(xml) or String.contains?(xml, "\0") -> {:error, :parse}
       String.contains?(xml, ["<!DOCTYPE", "<!ENTITY"]) -> {:error, :dtd}
-      true -> sax(xml)
+      true -> with :ok <- scan_text(xml, 0, 0), do: sax(xml)
     end
   end
 
   defp read(_xml), do: {:error, :parse}
 
-  defp sax(xml) do
-    state = %{stack: [], root: nil, elements: 0, metadata: 0, foreign: [], refused: nil}
+  # -- counting before the parser starts ---------------------------------------------------
 
-    case :xmerl_sax_parser.stream(xml, event_fun: &event/3, event_state: state) do
-      {:ok, %{refused: reason}, _rest} when reason != nil ->
+  # `spaces` and `work` count in the whole document, `attrs` and `name` (the characters of the name
+  # being read, 0 between names) in one tag. An end tag has nothing to count, so it is read as text.
+  defp scan_text(<<"<!--", rest::binary>>, spaces, work), do: skip(rest, "-->", spaces, work)
+  defp scan_text(<<"<![CDATA[", rest::binary>>, spaces, work), do: skip(rest, "]]>", spaces, work)
+
+  # The parser reads the values of the XML declaration as it reads those of a tag.
+  defp scan_text(<<"<?xml", c, rest::binary>>, spaces, work) when c in ~c" \t\r\n",
+    do: scan_tag(rest, 0, 0, spaces, work)
+
+  defp scan_text(<<"<?", rest::binary>>, spaces, work), do: skip(rest, "?>", spaces, work)
+  defp scan_text(<<"</", rest::binary>>, spaces, work), do: scan_text(rest, spaces, work)
+
+  defp scan_text(<<"<", _::utf8, rest::binary>>, spaces, work),
+    do: scan_tag(rest, 1, 0, spaces, work + spaces)
+
+  defp scan_text(<<_, rest::binary>>, spaces, work), do: scan_text(rest, spaces, work)
+  defp scan_text(<<>>, _spaces, _work), do: :ok
+
+  # Without its end, the rest is all comment (or CDATA...) for the parser too, which refuses it.
+  defp skip(xml, stop, spaces, work) do
+    case :binary.split(xml, stop) do
+      [_, rest] -> scan_text(rest, spaces, work)
+      [_] -> :ok
+    end
+  end
+
+  defp scan_tag(_xml, name, _attrs, _spaces, _work) when name > @max_name,
+    do: {:error, :name_too_long}
+
+  defp scan_tag(_xml, _name, attrs, _spaces, _work) when attrs > @max_attrs,
+    do: {:error, :too_many_attributes}
+
+  defp scan_tag(_xml, _name, _attrs, spaces, _work) when spaces > @max_namespaces,
+    do: {:error, :too_many_namespaces}
+
+  defp scan_tag(_xml, _name, _attrs, _spaces, work) when work > @max_work,
+    do: {:error, :too_many_attributes}
+
+  defp scan_tag(<<">", rest::binary>>, _name, _attrs, spaces, work),
+    do: scan_text(rest, spaces, work)
+
+  defp scan_tag(<<quote, rest::binary>>, _name, attrs, spaces, work) when quote in [?', ?"],
+    do: scan_value(rest, quote, attrs, spaces, work)
+
+  defp scan_tag(<<c, rest::binary>>, _name, attrs, spaces, work) when c in ~c" \t\r\n=/",
+    do: scan_tag(rest, 0, attrs, spaces, work)
+
+  defp scan_tag(<<"xmlns", rest::binary>>, 0, attrs, spaces, work),
+    do: scan_tag(rest, 5, attrs, spaces + 1, work + spaces + attrs)
+
+  defp scan_tag(<<_::utf8, rest::binary>>, 0, attrs, spaces, work),
+    do: scan_tag(rest, 1, attrs + 1, spaces, work + spaces + attrs)
+
+  defp scan_tag(<<_::utf8, rest::binary>>, name, attrs, spaces, work),
+    do: scan_tag(rest, name + 1, attrs, spaces, work)
+
+  defp scan_tag(<<>>, _name, _attrs, _spaces, _work), do: :ok
+
+  # A value without its end goes to the end of the document, for the parser too.
+  defp scan_value(xml, quote, attrs, spaces, work) do
+    [value | rest] = :binary.split(xml, <<quote>>)
+    refs = length(:binary.matches(value, "&"))
+    scan_tag(List.first(rest, ""), 0, attrs, spaces, work + refs * @ref_work)
+  end
+
+  # -- reading with SAX --------------------------------------------------------------------
+
+  defp sax(xml) do
+    state = %{stack: [], root: nil, elements: 0, metadata: 0, foreign: []}
+
+    # After a byte order mark the parser reads UTF-8, whatever encoding the document declares.
+    case :xmerl_sax_parser.stream("\uFEFF" <> xml, event_fun: &handle/3, event_state: state) do
+      {:refused, _location, reason, _end_tags, _state} ->
         {:error, reason}
 
       {:ok, %{root: %Element{} = root, foreign: foreign}, _rest} ->
@@ -125,34 +211,24 @@ defmodule Svmm.Xml do
     _kind, _reason -> {:error, :parse}
   end
 
-  # A document over a limit is not read further: the parser still walks to its end (the size is
-  # limited, so that is quick) but every event is skipped, and the reason is the answer.
-  defp event(_event, _loc, %{refused: reason} = st) when reason != nil, do: st
-
-  defp event(event, loc, st) do
-    handle(event, loc, st)
-  catch
-    {:refused, reason} -> %{st | refused: reason}
-  end
-
-  # The stack holds the elements being read, as `{element_so_far, text_chunks, children}`.
+  # The stack holds the elements being read, as `{element_so_far, text_chunks, children}`. What is
+  # thrown here stops the parser and is its answer.
   defp handle({:startElement, uri, local, {prefix, _}, attrs}, _loc, st) do
     qname = qname(prefix, local)
     inside_metadata? = st.metadata > 0
 
     if st.elements + 1 > @max_elements, do: throw({:refused, :too_many_elements})
     if length(st.stack) >= @max_depth, do: throw({:refused, :too_deep})
-    if length(attrs) > @max_attrs, do: throw({:refused, :too_many_attributes})
 
     st = note_namespace(st, uri, inside_metadata?)
 
     {attr_map, st} =
       Enum.reduce(attrs, {%{}, st}, fn {a_uri, a_prefix, a_local, value}, {map, acc} ->
-        {Map.put(map, name(qname(a_prefix, a_local)), List.to_string(value)),
+        {Map.put(map, List.to_string(qname(a_prefix, a_local)), List.to_string(value)),
          note_namespace(acc, a_uri, inside_metadata?)}
       end)
 
-    element = %Element{name: name(qname), attrs: attr_map}
+    element = %Element{name: List.to_string(qname), attrs: attr_map}
 
     %{
       st
@@ -160,6 +236,11 @@ defmodule Svmm.Xml do
         elements: st.elements + 1,
         metadata: if(qname == ~c"metadata", do: st.metadata + 1, else: st.metadata)
     }
+  end
+
+  defp handle({:startPrefixMapping, _prefix, uri}, _loc, st) do
+    if length(uri) > @max_name, do: throw({:refused, :name_too_long})
+    st
   end
 
   defp handle({:endElement, _uri, _local, _qname}, _loc, %{stack: [top | rest]} = st) do
@@ -186,23 +267,16 @@ defmodule Svmm.Xml do
   defp qname([], local), do: local
   defp qname(prefix, local), do: prefix ++ ~c":" ++ local
 
-  defp name(charlist) do
-    if length(charlist) > @max_name, do: throw({:refused, :name_too_long})
-    List.to_string(charlist)
-  end
-
   defp chunks_to_string(chunks),
     do: chunks |> Enum.reverse() |> :unicode.characters_to_binary()
 
-  # A namespace the body may not use (outside <metadata>). A set, capped: a document with a
-  # thousand different namespaces is refused instead of compared with itself a million times.
+  # A namespace the body may not use (outside <metadata>). A set, small because of @max_namespaces.
   defp note_namespace(st, uri, inside_metadata?) do
     uri = to_string(uri)
 
     if uri == "" or inside_metadata? or uri in @allowed_ns or uri == @xml_ns or uri in st.foreign do
       st
     else
-      if length(st.foreign) >= @max_foreign, do: throw({:refused, :too_many_namespaces})
       %{st | foreign: [uri | st.foreign]}
     end
   end
