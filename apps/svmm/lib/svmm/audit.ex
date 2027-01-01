@@ -9,11 +9,16 @@ defmodule Svmm.Audit do
   `:session` or `:none`), `token_id`, `action` (for example `"vm.delete"`), `target`,
   `outcome` (`:ok`, `:error` or `:denied`), `status` (HTTP), `remote_ip` and `detail` (a map
   of safe values: never secrets, never whole XML documents).
+
+  Anybody can send a request without a token, so those do not get an entry each
+  (`record_anonymous/3`): how much is stored must not depend on people without an account.
   """
 
   @ekv :svmm_cluster
   @prefix "audit/"
   @default_retention_days 180
+  @hour 3600
+  @max_groups 20
 
   @type entry :: %{
           at: DateTime.t(),
@@ -50,13 +55,61 @@ defmodule Svmm.Audit do
         Map.put(attrs, :at, now)
       )
 
-    key =
-      "#{@prefix}#{pad(DateTime.to_unix(now, :microsecond))}-#{System.unique_integer([:positive])}"
+    suffix = Map.get(attrs, :suffix, System.unique_integer([:positive]))
+    key = "#{@prefix}#{pad(DateTime.to_unix(now, :microsecond))}-#{suffix}"
 
-    :ok = EKV.put(@ekv, key, entry)
+    :ok = EKV.put(@ekv, key, Map.delete(entry, :suffix))
     if :rand.uniform(200) == 1, do: prune(now)
     :ok
   end
+
+  @doc """
+  Records something refused to somebody who is not identified. All of one `group` (a kind of request
+  and where it comes from, such as `{:api, address}`) in the same hour is one entry, from its first time. It is written again at 10, 100,
+  1000... times, with that number in `detail.times`. After about #{@max_groups} groups in an
+  hour, the rest of them share one entry for each kind.
+  """
+  @spec record_anonymous({atom(), term()}, map(), DateTime.t()) :: :ok
+  def record_anonymous({_kind, _source} = group, attrs, now \\ DateTime.utc_now()) do
+    {{_hour, group} = key, at} = anonymous_row(group, now)
+    times = :ets.update_counter(__MODULE__, key, 1, {key, 0, at})
+
+    if power_of_ten?(times) do
+      detail = Map.get(attrs, :detail, %{})
+      detail = if times > 1, do: Map.put(detail, :times, "#{times} or more"), else: detail
+
+      attrs
+      |> Map.merge(%{at: at, suffix: "a#{:erlang.phash2(group)}", detail: detail})
+      |> then(&if match?({_, :others}, group), do: Map.put(&1, :remote_ip, "several"), else: &1)
+      |> record()
+    else
+      :ok
+    end
+  end
+
+  defp anonymous_row({kind, source} = group, now) do
+    hour = div(DateTime.to_unix(now), @hour)
+    key = {hour, group}
+
+    case :ets.lookup(__MODULE__, key) do
+      [{key, _times, at}] ->
+        {key, at}
+
+      [] ->
+        :ets.select_delete(__MODULE__, [{{{:"$1", :_}, :_, :_}, [{:<, :"$1", hour}], [true]}])
+
+        if source != :others and :ets.info(__MODULE__, :size) >= @max_groups do
+          anonymous_row({kind, :others}, now)
+        else
+          :ets.insert_new(__MODULE__, {key, 0, now})
+          {key, :ets.lookup_element(__MODULE__, key, 3, now)}
+        end
+    end
+  end
+
+  defp power_of_ten?(1), do: true
+  defp power_of_ten?(n) when rem(n, 10) == 0, do: power_of_ten?(div(n, 10))
+  defp power_of_ten?(_n), do: false
 
   @doc """
   Entries, newest first. Options: `:limit` (default 100), `:actor`, `:action` (a prefix such as

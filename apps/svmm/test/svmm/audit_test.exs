@@ -39,4 +39,47 @@ defmodule Svmm.AuditTest do
     Audit.prune(now)
     assert Enum.map(Audit.list(), & &1.action) == ["new"]
   end
+
+  describe "what nobody in particular was refused" do
+    setup do
+      :ets.delete_all_objects(Audit)
+      :ok
+    end
+
+    defp refuse(source, now, target \\ "/x"),
+      do:
+        Audit.record_anonymous(
+          {:api, source},
+          %{action: "http.get", remote_ip: "ip", target: target},
+          now
+        )
+
+    test "is one entry per group and hour, with how many times" do
+      now = ~U[2027-01-01 12:00:00.000000Z]
+      for s <- 1..150, do: refuse(:a, DateTime.add(now, s))
+      refuse(:b, DateTime.add(now, 200))
+      refuse(:a, DateTime.add(now, 3600))
+
+      assert [next_hour, b, a] = Audit.list()
+      assert a.at == DateTime.add(now, 1) and a.detail == %{times: "100 or more"}
+      assert b.detail == %{} and next_hour.detail == %{}
+      refute Map.has_key?(a, :suffix)
+    end
+
+    test "has a limit of entries in an hour, also with requests at the same time" do
+      now = ~U[2027-01-01 12:00:00.000000Z]
+
+      1..2_000
+      |> Task.async_stream(&refuse({:ip, &1}, now), max_concurrency: 50)
+      |> Stream.run()
+
+      entries = Audit.list(limit: 10_000)
+      assert length(entries) in 21..70
+      assert Enum.any?(entries, &(&1.remote_ip == "several" and &1.detail[:times]))
+
+      # Another kind does not get lost in that entry.
+      Audit.record_anonymous({:login, :x}, %{action: "user.login"}, now)
+      assert [%{remote_ip: "several"}] = Audit.list(action: "user.login")
+    end
+  end
 end

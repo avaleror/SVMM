@@ -18,7 +18,9 @@ info:
     until `status` is `ok`, `error` or `timeout`. Delivery is at-most-once.
 
     **Audit**: every request that changes something, and every refused one, is recorded
-    (`GET /api/v1/audit`, admin).
+    (`GET /api/v1/audit`, admin). The ones refused without a valid token are one entry for
+    each address and hour, with how many they were in `detail.times`; `remote_ip` is `several` when
+    too many addresses are put together.
 
     **Errors**: `{"error": {"code", "message", "fields"?}}` with 401, 403, 404, 409, 422 or 503.
 
