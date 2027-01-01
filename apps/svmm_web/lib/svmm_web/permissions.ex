@@ -120,8 +120,14 @@ defmodule SvmmWeb.Permissions do
   def safe_detail(params) when is_map(params) do
     params
     |> Enum.flat_map(fn
-      {_key, %{} = nested} -> Map.to_list(nested)
-      pair -> [pair]
+      {"fencing", %{"address" => address} = settings} ->
+        Map.to_list(%{settings | "address" => Svmm.Fencing.Address.for_audit(address)})
+
+      {_key, %{} = nested} ->
+        Map.to_list(nested)
+
+      pair ->
+        [pair]
     end)
     |> Enum.filter(fn {key, value} -> key in @safe_keys and is_binary(value) end)
     |> Map.new(fn {key, value} -> {key, String.slice(value, 0, 120)} end)
