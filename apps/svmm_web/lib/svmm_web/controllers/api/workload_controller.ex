@@ -108,10 +108,13 @@ defmodule SvmmWeb.API.WorkloadController do
   defp audit_detail(body, generation \\ nil) do
     name = if is_map(body["spec"]), do: body["spec"]["name"]
 
-    for {key, value} <- [name: name, managed_by: body["managed_by"], generation: generation],
-        is_binary(value) or is_integer(value),
-        into: %{},
-        do: {key, if(is_binary(value), do: cut(value), else: value)}
+    texts =
+      for {key, value} <- [name: name, managed_by: body["managed_by"]],
+          is_binary(value),
+          into: %{},
+          do: {key, cut(value)}
+
+    if generation, do: Map.put(texts, :generation, generation), else: texts
   end
 
   # Codepoints, not `String.slice/3`: one grapheme can be of any size.

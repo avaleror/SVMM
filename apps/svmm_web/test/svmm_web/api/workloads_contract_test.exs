@@ -229,6 +229,8 @@ defmodule SvmmWeb.API.WorkloadsContractTest do
       {spec(ctx, %{"failover" => "always"}), "failover"},
       {spec(ctx, %{"orphan" => "maybe"}), "orphan"},
       {spec(ctx, %{"restart_grace" => -1}), "restart_grace"},
+      {spec(ctx, %{"restart_grace" => "-1"}), "restart_grace"},
+      {spec(ctx, %{"restart_grace" => "soon"}), "restart_grace"},
       {spec(ctx, %{"name" => "no spaces please"}), "name"},
       {Map.delete(spec(ctx), "name"), "name"},
       {spec(ctx, %{"vcpus" => 0}), "vcpus"},
@@ -262,6 +264,10 @@ defmodule SvmmWeb.API.WorkloadsContractTest do
       })
 
     assert %{"workload" => %{"spec" => ^full}} = json_response(create(ctx, :op, full), 201)
+    # A number as text, given back as it was sent.
+    text = %{full | "restart_grace" => "60"}
+    conn = call(ctx, :op, :put, "/" <> ctx.id, body(text), match(1))
+    assert %{"workload" => %{"spec" => ^text}} = json_response(conn, 200)
   end
 
   test "roles and clusters", ctx do
@@ -319,10 +325,13 @@ defmodule SvmmWeb.API.WorkloadsContractTest do
     long = String.duplicate("n", 50_000)
     create(ctx, :viewer, spec(ctx, %{"name" => long}), long)
     create(ctx, :op, spec(ctx, %{"name" => long}), long)
+    # Nor a number where a text belongs.
+    number = Integer.pow(10, 900)
+    create(ctx, :viewer, spec(ctx, %{"name" => number}), number)
     assert [_, _ | _] = entries = Audit.list(action: "workload.put", target: ctx.id)
 
     for entry <- entries,
-        do: assert(byte_size(inspect(entry, printable_limit: :infinity)) < 5_000)
+        do: assert(byte_size(inspect(entry, printable_limit: :infinity)) < 1_500)
   end
 
   test "a replace without placement stays in its cluster", ctx do

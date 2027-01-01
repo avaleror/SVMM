@@ -187,7 +187,8 @@ defmodule Svmm.WorkloadSpecs do
   end
 
   defp field_error("restart_grace", value, _id, _spec) do
-    unless is_integer(value) and value >= 0, do: "must be a whole number of seconds, 0 or more"
+    unless whole_number?(value) and not String.starts_with?(String.trim("#{value}"), "-"),
+      do: "must be a whole number of seconds, 0 or more"
   end
 
   # It can hold passwords, and everyone who sees the workload would read them.
