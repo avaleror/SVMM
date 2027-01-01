@@ -1,4 +1,28 @@
 -------------------------------------------------------------------
+Fri Jan  1 13:00:00 UTC 2027 - Sergio Ocón <sergio.ocon@suse.com>
+
+- 0.10.0: Workloads API (the store only), safer agent identity and session
+  agents, late command results (no change to the agent protocol, proto
+  v0.13.0; agents 0.9 and 0.10 are supported: agents 0.8 are not any more):
+  * REST: GET, PUT and DELETE /api/v1/workloads for svmmctl apply and
+    gitops; a workload is stored, with a generation and ETag, and nothing
+    creates, starts or moves a VM for it yet (no reconciler; status is always
+    pending); cloud_init and host_selector are refused
+  * one agent id, one host: a second machine with the same agent id or
+    certificate is refused and gets no commands; an administrator decides on
+    the Security log page. After this update a connection record from an
+    older release has no "checked as" mark: an agent alone on its host gets
+    it at its next registration, and two agents of the same kind on one host
+    both wait until an administrator allows the right one
+  * on one server a system agent and the session agents of the same host
+    exclude each other: session agents are disconnected and refused while the
+    system agent is connected, and their VMs show as "in the session of
+    <user>, not managed"
+  * the result of a command that arrives after the 60 second timeout is kept
+    (a late clone is marked as made by SVMM); the Create VM page waits for a
+    late VM instead of sending a second create
+
+-------------------------------------------------------------------
 Sun Dec 27 12:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
 
 - 0.9.4: fix for 0.9.3 (no change to the REST API or the agent protocol;
