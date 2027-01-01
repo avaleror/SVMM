@@ -19,6 +19,9 @@ defmodule Svmm.Agents.Commands do
   bytes_done, bytes_total, step_index, step_count, at}`; `percent` is nil when it cannot tell).
   A command that reports progress is not timed out while it does: the time to live counts from
   the last news of it, not from the sending.
+
+  A command that timed out here may still run on the host: the agent does one at a time, and a copy
+  can take hours. Its result still counts when it comes, so the record is kept for that long.
   """
   use GenServer
 
@@ -26,6 +29,9 @@ defmodule Svmm.Agents.Commands do
 
   @name __MODULE__
   @topic "commands"
+
+  # The longest the agent lets a command run (`LongTimeout` in svmm-agent).
+  @late_s 12 * 3600
 
   @type status :: :pending | :ok | :error | :timeout
   @type command_record :: %{
@@ -65,7 +71,8 @@ defmodule Svmm.Agents.Commands do
   @doc """
   Records an agent's result. `result` is `%{status: :ok | :error, error_code, message, data}`.
 
-  Only the agent the command was sent to can complete it, and only once.
+  Only the agent the command was sent to can complete it, and only once. A result that comes after
+  the timeout replaces it.
   """
   @spec complete(String.t(), String.t(), map(), GenServer.server()) ::
           :ok | {:error, :unknown_command | :wrong_agent | :not_pending}
@@ -134,7 +141,7 @@ defmodule Svmm.Agents.Commands do
       %{agent_id: other} when other != agent_id ->
         {:reply, {:error, :wrong_agent}, state}
 
-      %{status: status} when status != :pending ->
+      %{status: status} when status not in [:pending, :timeout] ->
         {:reply, {:error, :not_pending}, state}
 
       record ->
@@ -179,7 +186,6 @@ defmodule Svmm.Agents.Commands do
 
   defp do_sweep(state, now) do
     ttl = Application.get_env(:svmm, :command_ttl_s, 60)
-    retention = Application.get_env(:svmm, :command_retention_s, 600)
 
     Enum.reduce(state.commands, state, fn {id, record}, acc ->
       cond do
@@ -187,7 +193,7 @@ defmodule Svmm.Agents.Commands do
           put(acc, %{record | status: :timeout, completed_at: now})
 
         record.status != :pending and
-            DateTime.diff(now, record.completed_at, :second) >= retention ->
+            DateTime.diff(now, record.completed_at, :second) >= retention(record.status) ->
           %{acc | commands: Map.delete(acc.commands, id)}
 
         true ->
@@ -195,6 +201,9 @@ defmodule Svmm.Agents.Commands do
       end
     end)
   end
+
+  defp retention(:timeout), do: @late_s
+  defp retention(_done), do: Application.get_env(:svmm, :command_retention_s, 600)
 
   # The time of the last sign of life of a command: its sending, or its latest progress.
   defp last_news(%{progress: %{at: at}}), do: at

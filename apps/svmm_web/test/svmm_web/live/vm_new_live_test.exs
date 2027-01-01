@@ -227,6 +227,20 @@ defmodule SvmmWeb.VmNewLiveTest do
     assert_redirect(view, "/vms/#{agent}/#{uuid}")
   end
 
+  test "a VM made after the timeout is opened too", %{conn: conn, agent: agent} = ctx do
+    {:ok, view, _} = live(conn, ~p"/vms/new")
+    view |> form("#create-vm-form", vm: options_form(ctx)) |> render_submit()
+    assert_receive {:sent, ^agent, %{id: id, action: :create_vm}}
+
+    send(view.pid, {:command_updated, %{Commands.get(id) | status: :timeout}})
+    assert has_element?(view, "#create-failure", "did not answer in time")
+
+    uuid = "late-uuid-#{System.unique_integer([:positive])}"
+    add_vm(agent, uuid, ctx.name)
+    :ok = Commands.complete(id, agent, %{status: :ok, data: %{"vm_uuid" => uuid}})
+    assert_redirect(view, "/vms/#{agent}/#{uuid}")
+  end
+
   test "the tuning section is sent with the spec", %{conn: conn} = ctx do
     {:ok, view, _} = live(conn, ~p"/vms/new")
 

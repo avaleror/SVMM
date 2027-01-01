@@ -1332,7 +1332,7 @@ How a command flows:
 1. `Svmm.Agents.command(agent_id, action, params)` validates it (`Svmm.Agents.Command.build/3`), generates the id, **tracks it as pending** in `Svmm.Agents.Commands` (runtime layer, memory only) and hands it to the transport. It returns `{:ok, id}` immediately, or an error (`:invalid_params`, `:unknown_action`, `:not_connected`, `:no_transport`) with nothing tracked or queued.
 2. `Svmm.Grpc.CommandEncoder` turns it into a CloudEvent whose `id` is the command id; `Svmm.Grpc.AgentServer` sends it on the agent's open stream.
 3. The agent answers with one `command.result.v1`. `Svmm.Agents.Ingress` completes the pending command (`:ok` or `:error`). A result from a different agent, for an unknown id, or without `correlationid` is dropped with a warning.
-4. A command with no result after 60 s (`command_ttl_s`) becomes `:timeout`. Records are purged after 10 min (`command_retention_s`).
+4. A command with no result after 60 s (`command_ttl_s`) becomes `:timeout`. Its result still counts if it comes later, so a timed out record is kept 12 hours, the longest an agent lets a command run. The others are purged after 10 min (`command_retention_s`).
 5. Every change is broadcast as `{:command_updated, record}` on `Svmm.Agents.Commands.topic/0`; `Svmm.Agents.command_status/1` reads one.
 
 Delivery is at-most-once: no retries, no queue for offline agents. Still to be re-added from the old contract: status of networks and storage pools, `define_vm`/`delete_vm`, VM startup query, graceful disconnect.

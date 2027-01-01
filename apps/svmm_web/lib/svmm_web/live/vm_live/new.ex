@@ -63,6 +63,8 @@ defmodule SvmmWeb.VmLive.New do
      |> assign(
        page_title: "Create VM",
        command: nil,
+       # The command that timed out: its result may still come.
+       late: nil,
        created: nil,
        failure: nil,
        error: nil,
@@ -84,7 +86,7 @@ defmodule SvmmWeb.VmLive.New do
   def handle_info(:reload, socket), do: {:noreply, load_hosts(socket)}
 
   def handle_info({:command_updated, %{id: id} = record}, socket) do
-    if id == socket.assigns.command do
+    if id == (socket.assigns.command || socket.assigns.late) do
       {:noreply, command_update(socket, record)}
     else
       {:noreply, socket}
@@ -132,7 +134,11 @@ defmodule SvmmWeb.VmLive.New do
         _ -> nil
       end
 
-    assign(socket, command: nil, failure: %{text: failure_text(record), existing: existing})
+    assign(socket,
+      command: nil,
+      late: if(status == :timeout, do: record.id),
+      failure: %{text: failure_text(record), existing: existing}
+    )
   end
 
   # The agent reports how far a long creation has got (copying the template disk).
