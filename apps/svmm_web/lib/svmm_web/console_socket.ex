@@ -12,7 +12,8 @@ defmodule SvmmWeb.ConsoleSocket do
   session cookie, the same one the rest of the UI uses, so a console cannot be
   reached without logging in, and the origin is checked by the endpoint.
 
-  The socket ends when either side does.
+  The socket ends when either side does, and when the user is disconnected
+  (`SvmmWeb.UserAuth.disconnect/1`).
   """
   @behaviour Phoenix.Socket.Transport
 
@@ -25,23 +26,25 @@ defmodule SvmmWeb.ConsoleSocket do
   def connect(%{params: params, connect_info: connect_info}) do
     session = Map.get(connect_info, :session) || %{}
 
-    with username when is_binary(username) <- session["username"],
-         %{} = user <- Svmm.Auth.get_user(username),
+    with %{} = user <- SvmmWeb.UserAuth.session_user(session),
          id when is_binary(id) and id != "" <- params["session"] do
-      {:ok, %{owner: user.username, session_id: id}}
+      {:ok, %{user: user, login: session, session_id: id}}
     else
       _ -> {:error, :unauthorized}
     end
   end
 
   @impl true
-  def init(%{owner: owner, session_id: id} = state) do
-    case Console.attach_browser(id, owner, self()) do
-      {:ok, _session} ->
-        {:ok, Map.put(state, :attached?, true)}
+  def init(%{user: user, login: login, session_id: id} = state) do
+    :ok = SvmmWeb.Endpoint.subscribe(SvmmWeb.UserAuth.topic(user.username))
 
+    # The user is read again, because nobody told this socket of a change before it subscribed.
+    with ^user <- SvmmWeb.UserAuth.session_user(login),
+         {:ok, _session} <- Console.attach_browser(id, user.username, self()) do
+      {:ok, Map.put(state, :attached?, true)}
+    else
       # Close right after the upgrade: the socket cannot refuse from init.
-      {:error, _reason} ->
+      _ ->
         send(self(), :refused)
         {:ok, Map.put(state, :attached?, false)}
     end
@@ -66,6 +69,11 @@ defmodule SvmmWeb.ConsoleSocket do
     do: {:stop, :normal, state}
 
   def handle_info(:refused, state), do: {:stop, :normal, state}
+
+  # The user logged out, was deleted, or has another password or role.
+  def handle_info(%Phoenix.Socket.Broadcast{event: "disconnect"}, state),
+    do: {:stop, :normal, state}
+
   def handle_info(_msg, state), do: {:ok, state}
 
   @impl true

@@ -49,7 +49,7 @@ defmodule SvmmWeb.ConnCase do
     :ok = EKVBackend.put_user(name, "password123", roles, clusters: clusters)
     ExUnit.Callbacks.on_exit(fn -> EKV.delete(:svmm_cluster, "auth/users/" <> name) end)
 
-    conn = Plug.Test.init_test_session(conn, %{"username" => name})
+    conn = Plug.Test.init_test_session(conn, SvmmWeb.UserAuth.new_session(name))
     %{conn: conn, user: name}
   end
 

@@ -84,6 +84,7 @@ defmodule SvmmWeb.UsersLiveTest do
   test "an admin changes role, clusters and password", %{conn: conn, cluster: c} = ctx do
     name = new_name(ctx)
     :ok = EKVBackend.put_user(name, "password123", ["viewer"])
+    SvmmWeb.Endpoint.subscribe(SvmmWeb.UserAuth.topic(name))
     {:ok, view, _} = live(conn, ~p"/admin/users")
 
     view |> element("#{row(name)}-edit") |> render_click()
@@ -96,6 +97,7 @@ defmodule SvmmWeb.UsersLiveTest do
 
     user = Svmm.Auth.get_user(name)
     assert user.roles == ["power_user"] and user.clusters == [c.id]
+    assert_received %Phoenix.Socket.Broadcast{event: "disconnect"}
 
     assert {:ok, _} =
              Svmm.Auth.authenticate(%{"username" => name, "password" => "another-pass-1"})
@@ -137,7 +139,9 @@ defmodule SvmmWeb.UsersLiveTest do
     assert Tokens.list(name) == []
     refute has_element?(view, "#{row(name)}-revoke")
 
+    SvmmWeb.Endpoint.subscribe(SvmmWeb.UserAuth.topic(name))
     view |> element("#{row(name)}-delete") |> render_click()
+    assert_received %Phoenix.Socket.Broadcast{event: "disconnect"}
     refute has_element?(view, row(name))
     refute Svmm.Auth.get_user(name)
 
@@ -164,8 +168,10 @@ defmodule SvmmWeb.UsersLiveTest do
     assert has_element?(view, "#password-error", "differ")
     assert {:ok, _} = Svmm.Auth.authenticate(%{"username" => me, "password" => "password123"})
 
+    SvmmWeb.Endpoint.subscribe(SvmmWeb.UserAuth.topic(me))
     change.("password123", "brand-new-pass", "brand-new-pass")
-    assert has_element?(view, "#flash-info", "Password changed")
+    assert_received %Phoenix.Socket.Broadcast{event: "disconnect"}
+    assert %{"info" => "Password changed" <> _} = assert_redirect(view, ~p"/login")
     assert {:ok, _} = Svmm.Auth.authenticate(%{"username" => me, "password" => "brand-new-pass"})
     refute inspect(audit()) =~ "brand-new-pass"
   end

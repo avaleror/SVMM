@@ -92,6 +92,8 @@ defmodule SvmmWeb.UserLive.Index do
              clusters: clusters,
              password: if(password == "", do: nil, else: password)
            }) do
+      SvmmWeb.UserAuth.disconnect(username)
+
       audit(socket, "user.update", username, %{
         role: role,
         clusters: clusters,
@@ -126,6 +128,7 @@ defmodule SvmmWeb.UserLive.Index do
 
       true ->
         Svmm.Auth.delete_user(username)
+        SvmmWeb.UserAuth.disconnect(username)
         audit(socket, "user.delete", username, %{})
         {:noreply, socket |> put_flash(:info, "User #{username} deleted.") |> load()}
     end

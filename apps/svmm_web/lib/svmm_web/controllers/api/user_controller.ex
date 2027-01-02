@@ -59,6 +59,7 @@ defmodule SvmmWeb.API.UserController do
              password: params["password"]
            })
            |> map_error() do
+      SvmmWeb.UserAuth.disconnect(username)
       json(conn, %{user: Serializer.user(user)})
     end
   end
@@ -70,6 +71,7 @@ defmodule SvmmWeb.API.UserController do
          :ok <- not_self(conn, username),
          %{} <- Svmm.Auth.get_user(username) || {:error, :not_found} do
       Svmm.Auth.delete_user(username)
+      SvmmWeb.UserAuth.disconnect(username)
       send_resp(conn, 204, "")
     end
   end

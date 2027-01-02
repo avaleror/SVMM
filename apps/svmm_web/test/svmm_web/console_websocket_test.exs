@@ -99,6 +99,20 @@ defmodule SvmmWeb.ConsoleWebSocketTest do
     :gun.close(gun)
   end
 
+  test "disconnecting the user closes the console", ctx do
+    {gun, stream} = upgrade(ctx.port, ctx.session.id, ctx.cookie)
+    assert_receive {:gun_upgrade, ^gun, ^stream, _, _}, 5_000
+
+    # A byte from the agent shows that the socket has started.
+    {:ok, _} = Console.attach_agent(ctx.session.agent_key, self())
+    :ok = Console.send_to(ctx.session.id, :agent, "x")
+    assert_receive {:gun_ws, ^gun, ^stream, {:binary, "x"}}, 5_000
+
+    SvmmWeb.UserAuth.disconnect(ctx.user)
+    assert_receive {:gun_ws, ^gun, ^stream, {:close, _code, _reason}}, 5_000
+    :gun.close(gun)
+  end
+
   test "without a login cookie the upgrade is refused", ctx do
     {gun, stream} = upgrade(ctx.port, ctx.session.id, nil)
     assert_receive {:gun_response, ^gun, ^stream, _, status, _}, 5_000
