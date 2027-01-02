@@ -69,11 +69,14 @@ defmodule SvmmWeb.UserAuth do
   end
 
   @doc "What the session of a user who logs in now holds."
-  @spec new_session(String.t(), String.t() | nil) :: %{String.t() => term()}
-  def new_session(username, session_key \\ nil) do
+  @spec new_session(String.t()) :: %{String.t() => term()}
+  def new_session(username), do: new_session(username, Svmm.Auth.session_key(username))
+
+  # Without a key (the user did not exist when it was read) the session is not valid.
+  defp new_session(username, session_key) do
     %{
       @session_key => username,
-      "session_key" => session_key || Svmm.Auth.session_key(username),
+      "session_key" => session_key,
       "logged_in_at" => System.system_time(:second),
       "live_socket_id" => topic(username)
     }
@@ -83,8 +86,11 @@ defmodule SvmmWeb.UserAuth do
   @spec session_user(map()) :: Svmm.Auth.user() | nil
   def session_user(%{@session_key => username, "session_key" => key, "logged_in_at" => at})
       when is_binary(username) and is_binary(key) and is_integer(at) do
+    # The user is read before the key: an account that is replaced in between has another key.
+    user = Svmm.Auth.get_user(username)
+
     if System.system_time(:second) - at < @max_age and key == Svmm.Auth.session_key(username),
-      do: Svmm.Auth.get_user(username)
+      do: user
   end
 
   def session_user(_session), do: nil

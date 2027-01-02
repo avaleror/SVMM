@@ -83,6 +83,21 @@ defmodule SvmmWeb.AuthTest do
       assert conn |> recycle() |> get(~p"/vms") |> redirected_to() == "/login"
     end
 
+    test "of a login without a key is not valid", %{conn: conn, name: name} do
+      user = Svmm.Auth.get_user(name)
+
+      session = fn key ->
+        conn
+        |> Plug.Test.init_test_session(%{})
+        |> UserAuth.log_in_user(user, key)
+        |> get_session()
+      end
+
+      assert UserAuth.session_user(session.(Svmm.Auth.session_key(name))) == user
+      # The user was created after the key was read, and has one now.
+      assert UserAuth.session_user(session.(nil)) == nil
+    end
+
     defp status(conn, session),
       do: conn |> Plug.Test.init_test_session(session) |> get(~p"/vms") |> Map.fetch!(:status)
 

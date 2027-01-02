@@ -27,14 +27,14 @@ defmodule SvmmWeb.AccountLive.Password do
            })
            |> wrong_current(),
          {:ok, _user} <- Svmm.Auth.update_user(username, %{password: params["new"]}) do
+      SvmmWeb.UserAuth.disconnect(username, socket.transport_pid)
+
       Svmm.Audit.record(%{
         actor: username,
         via: :session,
         action: "user.password",
         target: username
       })
-
-      SvmmWeb.UserAuth.disconnect(username, socket.transport_pid)
 
       {:noreply,
        socket

@@ -62,7 +62,16 @@ defmodule SvmmWeb.ConsoleSocketTest do
 
   test "another user cannot attach, and does not end the owner's session",
        %{session: s, owner: owner} do
-    state = %{owner: "mallory", session_id: s.id}
+    mallory = "mallory-" <> owner
+    :ok = Svmm.Auth.EKVBackend.put_user(mallory, "password123", ["admin"])
+    on_exit(fn -> EKV.delete(:svmm_cluster, "auth/users/" <> mallory) end)
+
+    assert {:ok, state} =
+             ConsoleSocket.connect(%{
+               params: %{"session" => s.id},
+               connect_info: logged_in_as(mallory)
+             })
+
     assert {:ok, refused} = ConsoleSocket.init(state)
     assert_receive :refused
     assert {:stop, :normal, _} = ConsoleSocket.handle_info(:refused, refused)
@@ -70,5 +79,19 @@ defmodule SvmmWeb.ConsoleSocketTest do
     ConsoleSocket.terminate(:closed, refused)
     # The owner can still use it.
     assert {:ok, _} = Console.attach_browser(s.id, owner, self())
+  end
+
+  test "a change of the user before the socket hears of it ends the console", ctx do
+    for change <- [%{password: "another-pass-1"}, %{roles: ["power_user"]}, %{clusters: ["c1"]}] do
+      assert {:ok, state} =
+               ConsoleSocket.connect(%{
+                 params: %{"session" => ctx.session.id},
+                 connect_info: logged_in_as(ctx.owner)
+               })
+
+      {:ok, _} = Svmm.Auth.update_user(ctx.owner, change)
+      assert {:ok, %{attached?: false}} = ConsoleSocket.init(state)
+      assert_receive :refused
+    end
   end
 end
