@@ -15,9 +15,11 @@ defmodule Svmm.Storage do
 
   The pools of a host are only known once its agent has reported them, which after a restart of
   the server waits for the host to be back. Until then a disk there with the same file name may be
-  the same image, and counts as one (`unsure?`).
+  the same image, and counts as one (`unsure?`). Nothing is deleted or attached by the name of a pool
+  on a host like that.
   """
 
+  alias Svmm.Agents.HostResources
   alias Svmm.{Inventory, VmDevices}
 
   # Pool types whose data is the same on every host that defines them the same way. `zfs` and
@@ -95,8 +97,8 @@ defmodule Svmm.Storage do
     own = pools[agent_id] || []
 
     with %{} = pool <- find_pool(own, pool_name),
-         {:shared, _, _} = image <- volume_image(agent_id, own, pool, volume) do
-      Enum.reject(users_of(image, used_images(vms, pools)), &(&1.agent_id == agent_id))
+         [{:shared, _, _}] = images <- volume_images(agent_id, own, pool, volume) do
+      Enum.reject(users_of(images, used_images(vms, pools)), &(&1.agent_id == agent_id))
     else
       _ -> []
     end
@@ -109,11 +111,11 @@ defmodule Svmm.Storage do
   @spec image_users(String.t(), [map()], [map()], [map()]) :: [{map(), [user()]}]
   def image_users(agent_id, disks, connections, vms) do
     pools = pools_by_agent(connections)
-    images = Enum.map(disks, &{&1, disk_image(agent_id, pools[agent_id], &1)})
-    local? = Enum.all?(images, &match?({_, {:local, _, _}}, &1))
+    images = Enum.map(disks, &{&1, disk_images(agent_id, pools[agent_id], &1)})
+    local? = Enum.all?(images, fn {_, all} -> Enum.all?(all, &match?({:local, _, _}, &1)) end)
     used = vms |> Enum.filter(&(not local? or &1.agent_id == agent_id)) |> used_images(pools)
 
-    for {disk, image} <- images, do: {disk, users_of(image, used)}
+    for {disk, images} <- images, do: {disk, users_of(images, used)}
   end
 
   @doc "Refuses deleting the images of `disks` when a VM of another host, one of `vms`, uses one."
@@ -137,7 +139,6 @@ defmodule Svmm.Storage do
   def check_delete_pool(agent_id, pool_name, vms) do
     pools = pools_by_agent(Inventory.list_connections())
     own = pools[agent_id] || []
-
     pool = find_pool(own, pool_name)
     others = Enum.reject(vms, &(pool == nil or &1.agent_id == agent_id))
 
@@ -145,10 +146,20 @@ defmodule Svmm.Storage do
     taken =
       for {{_, _, place} = image, user} <- used_images(others, pools),
           name = Path.basename(place),
-          same_image?(volume_image(agent_id, own, pool, name), image),
+          Enum.any?(volume_images(agent_id, own, pool, name), &same_image?(&1, image)),
           do: {name, user}
 
-    taken |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)) |> refuse_taken()
+    with :ok <- check_reported(agent_id),
+         do: taken |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)) |> refuse_taken()
+  end
+
+  # Without the pools of the host nobody knows what the name of one of them means.
+  defp check_reported(agent_id) do
+    if HostResources.get(agent_id),
+      do: :ok,
+      else:
+        {:error,
+         {:conflict, "The storage pools of this host are not known yet. Try again in a minute."}}
   end
 
   defp refuse_taken(taken) do
@@ -164,9 +175,12 @@ defmodule Svmm.Storage do
   @spec check_delete(String.t(), String.t(), String.t()) ::
           :ok | {:error, {:conflict, String.t()}}
   def check_delete(agent_id, pool, volume) do
-    case other_users(agent_id, pool, volume) do
+    with :ok <- check_reported(agent_id),
+         [_ | _] = users <- other_users(agent_id, pool, volume) do
+      {:error, {:conflict, "The volume is used by #{describe(users)}."}}
+    else
       [] -> :ok
-      users -> {:error, {:conflict, "The volume is used by #{describe(users)}."}}
+      error -> error
     end
   end
 
@@ -178,7 +192,8 @@ defmodule Svmm.Storage do
   @spec check_attach(String.t(), String.t(), String.t(), map()) ::
           :ok | {:error, {:conflict, String.t()}}
   def check_attach(agent_id, pool, volume, flags) do
-    check_attach(agent_id, other_users(agent_id, pool, volume), flags)
+    with :ok <- check_reported(agent_id),
+         do: check_attach(agent_id, other_users(agent_id, pool, volume), flags)
   end
 
   @doc "As `check_attach/4`, given the other users already."
@@ -227,7 +242,7 @@ defmodule Svmm.Storage do
   defp used_images(vms, pools) do
     for vm <- vms,
         d <- disks(vm),
-        image = disk_image(vm.agent_id, pools[vm.agent_id], d) do
+        image <- disk_images(vm.agent_id, pools[vm.agent_id], d) do
       {image,
        %{
          agent_id: vm.agent_id,
@@ -239,9 +254,12 @@ defmodule Svmm.Storage do
     end
   end
 
-  defp users_of(image, used), do: for({other, user} <- used, same_image?(image, other), do: user)
+  defp users_of(images, used) do
+    for({other, user} <- used, Enum.any?(images, &same_image?(&1, other)), do: user)
+    |> Enum.uniq()
+  end
 
-  defp same_image?(image, image), do: image != nil
+  defp same_image?(image, image), do: true
   defp same_image?({:unknown, agent_id, _}, {:unknown, agent_id, _}), do: false
 
   defp same_image?({a, _, place}, {b, _, other})
@@ -250,52 +268,63 @@ defmodule Svmm.Storage do
 
   defp same_image?(_image, _other), do: false
 
+  # A VM that runs may still write to a disk that its saved definition no longer has.
   defp disks(vm) do
-    case VmDevices.parse(vm.xml) do
-      {:ok, %{disks: disks}} -> disks
+    [vm.xml, Map.get(vm, :live_xml)]
+    |> Enum.uniq()
+    |> Enum.flat_map(fn xml ->
+      case VmDevices.parse(xml) do
+        {:ok, %{disks: disks}} -> disks
+        _ -> []
+      end
+    end)
+    |> Enum.uniq()
+  end
+
+  # What identifies the image of a disk on all hosts: `{:shared, type, place}` on shared storage,
+  # `{:local, agent_id, path}` elsewhere, and `{:unknown, agent_id, path}` while the pools of the
+  # host (nil) are not known. The place is the source and the volume in one string, so a host that
+  # mounts only a directory of an export is understood too. None for a disk without an image, and
+  # several when a pool that is not active hides which one it is.
+  defp disk_images(agent_id, nil, %{type: type, source: source})
+       when type in ["file", "volume"] and source != "",
+       do: [{:unknown, agent_id, source}]
+
+  defp disk_images(_agent_id, nil, _disk), do: []
+
+  defp disk_images(agent_id, pools, %{type: "volume", source: source}) do
+    with [name, volume] when volume != "" <- String.split(source, "/", parts: 2),
+         %{} = pool <- find_pool(pools, name) do
+      volume_images(agent_id, pools, pool, volume)
+    else
       _ -> []
     end
   end
 
-  # What identifies an image on all hosts: `{:shared, type, place}` on shared storage and
-  # `{:local, agent_id, path}` elsewhere, `{:unknown, agent_id, path}` while the pools of the host
-  # (nil) are not known, or nil for a disk without one. The place is the source and
-  # the volume in one string, so a host that mounts only a directory of an export is understood too.
-  defp disk_image(agent_id, nil, %{type: type, source: source}) when type in ["file", "volume"],
-    do: if(source != "", do: {:unknown, agent_id, source})
+  defp disk_images(agent_id, pools, %{source: "/" <> _ = path}),
+    do: path_images(agent_id, pools, path)
 
-  defp disk_image(_agent_id, nil, _disk), do: nil
+  defp disk_images(_agent_id, _pools, _disk), do: []
 
-  defp disk_image(agent_id, pools, %{type: "volume", source: source}) do
-    with [name, volume] when volume != "" <- String.split(source, "/", parts: 2),
-         %{} = pool <- find_pool(pools, name) do
-      volume_image(agent_id, pools, pool, volume)
-    else
-      _ -> nil
-    end
-  end
-
-  defp disk_image(agent_id, pools, %{source: "/" <> _ = path}),
-    do: path_image(agent_id, pools, path)
-
-  defp disk_image(_agent_id, _pools, _disk), do: nil
-
-  defp volume_image(agent_id, pools, pool, volume) do
+  defp volume_images(agent_id, pools, pool, volume) do
     path = volume_path(pool, volume)
 
     cond do
-      shared?(pool) -> shared_image(pool, volume)
-      path == "" -> nil
-      true -> path_image(agent_id, pools, path)
+      shared?(pool) -> [shared_image(pool, volume)]
+      path == "" -> []
+      true -> path_images(agent_id, pools, path)
     end
   end
 
-  defp path_image(agent_id, pools, path) do
+  defp path_images(agent_id, pools, path) do
     path = Path.expand(path)
 
-    case locate(pools, path) do
-      {pool, volume} -> shared_image(pool, volume)
-      nil -> {:local, agent_id, path}
+    case for {pool, dir} <- mounts(pools, path), shared?(pool), do: {pool, dir} do
+      [] ->
+        [{:local, agent_id, path}]
+
+      shared ->
+        for {pool, dir} <- shared, do: shared_image(pool, String.replace_prefix(path, dir, ""))
     end
   end
 
@@ -304,18 +333,22 @@ defmodule Svmm.Storage do
     {:shared, type, source <> "/" <> volume}
   end
 
-  # The shared pool whose directory holds the file, and the volume's name in it. The directory of an
-  # iSCSI pool is /dev/disk/by-path, which has the local disks too, so only file pools count.
-  defp locate(pools, path) do
-    pools
-    |> Enum.filter(&(shared?(&1) and &1.type in @file_types))
-    |> Enum.map(&{&1, volume_path(&1, "")})
-    |> Enum.filter(fn {_pool, dir} -> dir != "" and String.starts_with?(path, dir) end)
-    |> Enum.max_by(fn {_pool, dir} -> byte_size(dir) end, fn -> nil end)
-    |> case do
-      {pool, dir} -> {pool, String.replace_prefix(path, dir, "")}
-      nil -> nil
-    end
+  # The pools that may be mounted where the file is, with their directory: the deepest active one,
+  # and those under it that are not active now but may be when the VM starts. An `fs` pool is a
+  # local disk, and hides the shared one around it. The directory of an iSCSI pool is
+  # /dev/disk/by-path, which has the local disks too, so only file pools count.
+  defp mounts(pools, path) do
+    {active, idle} =
+      pools
+      |> Enum.filter(&(Map.get(&1, :type) in ["fs", "netfs"]))
+      |> Enum.map(&{&1, volume_path(&1, "")})
+      |> Enum.filter(fn {_pool, dir} -> dir != "" and String.starts_with?(path, dir) end)
+      |> Enum.split_with(fn {pool, _dir} -> Map.get(pool, :active, true) end)
+
+    size = fn {_pool, dir} -> byte_size(dir) end
+    mounted = Enum.max_by(active, size, fn -> nil end)
+    deeper = Enum.filter(idle, &(mounted == nil or size.(&1) > size.(mounted)))
+    List.wrap(mounted) ++ deeper
   end
 
   # A disk writes to its image unless it is read-only or a CD-ROM or floppy.

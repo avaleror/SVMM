@@ -198,6 +198,23 @@ defmodule SvmmWeb.SharedImageDeleteContractTest do
       assert [%{taken?: false}, %{taken?: false}] = VmActions.delete_disks(both)
     end
 
+    test "a host that has not reported its pools gets nothing by the name of a pool", ctx do
+      mine = vm(ctx.a, "mine", file("/a.qcow2"))
+      vm(ctx.b, "theirs", file("/srv/img/shared.qcow2"))
+      Svmm.Agents.HostResources.delete(ctx.a)
+
+      for {action, params} <- [
+            {:pool_action, %{name: "nas", op: :delete, delete_volumes: true}},
+            {:delete_volume, %{pool: "nas", name: "shared.qcow2"}},
+            {:change_disk, %{vm_uuid: mine.uuid, op: :add, pool: "nas", volume: "shared.qcow2"}}
+          ] do
+        assert {:error, {:conflict, message}} =
+                 SvmmScheduler.submit(action, Map.put(params, :agent_id, ctx.a))
+
+        assert message =~ "not known yet"
+      end
+    end
+
     test "the host of the VM itself may be the one that has not reported", ctx do
       mine = vm(ctx.a, "mine", file("/mnt/nas/shared.qcow2"))
       vm(ctx.b, "theirs", file("/srv/img/shared.qcow2"))

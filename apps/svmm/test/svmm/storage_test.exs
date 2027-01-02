@@ -49,6 +49,49 @@ defmodule Svmm.StorageTest do
     assert Storage.volume_path(%{path: ""}, "d.qcow2") == ""
   end
 
+  describe "image_users, with one pool inside another" do
+    defp users(path, pools, other) do
+      conns = [conn("a", pools), conn("b", [pool("deep", source: "nas:/export/sub", path: "/b")])]
+      disk = %{type: "file", source: path}
+      [{^disk, users}] = Storage.image_users("a", [disk], conns, [vm("b", "theirs", other)])
+      Enum.map(users, & &1.vm_name)
+    end
+
+    test "a pool that is not active does not hide the one that is mounted, nor is forgotten" do
+      outer = pool("outer", path: "/srv", active: true)
+      inner = pool("inner", path: "/srv/sub", source: "nas:/export/sub/old", active: false)
+
+      assert users("/srv/sub/d.qcow2", [outer, inner], "/b/d.qcow2") == ["theirs"]
+      assert users("/srv/sub/d.qcow2", [outer, inner], "/b/old/d.qcow2") == ["theirs"]
+      assert users("/srv/sub/d.qcow2", [outer, %{inner | active: true}], "/b/d.qcow2") == []
+    end
+
+    test "a local file system inside a shared one is local" do
+      outer = pool("outer", path: "/srv", active: true)
+      inner = pool("inner", path: "/srv/sub", source: "/dev/sdb1", type: "fs", active: true)
+
+      assert users("/srv/sub/d.qcow2", [outer, inner], "/b/d.qcow2") == []
+
+      assert users("/srv/sub/d.qcow2", [outer, %{inner | active: false}], "/b/d.qcow2") == [
+               "theirs"
+             ]
+
+      assert users("/srv/sub/d.qcow2", [outer, %{inner | type: "dir"}], "/b/d.qcow2") == [
+               "theirs"
+             ]
+    end
+
+    test "a disk that only the running VM still has counts" do
+      conns = [conn("a", [pool("nas")]), conn("b", [pool("nas")])]
+      running = vm("b", "theirs", "/mnt/nas/d.qcow2")
+      saved = vm("b", "theirs", "/mnt/nas/new.qcow2")
+      disk = %{type: "file", source: "/mnt/nas/d.qcow2"}
+
+      assert [{_, [%{vm_name: "theirs"}]}] =
+               Storage.image_users("a", [disk], conns, [Map.put(saved, :live_xml, running.xml)])
+    end
+  end
+
   describe "other_users" do
     setup do
       # b mounts the same export under another pool name and path.
