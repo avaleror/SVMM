@@ -802,6 +802,32 @@ defmodule SvmmWeb.HostLive.Show do
         </div>
       </section>
 
+      <section :if={@host.usage} id="host-usage" aria-label="Use of the host">
+        <h2 class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/65">
+          Use of the host
+        </h2>
+        <div class="grid gap-4 sm:grid-cols-2">
+          <.usage_bar
+            id="host-usage-memory"
+            label="Memory"
+            percent={100 * @host.usage.memory_used_bytes / max(@host.usage.memory_total_bytes, 1)}
+            detail={"#{Format.bytes(@host.usage.memory_used_bytes)} of #{Format.bytes(@host.usage.memory_total_bytes)}"}
+          />
+          <.usage_bar
+            id="host-usage-cpu"
+            label="CPU"
+            percent={@host.usage.cpu_percent}
+            detail={
+              @host.usage.cpu_percent &&
+                "#{Format.percent(@host.usage.cpu_percent)} of #{@host.cpu_count} CPUs"
+            }
+          />
+        </div>
+        <p class="mt-2 text-xs text-base-content/65">
+          All of it: the VMs, those of other users too, and every other program.
+        </p>
+      </section>
+
       <section class="grid gap-6 lg:grid-cols-2">
         <div>
           <h2 class="mb-2 text-sm font-semibold uppercase tracking-wide text-base-content/65">

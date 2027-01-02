@@ -1306,6 +1306,7 @@ The authoritative list is the table in `svmm-proto/README.md`. Implemented today
 | `io.svmm.agent.vm.v1` | agent → server | `svmm.agent.v1.Vm` (one VM with raw XML; added/modified/removed) | `kind: :vm`, `payload: %{change, uuid, name, state, vcpus, memory_bytes, xml, observed_at}` |
 | `io.svmm.agent.vm_sync_complete.v1` | agent → server | `svmm.agent.v1.VmSyncComplete` (all VM UUIDs) | `kind: :vm_sync_complete`, `payload: %{vm_uuids}` |
 | `io.svmm.agent.vm_usage.v1` | agent → server | `svmm.agent.v1.VmUsage` (one sample per running VM: summed vCPU time in ns, memory total and used) | `kind: :vm_usage`, `payload: %{samples: [%{vm_uuid, observed_at, vcpus, cpu_time_ns, memory_total_bytes, memory_used_bytes \| nil}]}` |
+| `io.svmm.agent.host_usage.v1` | agent → server | `svmm.agent.v1.HostUsage` (the whole host: CPU time total and idle in ns, memory total and available) | `kind: :host_usage`, `payload: %{observed_at, cpu_total_ns, cpu_idle_ns, memory_total_bytes, memory_available_bytes}` |
 | `io.svmm.agent.host_resources.v1` | agent → server | `svmm.agent.v1.HostResources` (virtual networks and storage pools of the host, a full snapshot every minute) | `kind: :host_resources`, `payload: %{networks: [%{name, uuid, active, persistent, autostart, bridge, forward_mode, address, dhcp}], pools: [%{name, uuid, active, persistent, autostart, type, path, capacity_bytes, allocation_bytes, available_bytes, volume_count}]}` |
 
 `Svmm.Grpc.Payload` converts the protobuf structs to these plain maps; `Svmm.Agents.Ingress` stores registration and VM data through `Svmm.Inventory` (see `docs/inventory-views.md`) and broadcasts the event on `"agents"` (the routine kinds, `Ingress.routine_kinds/0`, only on `Ingress.agent_topic/1`, see 21.33).
@@ -2522,7 +2523,11 @@ Yes, this can be told, but not through a public EKV function today:
 Quotas for VMs, memory and vCPUs per cluster and per user. Today a `power_user` limited to a cluster can fill
 it. Placement (`SvmmScheduler.Placement`) is the place to enforce them, as one more hard filter.
 
-### 24.8 Metrics of VMs, hosts and clusters (design, not built)
+### 24.8 Metrics of VMs, hosts and clusters (design, mostly not built)
+
+**Built:** the CPU and the memory a whole host uses, VMs of other users and other programs included
+(`HostUsage`, every 10 s with the VM report; `Svmm.Agents.HostUsage`, in memory only): the host page and
+`usage` in `GET /hosts`. Placement does not look at it yet. The rest of the host part below is not built.
 
 What an operator needs to see, at three levels, for CPU, memory, storage, network I/O and storage I/O.
 
@@ -2531,7 +2536,7 @@ What an operator needs to see, at three levels, for CPU, memory, storage, networ
   `virDomainListGetStats` on the agent, sent as counters in an extended `VmUsage.Sample` (additive fields); the
   server derives rates, and treats a counter that goes back as a restart.
 * **Host**: CPU (user, system, iowait, steal), memory (used, cache, swap), load, I/O per NIC and per disk, and
-  the free space of every pool. Source: a new `HostUsage` event from the agent (`/proc`, `virNodeGetCPUStats`,
+  the free space of every pool. Source: more fields in the `HostUsage` event of the agent (`/proc`, `virNodeGetCPUStats`,
   `virNodeGetMemoryStats`, pool info).
 * **Cluster**: computed on the server from its hosts and VMs, never reported: vCPUs allocated against CPUs,
   memory allocated against installed, storage by pool (a shared pool counted once), I/O sums and the top VMs.

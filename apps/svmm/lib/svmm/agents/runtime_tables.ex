@@ -1,7 +1,8 @@
 defmodule Svmm.Agents.RuntimeTables do
   @moduledoc """
   Owns the in-memory tables of the runtime layer that have no process of their own:
-  `Svmm.Agents.VmStates` (power state), `Svmm.Agents.VmUsage` (CPU and memory use) and
+  `Svmm.Agents.VmStates` (power state), `Svmm.Agents.VmUsage` (CPU and memory use),
+  `Svmm.Agents.HostUsage` (the same for the whole host) and
   `Svmm.Agents.HostResources` (virtual networks and storage pools) and `Svmm.Agents.PoolVolumes`
   (the volumes of a pool, when asked for) and `Svmm.Agents.VmAddresses` (IP addresses of the VMs) and `Svmm.Agents.VmSnapshots` (snapshots of the VMs)
   and `Svmm.Audit` (what nobody in particular was refused this hour).
@@ -15,6 +16,7 @@ defmodule Svmm.Agents.RuntimeTables do
   @tables [
     Svmm.Agents.VmStates,
     Svmm.Agents.VmUsage,
+    Svmm.Agents.HostUsage,
     Svmm.Agents.HostResources,
     Svmm.Agents.PoolVolumes,
     Svmm.Agents.VmAddresses,

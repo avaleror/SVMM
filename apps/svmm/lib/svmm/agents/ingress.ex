@@ -6,7 +6,8 @@ defmodule Svmm.Agents.Ingress do
   the `"agents"` topic (the routine kinds, see `routine_kinds/0`, only on the topic of their agent, `agent_topic/1`):
 
     * **runtime** (in memory): `Svmm.Agents.Registry` (`last_seen`, liveness) and
-      `Svmm.Agents.VmStates` (VM power state) and `Svmm.Agents.VmUsage` (CPU and memory use);
+      `Svmm.Agents.VmStates` (VM power state) and `Svmm.Agents.VmUsage` and
+      `Svmm.Agents.HostUsage` (CPU and memory use);
     * **topology** (persistent): `Svmm.Topology` (hosts, connections, VM definitions
       with XML). It is written only when something in it actually changed.
 
@@ -35,6 +36,8 @@ defmodule Svmm.Agents.Ingress do
       source: "agent" | "lease" | "arp"}]}]}]}`, the IPs of the running VMs; kept in `Svmm.Agents.VmAddresses`
     * `:vm_usage` - `%{samples: [%{vm_uuid, observed_at, vcpus, cpu_time_ns, memory_total_bytes,
       memory_used_bytes (nil when unknown)}]}`, one per running VM; kept in `Svmm.Agents.VmUsage`
+    * `:host_usage` - `%{observed_at, cpu_total_ns, cpu_idle_ns, memory_total_bytes,
+      memory_available_bytes}`, the whole host; kept in `Svmm.Agents.HostUsage`
     * `:command_result` - `%{command_id, status: :ok | :error, error_code, message, data}`;
       completes the pending command in `Svmm.Agents.Commands`
     * `:command_progress` - `%{command_id, step, message, percent (nil when unknown), bytes_done,
@@ -48,6 +51,7 @@ defmodule Svmm.Agents.Ingress do
     Commands,
     Event,
     HostResources,
+    HostUsage,
     PoolVolumes,
     Registry,
     VmAddresses,
@@ -109,14 +113,14 @@ defmodule Svmm.Agents.Ingress do
   # An agent that claimed a host that belongs to another agent says nothing about that host or its
   # VMs (see `Svmm.Topology.register/4`). Its connection is closed too (`Svmm.Grpc.AgentServer`).
   defp refused_claim?(%Event{kind: kind, agent_id: agent_id})
-       when kind in [:vm, :vm_sync_complete, :host_resources],
+       when kind in [:vm, :vm_sync_complete, :host_resources, :host_usage],
        do: Topology.refused?(agent_id)
 
   defp refused_claim?(_event), do: false
 
   # Every agent sends these all the time and they change nothing a list shows, so they are not
   # sent to everybody: a page that is about one agent subscribes to `agent_topic/1`.
-  @routine [:heartbeat, :vm_usage, :vm_addresses, :host_resources]
+  @routine [:heartbeat, :vm_usage, :host_usage, :vm_addresses, :host_resources]
 
   @doc "The event kinds every agent sends all the time (broadcast on `agent_topic/1` only)."
   @spec routine_kinds() :: [atom()]
@@ -140,6 +144,7 @@ defmodule Svmm.Agents.Ingress do
               :vm,
               :vm_sync_complete,
               :vm_usage,
+              :host_usage,
               :host_resources,
               :vm_addresses,
               :pool_volumes,
@@ -273,6 +278,9 @@ defmodule Svmm.Agents.Ingress do
 
   defp store(%Event{kind: :vm_usage, payload: %{samples: samples}} = ev, now),
     do: VmUsage.put_samples(ev.agent_id, samples, now)
+
+  defp store(%Event{kind: :host_usage, payload: payload} = ev, now),
+    do: HostUsage.put(ev.agent_id, payload, now)
 
   defp store(%Event{kind: :host_resources, payload: payload} = ev, now),
     do: HostResources.put(ev.agent_id, payload, now)

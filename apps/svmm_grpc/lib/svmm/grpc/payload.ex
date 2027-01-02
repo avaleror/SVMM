@@ -14,6 +14,7 @@ defmodule Svmm.Grpc.Payload do
     HostCapabilities,
     HostHardware,
     HostResources,
+    HostUsage,
     NetworkInterface,
     OperatingSystem,
     PoolVolumes
@@ -74,6 +75,16 @@ defmodule Svmm.Grpc.Payload do
 
   def from_proto(:vm_usage, %VmUsage{samples: samples}),
     do: %{samples: Enum.map(samples, &usage_sample/1)}
+
+  def from_proto(:host_usage, %HostUsage{} = u) do
+    %{
+      observed_at: timestamp(u.observed_at),
+      cpu_total_ns: u.cpu_total_ns,
+      cpu_idle_ns: u.cpu_idle_ns,
+      memory_total_bytes: u.memory_total_bytes,
+      memory_available_bytes: u.memory_available_bytes
+    }
+  end
 
   def from_proto(:vm_addresses, %VmAddresses{vms: vms}) do
     %{

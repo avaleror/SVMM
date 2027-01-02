@@ -11,7 +11,7 @@ defmodule Svmm.Inventory do
   Cluster management is delegated to `Svmm.Topology`.
   """
 
-  alias Svmm.Agents.{HostResources, Liveness, Registry, VmStates, VmUsage}
+  alias Svmm.Agents.{HostResources, HostUsage, Liveness, Registry, VmStates, VmUsage}
   alias Svmm.Topology
 
   @type host_view :: map()
@@ -308,6 +308,8 @@ defmodule Svmm.Inventory do
       connections: connections,
       alive?: Enum.any?(connections, & &1.alive?),
       last_seen: last_seen,
+      # Every agent of a host reports the whole host, so the first that is there will do.
+      usage: Enum.find_value(connections, &(&1.alive? && HostUsage.get(&1.agent_id, ctx.now))),
       goodbye:
         connections
         |> Enum.map(& &1.goodbye)

@@ -222,6 +222,19 @@ defmodule Svmm.Grpc.AgentServerTest do
     GRPC.Stub.end_stream(stream)
   end
 
+  test "the use of the host reaches the store", %{channel: channel} do
+    id = "agent-#{System.unique_integer([:positive])}"
+    Phoenix.PubSub.subscribe(Svmm.PubSub, Svmm.Agents.Ingress.agent_topic(id))
+    stream = open(channel, id)
+
+    usage = %Svmm.Agent.V1.HostUsage{memory_total_bytes: 1000, memory_available_bytes: 400}
+    GRPC.Stub.send_request(stream, Events.new_host_usage("svmm-agent/#{id}", usage))
+
+    assert_receive %Event{kind: :host_usage, agent_id: ^id}, 5_000
+    assert %{memory_used_bytes: 600, cpu_percent: nil} = Svmm.Agents.HostUsage.get(id)
+    GRPC.Stub.end_stream(stream)
+  end
+
   test "host resources reach the store", %{channel: channel} do
     id = "agent-#{System.unique_integer([:positive])}"
     Phoenix.PubSub.subscribe(Svmm.PubSub, Svmm.Agents.Ingress.agent_topic(id))

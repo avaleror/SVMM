@@ -30,6 +30,13 @@ defmodule Svmm.Agents.IngressTest do
     payloads = %{
       heartbeat: %{agent_version: "0.2.0"},
       vm_usage: %{samples: []},
+      host_usage: %{
+        observed_at: nil,
+        cpu_total_ns: 2,
+        cpu_idle_ns: 1,
+        memory_total_bytes: 2,
+        memory_available_bytes: 1
+      },
       vm_addresses: %{vms: []},
       host_resources: %{networks: [], pools: []}
     }
@@ -173,6 +180,8 @@ defmodule Svmm.Agents.IngressTest do
                )
 
       refute Svmm.Topology.get_vm("ingress-rogue", "ingress-fake")
+      assert :ok = Ingress.handle(other.(:host_usage, %{}))
+      refute Svmm.Agents.HostUsage.get("ingress-rogue")
 
       # An administrator allows it: it then registers and is heard.
       assert :ok = Svmm.Topology.bind("ingress-rogue", "ingress-host-c")

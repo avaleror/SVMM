@@ -444,6 +444,14 @@ defmodule SvmmWeb.APITest do
         }
       })
 
+      send_event(agent, :host_usage, %{
+        observed_at: nil,
+        cpu_total_ns: 9,
+        cpu_idle_ns: 4,
+        memory_total_bytes: 1000,
+        memory_available_bytes: 400
+      })
+
       send_event(agent, :goodbye, %{
         reason: :maintenance,
         message: "patching",
@@ -456,6 +464,7 @@ defmodule SvmmWeb.APITest do
                json_response(call(conn, :get, "/api/v1/hosts/#{host}", secret), 200)
 
       assert %{"goodbye" => %{"reason" => "maintenance", "expected_seconds" => 600}} = h
+      assert %{"cpu_percent" => nil, "memory_used_bytes" => 600} = h["usage"]
       [conn_json] = h["connections"]
       assert %{"goodbye" => %{"message" => "patching"}} = conn_json
 

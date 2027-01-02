@@ -410,6 +410,7 @@ defmodule Svmm.Grpc.AgentServer do
       Events.type_vm() => {&Events.parse_vm/1, :vm},
       Events.type_vm_sync_complete() => {&Events.parse_vm_sync_complete/1, :vm_sync_complete},
       Events.type_vm_usage() => {&Events.parse_vm_usage/1, :vm_usage},
+      Events.type_host_usage() => {&Events.parse_host_usage/1, :host_usage},
       Events.type_host_resources() => {&Events.parse_host_resources/1, :host_resources},
       Events.type_vm_addresses() => {&Events.parse_vm_addresses/1, :vm_addresses},
       Events.type_goodbye() => {&Events.parse_goodbye/1, :goodbye},

@@ -33,6 +33,7 @@ defmodule SvmmWeb.API.Serializer do
       capabilities: Map.get(h, :capabilities, %{}),
       cpu_count: h.cpu_count,
       memory_bytes: Map.get(h, :memory_bytes),
+      usage: Map.get(h, :usage),
       vm_count: h.vm_count,
       limited_visibility: h.limited_visibility?,
       connections: Enum.map(h.connections, &connection/1)

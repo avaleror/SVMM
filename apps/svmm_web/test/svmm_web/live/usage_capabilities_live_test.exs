@@ -75,6 +75,45 @@ defmodule SvmmWeb.UsageCapabilitiesLiveTest do
     })
   end
 
+  defp report_host(ctx, total_s, idle_s, received_at \\ DateTime.utc_now()) do
+    Ingress.handle(%Event{
+      kind: :host_usage,
+      agent_id: ctx.agent,
+      received_at: received_at,
+      payload: %{
+        observed_at: received_at,
+        cpu_total_ns: total_s * 1_000_000_000,
+        cpu_idle_ns: idle_s * 1_000_000_000,
+        memory_total_bytes: 16 * 1_073_741_824,
+        memory_available_bytes: 4 * 1_073_741_824
+      }
+    })
+  end
+
+  describe "host usage" do
+    test "the host page shows it and follows it", %{conn: conn} = ctx do
+      register(ctx, %{})
+      {:ok, view, _} = live(conn, ~p"/hosts/#{ctx.host}")
+      refute has_element?(view, "#host-usage")
+
+      report_host(ctx, 1000, 900)
+      send(view.pid, :reload)
+      assert has_element?(view, "#host-usage-memory [data-role=detail]", "12.0 GiB of 16.0 GiB")
+      assert has_element?(view, "#host-usage-cpu [data-role=detail]", "waiting")
+
+      report_host(ctx, 1080, 960)
+      send(view.pid, :reload)
+      assert has_element?(view, "#host-usage-cpu [data-role=detail]", "25.0% of 8 CPUs")
+    end
+
+    test "a report of two minutes ago is not shown", %{conn: conn} = ctx do
+      register(ctx, %{})
+      report_host(ctx, 1000, 900, DateTime.add(DateTime.utc_now(), -120))
+      {:ok, view, _} = live(conn, ~p"/hosts/#{ctx.host}")
+      refute has_element?(view, "#host-usage")
+    end
+  end
+
   describe "VM usage" do
     test "the VM page shows memory and CPU bars", %{conn: conn} = ctx do
       register(ctx, %{})

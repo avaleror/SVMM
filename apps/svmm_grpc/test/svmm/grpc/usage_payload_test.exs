@@ -28,6 +28,24 @@ defmodule Svmm.Grpc.UsagePayloadTest do
     assert b.observed_at == nil
   end
 
+  test "host usage keeps its counters" do
+    usage = %Svmm.Agent.V1.HostUsage{
+      observed_at: %Google.Protobuf.Timestamp{seconds: 1_700_000_000},
+      cpu_total_ns: 9,
+      cpu_idle_ns: 4,
+      memory_total_bytes: 1000,
+      memory_available_bytes: 400
+    }
+
+    assert Payload.from_proto(:host_usage, usage) == %{
+             observed_at: ~U[2023-11-14 22:13:20.000000Z],
+             cpu_total_ns: 9,
+             cpu_idle_ns: 4,
+             memory_total_bytes: 1000,
+             memory_available_bytes: 400
+           }
+  end
+
   test "registration carries the domain capabilities, or none" do
     domain = %DomainCapabilities{
       arch: "aarch64",
