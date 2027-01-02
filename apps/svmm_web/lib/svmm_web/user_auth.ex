@@ -132,7 +132,7 @@ defmodule SvmmWeb.UserAuth do
   # Without a name in the event, or with a blank one, the target is what the page is about:
   # the host or the VM.
   defp audit_event(socket, event, params, outcome) do
-    detail = SvmmWeb.Permissions.safe_detail(params)
+    detail = SvmmWeb.Permissions.safe_detail(event, params)
 
     Svmm.Audit.record(%{
       actor: socket.assigns.principal.username,

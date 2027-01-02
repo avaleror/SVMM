@@ -190,4 +190,18 @@ defmodule SvmmWeb.RolesLiveTest do
     assert {:ok, _view, _} = live(conn, ~p"/admin/users")
     assert {:ok, _view, _} = live(conn, ~p"/server")
   end
+
+  test "the audit entry of a refused BMC address does not keep its text", %{conn: conn} = ctx do
+    %{conn: conn} = log_in_as(conn, ["power_user"], [ctx.a.id])
+    {:ok, view, _} = live(conn, ~p"/hosts/#{ctx.vm_a.host}")
+    bad = "https://root:s3cret@bmc.example"
+
+    for params <- [%{"address" => bad}, %{"other" => %{"address" => bad}}] do
+      render_hook(view, "fencing_save", params)
+    end
+
+    entries = Enum.filter(Svmm.Audit.list(), &(&1.target == ctx.vm_a.host))
+    assert [%{outcome: :denied}, %{outcome: :denied}] = entries
+    assert Enum.all?(entries, &(&1.detail["address"] == "(not valid)"))
+  end
 end
