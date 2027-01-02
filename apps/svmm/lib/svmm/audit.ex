@@ -9,11 +9,16 @@ defmodule Svmm.Audit do
   `:session` or `:none`), `token_id`, `action` (for example `"vm.delete"`), `target`,
   `outcome` (`:ok`, `:error` or `:denied`), `status` (HTTP), `remote_ip` and `detail` (a map
   of safe values: never secrets, never whole XML documents).
+
+  Anybody can send a request without a token, so those do not get an entry each
+  (`record_anonymous/3`): how much is stored must not depend on people without an account.
   """
 
   @ekv :svmm_cluster
   @prefix "audit/"
   @default_retention_days 180
+  @hour 3600
+  @max_groups 20
 
   @type entry :: %{
           at: DateTime.t(),
@@ -57,6 +62,51 @@ defmodule Svmm.Audit do
     if :rand.uniform(200) == 1, do: prune(now)
     :ok
   end
+
+  @doc """
+  Records something refused to somebody who is not identified. Requests are counted for each
+  `group` (a kind of request and where it comes from, such as `{:api, address}`) and hour. Only the
+  1st, 10th, 100th, 1000th... get an entry, with that number in `detail.times`. After
+  #{@max_groups} groups of a kind in an hour, the rest of them are counted together.
+  """
+  @spec record_anonymous({atom(), term()}, map(), DateTime.t()) :: :ok
+  def record_anonymous({_kind, _source} = group, attrs, now \\ DateTime.utc_now()) do
+    hour = div(DateTime.to_unix(now), @hour)
+    {_kind, source} = group = admit(hour, group)
+    times = count({hour, group})
+
+    if power_of_ten?(times) do
+      attrs = if source == :others, do: several(attrs), else: attrs
+      detail = Map.get(attrs, :detail, %{})
+      detail = if times > 1, do: Map.put(detail, :times, times), else: detail
+      record(Map.merge(attrs, %{at: now, detail: detail}))
+    else
+      :ok
+    end
+  end
+
+  # One request of many people says nothing about the others.
+  defp several(attrs), do: Map.merge(attrs, %{target: "several", remote_ip: "several"})
+
+  # A new group takes one of the places of the hour, or is counted with the others.
+  defp admit(hour, {kind, _source} = group) do
+    if :ets.member(__MODULE__, {hour, group}) do
+      group
+    else
+      place = count({hour, {:places, kind}})
+      if place == 1, do: forget_before(hour)
+      if place <= @max_groups, do: group, else: {kind, :others}
+    end
+  end
+
+  defp count(key), do: :ets.update_counter(__MODULE__, key, 1, {key, 0})
+
+  defp forget_before(hour),
+    do: :ets.select_delete(__MODULE__, [{{{:"$1", :_}, :_}, [{:<, :"$1", hour}], [true]}])
+
+  defp power_of_ten?(1), do: true
+  defp power_of_ten?(n) when rem(n, 10) == 0, do: power_of_ten?(div(n, 10))
+  defp power_of_ten?(_n), do: false
 
   @doc """
   Entries, newest first. Options: `:limit` (default 100), `:actor`, `:action` (a prefix such as

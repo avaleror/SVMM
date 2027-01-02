@@ -39,4 +39,58 @@ defmodule Svmm.AuditTest do
     Audit.prune(now)
     assert Enum.map(Audit.list(), & &1.action) == ["new"]
   end
+
+  describe "what nobody in particular was refused" do
+    setup do
+      :ets.delete_all_objects(Audit)
+      :ok
+    end
+
+    defp refuse(source, now, target \\ "/x"),
+      do:
+        Audit.record_anonymous(
+          {:api, source},
+          %{action: "http.get", remote_ip: "ip", target: target},
+          now
+        )
+
+    test "has an entry at 1, 10, 100... times, for each group and hour" do
+      now = ~U[2027-01-01 12:00:00.000000Z]
+      for s <- 1..150, do: refuse(:a, DateTime.add(now, s), "/#{s}")
+      refuse(:b, DateTime.add(now, 200))
+      refuse(:a, DateTime.add(now, 3600))
+
+      assert [next_hour, b, a100, a10, a1] = Audit.list()
+
+      # Each one is about its own request.
+      for {entry, n} <- [{a1, 1}, {a10, 10}, {a100, 100}],
+          do: assert(entry.at == DateTime.add(now, n) and entry.target == "/#{n}")
+
+      assert Enum.map([a1, a10, a100], & &1.detail) == [%{}, %{times: 10}, %{times: 100}]
+      assert b.detail == %{} and next_hour.detail == %{}
+    end
+
+    test "has a limit of entries in an hour, also with requests at the same time" do
+      now = ~U[2027-01-01 12:00:00.000000Z]
+
+      1..2_000
+      |> Task.async_stream(&refuse({:ip, &1}, now), max_concurrency: 200)
+      |> Stream.run()
+
+      # 20 addresses, and the others at 1, 10, 100 and 1000 times.
+      {others, alone} = Enum.split_with(Audit.list(limit: 10_000), &(&1.remote_ip == "several"))
+      assert length(alone) == 20
+      assert Enum.sort(Enum.map(others, & &1.detail[:times])) == [10, 100, 1000, nil]
+      assert Enum.all?(others, &(&1.target == "several"))
+
+      # Another kind has its own places.
+      Audit.record_anonymous({:login, :x}, %{action: "user.login", remote_ip: "ip"}, now)
+      assert [%{remote_ip: "ip"}] = Audit.list(action: "user.login")
+
+      # The next hour starts again, and the counts of this one are gone.
+      refuse({:ip, 2_000}, DateTime.add(now, 3600))
+      assert [%{remote_ip: "ip", target: "/x"} | _] = Audit.list()
+      assert :ets.info(Audit, :size) == 2
+    end
+  end
 end
