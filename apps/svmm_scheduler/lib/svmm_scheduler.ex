@@ -59,12 +59,17 @@ defmodule SvmmScheduler do
     vms = Inventory.list_vms()
 
     with {:ok, agent_id} <- Placement.target(action, params, pin, vms),
+         :ok <- check_agent(action, agent_id),
          :ok <- check_shared_storage(action, agent_id, params),
          :ok <- check_claims(action, agent_id, params, vms),
          {:ok, id} <- Agents.command(agent_id, action, params) do
       {:ok, %{id: id, agent_id: agent_id}}
     end
   end
+
+  # An agent that is too old, or does not carry out the action, is not sent it (`Svmm.AgentCompat`).
+  defp check_agent(action, agent_id),
+    do: Svmm.AgentCompat.check(agent_id, Svmm.Topology.get_connection(agent_id), action)
 
   # An agent only knows the VMs of its own host. An image on shared storage (NFS) may be a disk
   # of a VM on another host, which the server alone can see: refuse what would corrupt it.

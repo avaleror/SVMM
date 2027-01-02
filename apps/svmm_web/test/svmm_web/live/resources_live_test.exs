@@ -22,6 +22,7 @@ defmodule SvmmWeb.ResourcesLiveTest do
         connection_type: type,
         user: if(type == :session, do: "alice", else: ""),
         agent_version: "0.2.0",
+        proto_version: "0.14.0",
         host: %{uuid: host, hostname: "kvm-" <> host, os: %{}, cpu_model: "x", cpu_count: 8}
       }
     })

@@ -190,6 +190,13 @@ defmodule SvmmWeb.HostLive.Index do
                         )} · libvirt {conn.libvirt_status} · seen {conn.seen_ago}
                       </span>
                       <.alive_badge alive={conn.alive?} goodbye={conn.goodbye} />
+                      <div
+                        :if={note = Svmm.AgentCompat.message(Svmm.AgentCompat.status(conn))}
+                        id={"#{dom_id}-conn-#{conn.agent_id}-compat"}
+                        class="text-xs text-warning"
+                      >
+                        {note}
+                      </div>
                     </li>
                   </ul>
                 </details>

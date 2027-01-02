@@ -877,6 +877,13 @@ defmodule SvmmWeb.HostLive.Show do
                   </td>
                   <td class="px-4 py-2">
                     <.connection_badge type={conn.connection_type} user={conn.user} />
+                    <div
+                      :if={note = Svmm.AgentCompat.message(Svmm.AgentCompat.status(conn))}
+                      id={"conn-#{conn.agent_id}-compat"}
+                      class="text-xs text-warning"
+                    >
+                      {note}
+                    </div>
                     <div :if={conn.connection_type == :session} class="text-xs text-warning">
                       limited visibility
                     </div>

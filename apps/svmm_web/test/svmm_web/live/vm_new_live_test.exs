@@ -51,6 +51,7 @@ defmodule SvmmWeb.VmNewLiveTest do
         connection_type: :system,
         user: "",
         agent_version: "0.2.0",
+        proto_version: "0.14.0",
         host: %{
           uuid: host,
           hostname: "kvm-#{n}",
@@ -106,6 +107,7 @@ defmodule SvmmWeb.VmNewLiveTest do
         connection_type: :system,
         user: "",
         agent_version: "0.2.0",
+        proto_version: "0.14.0",
         host: %{
           uuid: ctx.host <> "-big",
           hostname: "big-kvm",

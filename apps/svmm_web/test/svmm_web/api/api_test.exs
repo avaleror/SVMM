@@ -76,6 +76,7 @@ defmodule SvmmWeb.APITest do
       connection_type: :system,
       user: "",
       agent_version: "0.2.0",
+      proto_version: "0.14.0",
       host: %{uuid: host, hostname: "kvm-#{tag}", os: %{}, cpu_model: "x", cpu_count: 1}
     })
 
@@ -826,6 +827,7 @@ defmodule SvmmWeb.APITest do
         connection_type: :system,
         user: "",
         agent_version: "0.2.0",
+        proto_version: "0.14.0",
         host: %{
           uuid: ctx.vm_a.host,
           hostname: "kvm",
@@ -926,6 +928,7 @@ defmodule SvmmWeb.APITest do
         connection_type: :session,
         user: "ana",
         agent_version: "0.2.0",
+        proto_version: "0.14.0",
         host: %{uuid: "session-host", hostname: "kvm-s", os: %{}, cpu_model: "x", cpu_count: 1}
       })
 
@@ -1059,6 +1062,7 @@ defmodule SvmmWeb.APITest do
         connection_type: :system,
         user: "",
         agent_version: "0.2.0",
+        proto_version: "0.14.0",
         host: %{uuid: host, hostname: "evil", os: %{}, cpu_model: "x", cpu_count: 99}
       })
 
@@ -1230,6 +1234,7 @@ defmodule SvmmWeb.APITest do
         connection_type: :system,
         user: "",
         agent_version: "0.4.0",
+        proto_version: "0.14.0",
         host: %{
           uuid: vm_a.host,
           hostname: "kvm-a",
@@ -1460,6 +1465,7 @@ defmodule SvmmWeb.APITest do
           connection_type: :system,
           user: "",
           agent_version: "0.2.0",
+          proto_version: "0.14.0",
           host: %{
             uuid: vm.host,
             hostname: "kvm",
@@ -1900,6 +1906,7 @@ defmodule SvmmWeb.APITest do
         connection_type: :system,
         user: "",
         agent_version: "0.2.0",
+        proto_version: "0.14.0",
         host: %{
           uuid: ctx.vm_a.host,
           hostname: "kvm",

@@ -57,6 +57,7 @@ defmodule SvmmWeb.HostPageLiveTest do
       connection_type: :system,
       user: "",
       agent_version: "0.2.0",
+      proto_version: "0.14.0",
       host: %{uuid: ctx.host, hostname: "kvm", os: %{}, cpu_model: "x", cpu_count: 8}
     })
 
@@ -287,6 +288,34 @@ defmodule SvmmWeb.HostPageLiveTest do
     assert has_element?(view, "#{base}-leases", "web")
   end
 
+  test "an agent that sends no proto version is read-only and the page says so",
+       %{conn: conn} = ctx do
+    setup_host(ctx, :running)
+    # The same agent registers again, as one built before svmm-proto v0.14.0 would.
+    send_event(ctx.agent, :registration, %{
+      connection_type: :system,
+      user: "",
+      agent_version: "0.10.0",
+      host: %{uuid: ctx.host, hostname: "kvm", os: %{}, cpu_model: "x", cpu_count: 8}
+    })
+
+    {:ok, view, _} = live(conn, ~p"/hosts/#{ctx.host}")
+    assert has_element?(view, "#conn-#{ctx.agent}-compat", "no command can be sent")
+
+    {:ok, index, _} = live(conn, ~p"/hosts")
+    assert render(index) =~ "no command can be sent"
+
+    assert {:error, {:conflict, text}} = SvmmScheduler.submit(:reboot_vm, %{vm_uuid: ctx.uuid})
+    assert text =~ "read-only"
+    refute_received {:sent, _, _}
+  end
+
+  test "a current agent shows no compatibility note", %{conn: conn} = ctx do
+    setup_host(ctx, :running)
+    {:ok, view, _} = live(conn, ~p"/hosts/#{ctx.host}")
+    refute has_element?(view, "#conn-#{ctx.agent}-compat")
+  end
+
   test "a host whose agent said goodbye shows why it is away", %{conn: conn} = ctx do
     setup_host(ctx, :running)
     send_event(ctx.agent, :goodbye, %{reason: :reboot, message: "", expected_seconds: 0})
@@ -311,6 +340,7 @@ defmodule SvmmWeb.HostPageLiveTest do
         connection_type: :system,
         user: "",
         agent_version: "0.2.0",
+        proto_version: "0.14.0",
         host: %{
           uuid: host,
           hostname: "kvm-" <> host,
@@ -646,6 +676,7 @@ defmodule SvmmWeb.HostPageLiveTest do
         connection_type: :system,
         user: "",
         agent_version: "0.2.0",
+        proto_version: "0.14.0",
         host: %{
           uuid: ctx.host,
           hostname: "kvm",

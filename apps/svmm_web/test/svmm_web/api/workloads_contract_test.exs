@@ -62,6 +62,7 @@ defmodule SvmmWeb.API.WorkloadsContractTest do
         connection_type: :system,
         user: "",
         agent_version: "0.9.0",
+        proto_version: "0.14.0",
         host: %{uuid: "host-#{tag}", hostname: tag, os: %{}, cpu_model: "x", cpu_count: 1}
       }
     })

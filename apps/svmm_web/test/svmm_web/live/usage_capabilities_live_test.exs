@@ -22,6 +22,7 @@ defmodule SvmmWeb.UsageCapabilitiesLiveTest do
         connection_type: type,
         user: "",
         agent_version: "0.2.0",
+        proto_version: "0.14.0",
         host: %{
           uuid: ctx.host,
           hostname: "kvm-#{ctx.host}",

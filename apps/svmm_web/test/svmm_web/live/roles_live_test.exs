@@ -56,6 +56,7 @@ defmodule SvmmWeb.RolesLiveTest do
       connection_type: :system,
       user: "",
       agent_version: "0.2.0",
+      proto_version: "0.14.0",
       host: %{uuid: host, hostname: "kvm-#{tag}", os: %{}, cpu_model: "x", cpu_count: 1}
     })
 

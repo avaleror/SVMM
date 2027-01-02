@@ -1536,7 +1536,8 @@ Open:
 impersonation.
 
 * Production uses **mTLS**. The server has a certificate, every agent has its own client certificate,
-  and both sides trust a private CA. The agent identity (the CloudEvent `source`) must match the
+  and both sides trust a private CA. *(The way an agent gets and proves its identity is redesigned for 1.0:
+  a key of its own approved by an administrator, §21.17.1.)* The agent identity (the CloudEvent `source`) must match the
   identity in the client certificate; the server must reject events whose `source` differs, and
   register the stream under the certificate identity.
 * `-insecure` / `GRPC_TLS=false` stays available for development only. Both ends must opt out
@@ -2322,7 +2323,59 @@ A cluster is the set of hosts a VM can be created on and, later, migrated to, so
 
 The agent channel (`Connect` and `ConsoleTunnel`) uses mTLS, as decided in §22.6. **Server**: `Svmm.Grpc.TLS` builds the listener credential from `GRPC_TLS_CERT`, `GRPC_TLS_KEY` and `GRPC_TLS_CA` (default `/etc/svmm/pki/{server.crt,server.key,ca.crt}`): TLS 1.3 only, a client certificate signed by that CA is required. TLS is on unless `GRPC_TLS=false`; the dev and test environments default it to off (`config :svmm, grpc_tls_default: false`), production refuses to start the listener without the files. **Identity**: the common name of the client certificate is the agent id. `Svmm.Grpc.AgentServer` takes it from the peer certificate and closes the stream (`PERMISSION_DENIED`) when an event's CloudEvent `source` names anyone else, so an agent cannot speak for another one; a certificate without a common name is `UNAUTHENTICATED`. **Agent**: `internal/transport` loads `-tls-cert`, `-tls-key` and `-tls-ca` (defaults `/etc/svmm-agent/pki/{agent.crt,agent.key,ca.crt}`), trusts only that CA (not the system roots), requires TLS 1.3 and refuses to start when the certificate's common name differs from the agent id. `-insecure` / `GRPC_TLS=false` are explicit opt-outs on both ends, with a warning at server start and on every agent connection attempt.
 
-Certificates are made by hand for now (`scripts/dev-pki.sh`, openssl only). **Not done**: `svmm pki` and `svmm-agent enroll` (token with the CA fingerprint), renewal, revocation list in EKV, and binding `ConsoleTunnel` to the certificate identity (its session key is single use and was only sent to the agent that should open it, which covers impersonation for now).
+Certificates are made by hand for now (`scripts/dev-pki.sh`, openssl only). **Not done**: the agent identity by approval that replaces an enrollment tool, renewal and revocation (designed in §21.17.1), and binding `ConsoleTunnel` to the certificate identity (its session key is single use and was only sent to the agent that should open it, which covers impersonation for now).
+
+#### 21.17.1 Agent identity by approval (design, decided 2027-01-02, for 1.0; not built)
+
+Hypervisor hosts sit in a trusted network, and whoever can reach a host can already do worse than register
+an agent. So the agent does not need a certificate from the operator's CA. It is recognised by a key of its
+own and approved once by an administrator, as SSH does with `known_hosts` and Tailscale does with devices.
+The operator's CA (`svmm-pki`) stays for the server's certificate and the cluster link, and it is optional for
+the agents that already have a certificate from it.
+
+* **Server to agent (man in the middle).** The agent verifies the server's certificate with normal TLS:
+  against the system trust store (a Let's Encrypt or company certificate needs nothing copied), or against one
+  public `ca.crt` (`-tls-ca`) for a private CA. The agent is configured with the server's address on purpose,
+  and the TLS check proves that it reached the right server. There is **no trust on first use**; a fingerprint
+  pin of the server's public key is an optional extra. Today the agent trusts only the CA file it is given and
+  never the system roots (`internal/transport/transport.go`): the system store is a new mode.
+* **Agent to server (identity).** On its first start the agent makes a key pair and a self-signed certificate
+  in its state directory (`/var/lib/svmm-agent`, mode 0600) and prints the fingerprint of the public key
+  (`svmm-agent fingerprint`). It connects with mutual TLS. The server accepts any client certificate at the TLS
+  layer and identifies the agent by the fingerprint of its **public key**; the certificate's dates and names
+  are ignored, so the agent's certificate never needs renewing. The CloudEvent `source` must still match the
+  agent id that the fingerprint was approved for.
+* **Pending.** An unknown fingerprint is *pending*: the server keeps the connection, reads the registration
+  (host name, address, libvirt and hardware, so that the administrator can decide) and the heartbeat, sends no
+  command, and drops everything else it says (as it already does for a connection whose host is not settled,
+  §21.17). The number of pending agents is capped and their arrival is rate limited and audited.
+* **Approval.** On the Security log page (which already lists agents that wait for an administrator), in REST
+  and in `svmmctl`: approve or reject, with the host, address and fingerprint shown. Approval binds the agent
+  id to the fingerprint and is stored in the topology (EKV), so it reaches the replicas. **After a manual
+  failover the new primary already knows every approved agent.** A known agent id with another key is shown as
+  "same agent, different key" and needs an explicit approval to replace the old one (a reinstall or a key
+  rotation). Revoking is rejecting or deleting the approval: the server closes the connection. A bulk "approve
+  all pending" with a confirmation serves a first rollout, and `AGENT_AUTO_APPROVE=<cidr>` (off by default)
+  serves labs.
+* **Modes.** `AGENT_AUTH=approval|ca|both`. `ca`: as today (client certificate signed by `GRPC_TLS_CA`).
+  `both`, the default for an upgraded installation: a certificate that chains to the CA is approved already, so
+  nothing breaks; anything else goes through approval. Public CAs do not issue client certificates (Let's
+  Encrypt has dropped client authentication), so with a public CA only `approval` can identify agents.
+* **The agent tells the operator.** The server sends the agent its state (pending, approved, rejected), and the
+  agent logs "connected, waiting for approval by an administrator": the agent only gets that message after the
+  TLS check passed, so it also confirms that it reached the right server. This needs one additive message in
+  `svmm-proto`, in the same release as `proto_version` (§24.2). An old agent shows nothing; for 1.0 "no command
+  arrives" is the only sign it has.
+* **Renewal.** The certificate that is renewed is the **server's**: by an ACME client or the company CA,
+  outside SVMM. Today the listeners read the files when they start, so a renewal needs a restart of the
+  service (agents reconnect by themselves within seconds); `svmm reload-certs`, which re-reads the files and
+  keeps the streams, is built for 1.0 if time allows and otherwise right after. The server page and the log
+  warn when a certificate of the server, the web UI or the cluster has fewer than 30 days left. An agent key
+  rotation (the new key signed by the old one, no new approval) is for 1.1.
+* **Later.** FDO fits as another way of approving a fingerprint: a voucher or a token pre-approves it; the
+  approved-fingerprints table does not change (§22.6, "Later options").
+* **Not covered.** The cluster link between the primary and the replicas keeps its own certificates
+  (`svmm-pki node`) and the Erlang cookie. `ConsoleTunnel` must be bound to the approved identity too.
 
 ### 21.33 The topology tree and the Networks and Storage pages
 
@@ -2343,9 +2396,10 @@ The packages (`zypper update`) make upgrades easy to start, so they must be safe
 
 * **Data version.** EKV holds `topology/meta/data_version`, an integer. Each release that changes how
   something is stored adds a migration: a numbered, idempotent function that rewrites the old keys. Only a
-  primary runs migrations, at boot, in order, after EKV is up and before the endpoint and the gRPC listener
-  start, and it writes the new version when each one is done. `Svmm.Topology.migrate_default_cluster/0`
-  (a one-off flag today) becomes migration 1.
+  primary runs migrations, at boot, in order, as soon as EKV is up (`Svmm.Topology.Migrations`, in
+  `svmm_topology`; the list is `migrations/0`), and it writes the new version when each one is done.
+  `Svmm.Topology.migrate_default_cluster/0` is migration 1. The supervision tree (endpoint and gRPC
+  listener included) is already started at that point; if the data is refused, the tree is stopped again.
 * **Refuse what cannot work.** A node whose code is older than the data version refuses to start and says
   so ("the data was written by a newer SVMM, data version 4; this node understands up to 3"). That stops a
   replica on old code from being promoted onto new data. A downgrade is a restore of the backup taken before
@@ -2367,19 +2421,30 @@ lag behind for a while, so the server must always know what a connected agent ca
   command types only, never a removed or renumbered field. An agent ignores fields it does not know, and
   answers a command type it does not know with `UNSUPPORTED` (`internal/commands/handler.go`), so an old agent
   fails safely.
-* **The agent says what it speaks.** Registration already carries `agent_version`. It also gets
-  `proto_version`, the `svmm-proto` tag the agent was built with (additive field, next proto release). The
-  host page and the hosts list show both.
-* **The server checks before it sends.** A table in the server gives each command (and each new field) the
-  first proto version that has it: `clone_vm` v0.7.0, `remove_snapshot_files` v0.8.0, `change_vm_settings`
+* **The agent says what it speaks.** Registration carries `agent_version`, and since svmm-proto v0.14.0
+  `proto_version` (the svmm-proto release the agent was built with, no "v") and `supported_commands` (the
+  event types of the commands it carries out). Both are stored on the connection in EKV. The server answers
+  with a `ConnectionState` message (proto v0.14.0; used by the agent approval, §21.17.1).
+* **No proto version, no commands (decided 2027-01-02).** An agent that sends no `proto_version` (built
+  before v0.14.0) or one older than `Svmm.AgentCompat.minimum_proto/0` is *read-only*: everything it
+  reports is still read and shown, but `SvmmScheduler.submit/2` refuses every command for it with
+  "<agent> is read-only. This agent is too old ...", and the host page and host list show the same
+  warning. Agents are upgraded together with the server, and the same happens to an agent that was
+  forgotten in an upgrade. An agent newer than the server (`proto_version` above
+  `Svmm.AgentCompat.server_proto/0`) is commanded normally, with a note to upgrade the server, which ignores what it does not know.
+* **The server checks before it sends.** `Svmm.AgentCompat.first_proto/1` gives each command (and each new
+  field, when there is one that is not safe to ignore) the first proto version that has it, and a test
+  fails for a command without a line. The agent's own `supported_commands` is checked as well. The first
+  proto version of each:  `clone_vm` v0.7.0, `remove_snapshot_files` v0.8.0, `change_vm_settings`
   v0.9.0, its `tuning` v0.10.0, and so on. `SvmmScheduler` refuses an action for an agent that is too old with
   a clear reason ("svma-kvm1 runs agent 0.4.0; changing VM settings needs 0.9.0 or newer"), and the UI hides
   the action, instead of sending it and getting `UNSUPPORTED` (or, worse, silently losing a field the old
   agent does not know, such as `tuning` on a v0.9.0 agent).
-* **Supported skew: n and n-1.** A server of minor version n supports agents of n and n-1, tested in CI
-  (24.6). That covers a rolling upgrade, where hosts move one at a time, and hosts that stay one release
-  behind. What happens outside that window:
-  * *Older than n-1:* nothing in the wire contract breaks, because it only grows. The agent connects, its
+* **Supported skew: n, n-1 and n-2** (decided 2027-01-02, from the release after 0.10.0; 0.10.0 itself was
+  announced as n and n-1). A server of minor version n supports agents of n, n-1 and n-2, tested in CI
+  (24.6). That covers a rolling upgrade, where hosts move one at a time, and hosts that stay up to two
+  releases behind. What happens outside that window:
+  * *Older than n-2:* nothing in the wire contract breaks, because it only grows. The agent connects, its
     events are read, and the actions it knows work; the actions it does not know are refused by the table above.
     It is not tested, and the server may stop accepting it once the server needs something the agent never
     sent (a field a later rule depends on). Shown as "agent too old, unsupported".
@@ -2393,8 +2458,10 @@ lag behind for a while, so the server must always know what a connected agent ca
   for hosts that cannot move yet. The release workflow points the one OBS package at the newest release it
   is given, so an older line needs an OBS package or subproject of its own (`home:socon:svmm:0.4`) before its
   first patch release; otherwise the patch replaces the current version in the repository.
-* **Upgrade order.** Servers first, then agents. Restarting an agent does not touch the VMs; it says
-  `goodbye` with `agent_restart`.
+* **Upgrade order.** Any order works, because the contract only grows: an agent ahead of the server is
+  commanded normally and what the server does not know is ignored (new events are dropped until the server
+  is upgraded). The server first is the tidy way, since it shows everything a new agent sends. Restarting an
+  agent does not touch the VMs; it says `goodbye` with `agent_restart`.
 * **Release notes** of each repository list the supported pairs (24.6).
 
 ### 24.3 Backup and restore of the control plane
