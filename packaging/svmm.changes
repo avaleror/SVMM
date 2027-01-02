@@ -1,4 +1,24 @@
 -------------------------------------------------------------------
+Sat Jan  2 13:00:00 UTC 2027 - Sergio Ocón <sergio.ocon@suse.com>
+
+- 0.11.0: safe upgrades (protocol proto v0.14.0; servers support agents 0.11, and
+  0.10 only to read them: see below):
+  * data version: the database keeps a data version and the primary migrates
+    older data at start; every node refuses to start on data written by a newer
+    SVMM and says so (a downgrade is a restore of the backup). See the wiki page
+    Upgrading
+  * agent version check: an agent says which svmm-proto it was built with and
+    the commands it carries out. An agent that does not (0.10.0 and older) is
+    read-only: its reports are read, no command is sent to it, and the host page
+    and list say so. An agent newer than the server works, with a note
+  * fencing asks for the password again when the controller changes
+  * audit log: the text of a BMC address that is not valid is not kept
+  * dependencies: mint 1.12.2 (EEF-CVE-2026-155482), tailwind 0.5.3 (the curl
+    workaround of the release build is gone)
+  * UPGRADE THE AGENTS to 0.11.0: agents 0.10.0 and older stay connected but
+    cannot be commanded until they are upgraded
+
+-------------------------------------------------------------------
 Fri Jan  1 13:00:00 UTC 2027 - Sergio Ocón <sergio.ocon@suse.com>
 
 - 0.10.0: Workloads API (the store only), safer agent identity and session
