@@ -129,12 +129,43 @@ defmodule Svmm.XmlTest do
       assert {:error, :name_too_long} = Xml.parse(domain(String.duplicate("<a/>", 15_000), uri))
     end
 
-    test "a declared encoding does not change how the bytes are read" do
-      for encoding <- ["iso-8859-1", "utf-16", "UTF-8"] do
-        xml = "<?xml version='1.0' encoding='#{encoding}'?><domain><name>é</name></domain>"
-        assert {:ok, doc} = Xml.parse(xml)
+    test "a declaration may only say UTF-8, because libvirt would follow another encoding" do
+      body = "<domain><name>é</name></domain>"
+
+      for start <- [
+            "<?xml version='1.0'?>",
+            "<?xml version=\"1.0\" encoding=\"utf-8\" standalone='yes' ?>\n",
+            "\uFEFF<?xml version='1.0' encoding='UTF-8'?>",
+            "<?xml-stylesheet href='x'?>"
+          ] do
+        assert {:ok, doc} = Xml.parse(start <> body)
         assert Xml.text(doc, "/domain/name") == "é"
       end
+
+      for start <- [
+            "<?xml version='1.0' encoding='iso-8859-1'?>",
+            "<?xml\nversion='1.0'\nencoding = \"latin1\"?>",
+            "\uFEFF<?xml version='1.0' encoding='utf-16'?>",
+            "<?xml version='?>' encoding='iso-8859-1'?>",
+            "\n<?xml version='1.0' encoding='iso-8859-1'?>"
+          ] do
+        assert {:error, :encoding} = Xml.parse(start <> body)
+      end
+
+      assert {:error, "The XML must be UTF-8" <> _} =
+               Xml.check_raw("<?xml version='1.0' encoding='iso-8859-1'?>" <> body)
+    end
+
+    test "an attribute whose name only starts like xmlns is an attribute" do
+      many = String.duplicate("<e xmlnsExtra='1'/>", 300)
+      assert {:ok, _} = Xml.parse("<d>#{many}</d>")
+
+      attrs = Enum.map_join(1..256, " ", &"a#{&1}='1'")
+      assert {:ok, _} = Xml.parse("<d #{attrs}/>")
+      assert {:error, :too_many_attributes} = Xml.parse("<d #{attrs} xmlnsExtra='1'/>")
+
+      assert {:error, :too_many_namespaces} =
+               Xml.parse("<d>#{String.duplicate("<e xmlns = 'u'/>", 300)}</d>")
     end
   end
 

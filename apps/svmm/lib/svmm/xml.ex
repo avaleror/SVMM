@@ -66,6 +66,7 @@ defmodule Svmm.Xml do
 
   @type reason ::
           :too_big
+          | :encoding
           | :dtd
           | :too_deep
           | :too_many_elements
@@ -101,6 +102,9 @@ defmodule Svmm.Xml do
       {:error, :too_big} ->
         {:error, "That XML is too big (the limit is #{div(@max_bytes, 1024)} KiB)."}
 
+      {:error, :encoding} ->
+        {:error, "The XML must be UTF-8, and its first line may not say another encoding."}
+
       {:error, :dtd} ->
         {:error, "A DOCTYPE or an entity is not allowed in domain XML."}
 
@@ -118,11 +122,22 @@ defmodule Svmm.Xml do
       byte_size(xml) > @max_bytes -> {:error, :too_big}
       not String.valid?(xml) or String.contains?(xml, "\0") -> {:error, :parse}
       String.contains?(xml, ["<!DOCTYPE", "<!ENTITY"]) -> {:error, :dtd}
+      not utf8_declaration?(xml) -> {:error, :encoding}
       true -> with :ok <- scan_text(xml, 0, 0), do: sax(xml)
     end
   end
 
   defp read(_xml), do: {:error, :parse}
+
+  # A document that declares another encoding is refused: libvirt would follow it, and read other
+  # names and paths than the ones checked here. The values are short, so the parser is quick too.
+  defp utf8_declaration?(xml) do
+    not Regex.match?(~r/\A\s*\x{FEFF}?\s*<\?xml\s/u, xml) or
+      Regex.match?(
+        ~r/\A\x{FEFF}?<\?xml\s+version\s*=\s*["']1\.[01]["'](\s+encoding\s*=\s*["']utf-8["'])?(\s+standalone\s*=\s*["'](yes|no)["'])?\s*\?>/iu,
+        xml
+      )
+  end
 
   # -- counting before the parser starts ---------------------------------------------------
 
@@ -130,10 +145,6 @@ defmodule Svmm.Xml do
   # being read, 0 between names) in one tag. An end tag has nothing to count, so it is read as text.
   defp scan_text(<<"<!--", rest::binary>>, spaces, work), do: skip(rest, "-->", spaces, work)
   defp scan_text(<<"<![CDATA[", rest::binary>>, spaces, work), do: skip(rest, "]]>", spaces, work)
-
-  # The parser reads the values of the XML declaration as it reads those of a tag.
-  defp scan_text(<<"<?xml", c, rest::binary>>, spaces, work) when c in ~c" \t\r\n",
-    do: scan_tag(rest, 0, 0, spaces, work)
 
   defp scan_text(<<"<?", rest::binary>>, spaces, work), do: skip(rest, "?>", spaces, work)
   defp scan_text(<<"</", rest::binary>>, spaces, work), do: scan_text(rest, spaces, work)
@@ -173,8 +184,11 @@ defmodule Svmm.Xml do
   defp scan_tag(<<c, rest::binary>>, _name, attrs, spaces, work) when c in ~c" \t\r\n=/",
     do: scan_tag(rest, 0, attrs, spaces, work)
 
-  defp scan_tag(<<"xmlns", rest::binary>>, 0, attrs, spaces, work),
-    do: scan_tag(rest, 5, attrs, spaces + 1, work + spaces + attrs)
+  defp scan_tag(<<"xmlns", c, _::binary>> = xml, 0, attrs, spaces, work)
+       when c in ~c":= \t\r\n" do
+    <<_::binary-size(5), rest::binary>> = xml
+    scan_tag(rest, 5, attrs, spaces + 1, work + spaces + attrs)
+  end
 
   defp scan_tag(<<_::utf8, rest::binary>>, 0, attrs, spaces, work),
     do: scan_tag(rest, 1, attrs + 1, spaces, work + spaces + attrs)
