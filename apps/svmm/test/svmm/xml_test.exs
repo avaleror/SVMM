@@ -112,6 +112,61 @@ defmodule Svmm.XmlTest do
       assert error == {:error, :too_many_namespaces}
       assert micros < 2_000_000
     end
+
+    test "what is slow only when many tags do it together is refused too" do
+      # The parser copies the rest of the document for each of these references.
+      refs = String.duplicate("<e a='&lt;'/>", 2_000)
+      assert {:error, :too_many_attributes} = Xml.parse(domain(refs))
+
+      long = String.duplicate("p", 180)
+      attrs = Enum.map_join(1..250, " ", &"#{long}1:a#{&1}='1'")
+      spaces = Enum.map_join(1..60, &" xmlns:#{long}#{&1}='urn:#{&1}'")
+      tags = String.duplicate("<e #{attrs}/>", 20)
+      assert {:error, :too_many_attributes} = Xml.parse(domain(tags, spaces))
+
+      # Every element inherits this URI, and has its own copy of it.
+      uri = " xmlns='#{String.duplicate("u", 500_000)}'"
+      assert {:error, :name_too_long} = Xml.parse(domain(String.duplicate("<a/>", 15_000), uri))
+    end
+
+    test "a declaration may only say UTF-8, because libvirt would follow another encoding" do
+      body = "<domain><name>é</name></domain>"
+
+      for start <- [
+            "<?xml version='1.0'?>",
+            "<?xml version=\"1.0\" encoding=\"utf-8\" standalone='yes' ?>\n",
+            "\uFEFF<?xml version='1.0' encoding='UTF-8'?>",
+            "<?xml-stylesheet href='x'?>"
+          ] do
+        assert {:ok, doc} = Xml.parse(start <> body)
+        assert Xml.text(doc, "/domain/name") == "é"
+      end
+
+      for start <- [
+            "<?xml version='1.0' encoding='iso-8859-1'?>",
+            "<?xml\nversion='1.0'\nencoding = \"latin1\"?>",
+            "\uFEFF<?xml version='1.0' encoding='utf-16'?>",
+            "<?xml version='?>' encoding='iso-8859-1'?>",
+            "\n<?xml version='1.0' encoding='iso-8859-1'?>"
+          ] do
+        assert {:error, :encoding} = Xml.parse(start <> body)
+      end
+
+      assert {:error, "The XML must be UTF-8" <> _} =
+               Xml.check_raw("<?xml version='1.0' encoding='iso-8859-1'?>" <> body)
+    end
+
+    test "an attribute whose name only starts like xmlns is an attribute" do
+      many = String.duplicate("<e xmlnsExtra='1'/>", 300)
+      assert {:ok, _} = Xml.parse("<d>#{many}</d>")
+
+      attrs = Enum.map_join(1..256, " ", &"a#{&1}='1'")
+      assert {:ok, _} = Xml.parse("<d #{attrs}/>")
+      assert {:error, :too_many_attributes} = Xml.parse("<d #{attrs} xmlnsExtra='1'/>")
+
+      assert {:error, :too_many_namespaces} =
+               Xml.parse("<d>#{String.duplicate("<e xmlns = 'u'/>", 300)}</d>")
+    end
   end
 
   describe "check_raw/1" do
