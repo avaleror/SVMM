@@ -1,4 +1,20 @@
 -------------------------------------------------------------------
+Sat Jan  2 18:00:00 UTC 2027 - Sergio Ocón <sergio.ocon@suse.com>
+
+- 0.11.1: security and safety fixes (server only; agents 0.11.0 are unchanged,
+  proto v0.14.0):
+  * web sessions end when the password or the role changes, and after 24 hours:
+    everybody is logged out once after the update
+  * SVMM_ADMIN_PASSWORD only creates the first administrator; it no longer
+    undoes a password changed in the web
+  * audit log: requests from nobody identified are summarized, a few entries an
+    hour, instead of filling the log
+  * the XML parser is checked for what makes it slow (many attributes,
+    namespaces, references, spaces) before it starts, and only UTF-8 is read
+  * an image that a VM of another host uses on shared storage is not deleted,
+    and the delete dialog counts the VMs of every host
+
+-------------------------------------------------------------------
 Sat Jan  2 13:00:00 UTC 2027 - Sergio Ocón <sergio.ocon@suse.com>
 
 - 0.11.0: safe upgrades (protocol proto v0.14.0; servers support agents 0.11, and
