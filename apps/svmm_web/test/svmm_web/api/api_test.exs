@@ -1657,6 +1657,10 @@ defmodule SvmmWeb.APITest do
       refute inspect(body) =~ "s3cret"
       refute inspect(json_response(call(conn, :get, base, secret), 200)) =~ "s3cret"
 
+      # The stored password does not go to another controller.
+      other = %{"kind" => "redfish", "address" => "other.example", "username" => "root"}
+      assert call(conn, :put, base, secret, other).status == 422
+
       assert json_response(call(conn, :get, base <> "/power", secret), 200) == %{"power" => "on"}
 
       # This controller goes on saying that the host is on.

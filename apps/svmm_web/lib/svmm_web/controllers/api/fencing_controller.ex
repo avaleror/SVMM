@@ -18,7 +18,8 @@ defmodule SvmmWeb.API.FencingController do
 
   @doc """
   Saves the settings: `{"kind": "redfish"|"ipmi", "address", "system", "username", "password",
-  "verify_tls"}`. An empty `password` keeps the stored one. `system` is the Redfish id of the
+  "verify_tls"}`. An empty `password` keeps the stored one, as long as the kind and
+  the address are the same and the certificate check is not turned off. `system` is the Redfish id of the
   host's computer system, needed only when the controller has several;
   without the field the stored one stays, as long as the address is the same.
   """

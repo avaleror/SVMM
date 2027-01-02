@@ -1,19 +1,451 @@
 openapi: 3.0.3
 info:
   title: SVMM REST API
-  version: "1"
+  version: 1.0.0
   description: |
-    Covers the workload routes only. The other routes of /api/v1 are in
-    apps/svmm_web/lib/svmm_web/router.ex and SVMM_ARCHITECTURE.md section 21.16; they are not
-    described here yet.
+    Manage clusters, hosts, VMs, volumes and CD-ROM media.
 
-    A workload is the VM somebody wants to exist. These routes only store it: there is no
-    reconciler yet, so no VM is created, changed or removed, and the status is always pending.
+    **Authentication**: `Authorization: Bearer svmm_<id>_<secret>`. Create tokens on the web
+    UI (API tokens) or with `POST /api/v1/tokens`. A token never has more rights than its user.
+
+    **Roles**: `viewer` sees VMs only (and, in the UI, opens their console). `power_user` does
+    everything on the clusters an admin selected: hosts, volumes, create/delete VMs, edit XML,
+    power actions, CD-ROM media. `admin` sees every cluster and also manages clusters, host
+    assignment, users (and which clusters a user gets), other people's tokens and the audit.
+    Viewers and power users see only their clusters; anything else is a 404.
+
+    **Asynchronous actions** answer `202` with `command.id`; poll `GET /api/v1/commands/{id}`
+    until `status` is `ok`, `error` or `timeout`. Delivery is at-most-once.
+
+    **Audit**: every request that changes something, and every refused one, is recorded
+    (`GET /api/v1/audit`, admin).
+
+    **Errors**: `{"error": {"code", "message", "fields"?}}` with 401, 403, 404, 409, 422 or 503.
+
+    Not in the API: consoles (VNC, serial). Everything else the web UI shows or does is available here.
 servers:
   - url: /api/v1
 security:
-  - token: []
+  - bearer: []
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer }
+  responses:
+    Accepted:
+      description: Command sent; follow it at /commands/{id}
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              command:
+                type: object
+                properties:
+                  id: { type: string }
+                  agent_id: { type: string }
+                  url: { type: string }
+    Workload:
+      description: The workload
+      headers:
+        ETag:
+          description: The generation in quotes, such as `"3"`.
+          schema: {type: string}
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [workload]
+            properties:
+              workload: {$ref: "#/components/schemas/Workload"}
+    Error:
+      description: Refused
+      content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+    Unconfirmed:
+      description: "`unconfirmed`: it is not known whether the change was stored. Read the workload again."
+      content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: {type: string}
+            message: {type: string}
+            fields:
+              type: object
+              additionalProperties: {type: string}
+    Workload:
+      type: object
+      required: [id, spec, managed_by, cluster_id, generation, status]
+      properties:
+        id: {type: string, format: uuid}
+        spec:
+          description: Exactly what the last PUT sent.
+          allOf: [{$ref: "#/components/schemas/WorkloadSpec"}]
+        managed_by: {type: string}
+        cluster_id:
+          type: string
+          nullable: true
+          description: |
+            The cluster the workload is in. A pinned one is in the cluster its host has now. Null is
+            no cluster: only administrators see it.
+        generation: {type: integer, minimum: 1, description: Raised by every PUT and never used twice for an id.}
+        status: {$ref: "#/components/schemas/WorkloadStatus"}
+    WorkloadStatus:
+      type: object
+      description: The same for every workload until there is a reconciler.
+      properties:
+        phase: {type: string, enum: [pending]}
+        host_uuid: {type: string, nullable: true}
+        agent_id: {type: string, nullable: true}
+        reasons: {type: array, items: {type: object}}
+        observed_generation: {type: integer, example: 0}
+    WorkloadSpec:
+      type: object
+      description: |
+        The fields of `vm` in POST /vms, with the same rules, and those of a workload. Unknown
+        fields and values of the wrong type are refused, except whole numbers sent as text. At most
+        64 KiB of JSON. `cloud_init` is not supported yet and is refused.
+      required: [name, memory_mib, vcpus]
+      additionalProperties: false
+      properties:
+        name: {type: string}
+        memory_mib: {type: integer, minimum: 64}
+        vcpus: {type: integer, minimum: 1, maximum: 1024}
+        os_variant: {type: string}
+        firmware: {type: string, enum: [bios, uefi], default: bios}
+        disk_kind: {type: string, enum: [new_qcow2, new_raw, existing, none], default: new_qcow2}
+        disk_size_gib: {type: integer, default: 10}
+        pool: {type: string}
+        disk_path: {type: string, description: For disk_kind existing.}
+        source_kind: {type: string, enum: [none, iso, pxe], default: none}
+        source_path: {type: string, description: For source_kind iso.}
+        network: {type: string}
+        vnc: {type: boolean, default: true}
+        serial: {type: boolean, default: true}
+        tuning: {type: object}
+        uuid: {type: string, format: uuid, description: The id of the workload when given.}
+        host_devices: {type: array, maxItems: 8, items: {type: string}}
+        device_requests:
+          type: array
+          maxItems: 8
+          items:
+            type: object
+            required: [vendor_id]
+            properties:
+              vendor_id: {type: string}
+              product_id: {type: string}
+              count: {type: integer, minimum: 1, maximum: 8, default: 1}
+        placement:
+          type: object
+          description: |
+            Exactly one of `pinned` and `cluster`. On a create an administrator may leave
+            `placement` out, and a user with one cluster gets that one; a replace without it keeps
+            the cluster the workload is in. `host_selector` is not supported yet.
+          additionalProperties: false
+          minProperties: 1
+          maxProperties: 1
+          properties:
+            pinned: {type: string, description: UUID of a host the caller sees.}
+            cluster: {type: string, description: Id of a cluster the caller sees.}
+        lifecycle:
+          type: string
+          enum: [create, libvirt-autostart, cluster]
+          description: libvirt-autostart needs a pinned placement.
+        failover: {type: string, enum: [none, on_goodbye, on_loss]}
+        restart_grace: {type: integer, minimum: 0, description: Seconds.}
+        power: {type: string, enum: [running, stopped]}
+        orphan: {type: string, enum: [enforce, strict]}
+
 paths:
+  /me: { get: { summary: The caller, their effective role and clusters, responses: { '200': { description: OK } } } }
+  /clusters:
+    get: { summary: Clusters the caller sees (power_user), responses: { '200': { description: OK } } }
+    post:
+      summary: Create a cluster (admin)
+      description: "`require_vhostmd` (boolean, default true) says whether every host of the cluster must have vhostmd working (SAP host metrics). Make the cluster without it for hosts that do not run SAP workloads. Every cluster answer has `require_vhostmd`."
+      requestBody: { content: { application/json: { schema: { type: object, required: [name], properties: { name: { type: string }, require_vhostmd: { type: boolean, default: true } } } } } }
+      responses: { '201': { description: Created }, '409': { description: Duplicate name }, '422': { description: "name blank, or require_vhostmd is not a boolean" } }
+  /clusters/{id}:
+    get: { summary: One cluster (power_user), responses: { '200': { description: OK }, '404': { description: Not found } } }
+    patch:
+      summary: "Rename and/or turn the vhostmd requirement on or off (admin). Send `name`, `require_vhostmd` or both"
+      description: "`require_vhostmd: false` is always accepted. `true` needs vhostmd working on every host of the cluster (a host whose agent does not report vhostmd is not counted): otherwise 409 `requirement_not_met` with `differences` naming the hosts that lack it, and nothing changes."
+      requestBody: { content: { application/json: { schema: { type: object, properties: { name: { type: string }, require_vhostmd: { type: boolean } } } } } }
+      responses: { '200': { description: OK }, '409': { description: "Duplicate name, or requirement_not_met" }, '422': { description: "Neither name nor require_vhostmd, or a value that is not valid" } }
+    delete: { summary: Delete an empty cluster (admin), responses: { '204': { description: Deleted }, '409': { description: Still has hosts } } }
+  /clusters/{id}/checks: { get: { summary: "What the hosts of a cluster disagree on: virtual networks, host bridges, storage pools and free space (viewer)", responses: { '200': { description: "checks: [{kind, severity, subject, message, hosts}]" }, '404': { description: Not found } } } }
+  /clusters/{id}/resources: { get: { summary: "The virtual networks and storage pools of a cluster, one row per name with what each host has (viewer)", responses: { '200': { description: "hosts: [{uuid, name, alive, reported}], networks and pools: [{name, shared, hosts: {host_uuid: item or null}}]" }, '404': { description: Not found } } } }
+  /hosts: { get: { summary: "Hosts the caller sees (power_user). Each has `vhostmd` {status: ready, not_ready or unknown, problem}: whether the host can serve SAP host metrics to a VM with the vhostmd channel (the raw report is in `capabilities.vhostmd`: installed, active, virtio_transport, channel_path, libvirt_channel_dir)", responses: { '200': { description: OK } } } }
+  /hosts/{uuid}: { get: { summary: "One host with its connections, pools and networks (power_user). `goodbye` (host and connection) is the agent's announced absence {reason, message, expected_seconds, at}, null otherwise. Each connection's `resources` has networks (with dhcp_start, dhcp_end, domain, ipv6_address, static_hosts, leases), pools, devices (with assignable, null when unknown, and assignable_reason), interfaces and `topology` {sockets, cores_per_socket, threads_per_core, cpu_mhz, memory_bytes, numa_cells [{id, memory_bytes, free_bytes, cpus, hugepages, distances}], hugepages [{size_kib, total, free}]} or null", responses: { '200': { description: OK } } } }
+  /hosts/{uuid}/cluster:
+    put:
+      summary: "Move a host to a cluster, or to none with null (admin). Unless `adopt` is false, the host's external VMs that are safe to adopt are adopted at once; the answer has `adoption: {adopted, held: [{uuid, agent_id, name, reasons, reason_texts}]}`, the held ones stay external (reasons: host_not_reported, unsettled, passthrough, local_storage, missing_network, duplicate_identity, has_snapshots). 409 incompatible_host, with differences [{subject, message, hosts}], when the host would make the cluster inhomogeneous (architecture, hypervisor, CPU vendor, machine type, UEFI, TPM, graphics, disk buses, image formats, tools); moving out is always allowed"
+      requestBody: { content: { application/json: { schema: { type: object, properties: { cluster_id: { type: string, nullable: true }, adopt: { type: boolean, description: "default true" } } } } } }
+      responses: { '200': { description: OK }, '409': { description: Incompatible host } }
+  /vms/{agent_id}/{uuid}/adopt:
+    post:
+      summary: Adopt a VM that was not made by SVMM (power_user), so that SVMM manages it. The VM's host must be in a cluster. 409 when it is managed already.
+      responses: { '200': { description: "vm, with origin managed and origin_source adopted" }, '404': { description: Not found }, '409': { description: Already managed }, '422': { description: The host is in no cluster } }
+    delete:
+      summary: Stop managing an adopted VM; it becomes external again (power_user). A VM SVMM created cannot be released.
+      responses: { '200': { description: OK }, '404': { description: Not found }, '409': { description: Not adopted } }
+  /clusters/{id}/adopt:
+    post:
+      summary: Adopt every VM of the cluster that was not made by SVMM (power_user)
+      responses: { '200': { description: "adopted: how many" }, '404': { description: Not found } }
+  /hosts/{uuid}/fencing:
+    get:
+      summary: The fencing settings of a host, without the password; `fencing` is null when none (admin)
+      responses: { '200': { description: "fencing: {kind, address, username, verify_tls, password_set, updated_at} or null" } }
+    put:
+      summary: Save the settings of the host's management controller (admin). An empty password keeps the stored one; it is stored encrypted and never returned.
+      requestBody: { content: { application/json: { schema: { type: object, required: [kind, address, username], properties: { kind: { enum: [redfish, ipmi] }, address: { type: string, description: 'host name or IP, optional port' }, username: { type: string }, password: { type: string }, verify_tls: { type: boolean } } } } } }
+      responses: { '200': { description: OK }, '422': { description: Invalid } }
+    delete:
+      summary: Forget the settings (admin)
+      responses: { '204': { description: Removed } }
+  /hosts/{uuid}/fencing/power:
+    get:
+      summary: Ask the controller for the power state (admin)
+      responses: { '200': { description: "power: on, off or the controller's own word" }, '409': { description: Not configured }, '502': { description: The controller refused or cannot be reached } }
+    post:
+      summary: Power the host through its controller (admin, audited as fencing.<action>). `off` and `reset` are hard.
+      requestBody: { content: { application/json: { schema: { type: object, required: [action], properties: { action: { enum: [on, off, reset, cycle] } } } } } }
+      responses: { '200': { description: "power: {action, accepted: true}" }, '409': { description: Not configured }, '422': { description: Unknown action }, '502': { description: The controller refused or cannot be reached } }
+  /connections/{agent_id}/networks:
+    post:
+      summary: Define a virtual network on a system connection (power_user). The agent answers in the command result.
+      requestBody: { content: { application/json: { schema: { type: object, required: [name, mode], properties: { name: { type: string }, mode: { enum: [nat, isolated, bridge] }, bridge: { type: string }, address: { type: string, description: 'CIDR, nat and isolated' }, dhcp: { type: boolean }, autostart: { type: boolean }, start: { type: boolean } } } } } }
+      responses: { '202': { $ref: '#/components/responses/Accepted' }, '422': { description: Invalid } }
+  /connections/{agent_id}/networks/{network}/actions/{op}:
+    post:
+      summary: Start, stop or delete a network, or set its autostart (power_user). op is start, stop, delete, autostart_on or autostart_off. The agent refuses to delete an active network.
+      responses: { '202': { $ref: '#/components/responses/Accepted' }, '404': { description: Unknown network }, '422': { description: Unknown op } }
+  /connections/{agent_id}/pools:
+    post:
+      summary: Define a storage pool (admin), directory or NFS, optionally started and autostarted. The agent answers in the command result.
+      requestBody: { content: { application/json: { schema: { type: object, required: [name, type], properties: { name: { type: string }, type: { enum: [dir, netfs] }, target_path: { type: string, description: "optional: left out, the pool goes under the agent's pool root as <root>/<name>; a path the agent does not allow is refused" }, source_host: { type: string, description: NFS server }, source_dir: { type: string, description: NFS export }, nfs_version: { enum: [3, 4], description: "NFS protocol version (default: the mount negotiates; ask for 3 when the server maps user names and refuses chown over v4)" }, owner: { type: string, description: "numeric uid of the target directory" }, group: { type: string, description: "numeric gid" }, mode: { type: string, description: "octal, e.g. 0755" }, autostart: { type: boolean }, start: { type: boolean } } } } } }
+      responses: { '202': { $ref: '#/components/responses/Accepted' }, '422': { description: Invalid } }
+  /connections/{agent_id}/pools/{pool}/actions/{op}:
+    post:
+      summary: Start, stop, refresh, delete a pool or set its autostart (power_user; delete needs an admin). op is start, stop, refresh, autostart_on, autostart_off or delete. The agent refuses to delete a pool a VM has a disk in.
+      requestBody: { content: { application/json: { schema: { type: object, properties: { delete_volumes: { type: boolean, description: with delete, delete every volume first } } } } } }
+      responses: { '202': { $ref: '#/components/responses/Accepted' }, '404': { description: Unknown pool }, '422': { description: Unknown op } }
+  /connections/{agent_id}/pools/{pool}/volumes:
+    get: { summary: Volumes as last listed, with `reported_at` (power_user), responses: { '200': { description: OK } } }
+  /connections/{agent_id}/pools/{pool}/volumes:
+    post:
+      summary: Create a volume (admin). name, format (qcow2 or raw), capacity_bytes, optional backing (a qcow2 volume of the pool, by name or path).
+      responses: { '202': { $ref: '#/components/responses/Accepted' }, '422': { description: Invalid } }
+  /connections/{agent_id}/pools/{pool}/volumes/{name}/resize:
+    post:
+      summary: Grow a volume (admin). capacity_bytes; a volume a running VM uses is grown live.
+      responses: { '202': { $ref: '#/components/responses/Accepted' } }
+  /connections/{agent_id}/pools/{pool}/volumes/{name}/clone:
+    post:
+      summary: Clone a volume (admin). clone_to, optional new_pool and format (converts). Refused while a running VM writes the source.
+      responses: { '202': { $ref: '#/components/responses/Accepted' } }
+  /connections/{agent_id}/pools/{pool}/volumes/{name}/download:
+    post:
+      summary: "Fetch an image into a file pool (admin only). Body: url (https, no password), sha256 (64 hex digits, required), format (qcow2, raw or iso), optional max_bytes. The agent refuses a private or loopback address (also by redirect), a file over the limit or the pool's room (no_space), a checksum that does not match, and a qcow2 with a backing or data file or whose content is not the declared format (invalid_spec); it needs qemu-img. 202; 422 for a bad URL, digest or format."
+      responses: { '202': { $ref: '#/components/responses/Accepted' } }
+  /connections/{agent_id}/pools/{pool}/volumes/refresh:
+    post: { summary: Ask the agent to list the pool again (power_user), responses: { '202': { $ref: '#/components/responses/Accepted' } } }
+  /connections/{agent_id}/pools/{pool}/volumes/{name}:
+    delete: { summary: "Delete a volume (power_user). The agent refuses one a VM of its own host uses; on shared storage (NFS, iSCSI) the server refuses one a VM of another host uses (409 invalid_state, the message names the VM)", responses: { '202': { $ref: '#/components/responses/Accepted' }, '409': { description: "A VM of another host uses the volume" } } }
+  /vms:
+    get:
+      summary: VMs the caller sees (viewer)
+      parameters:
+        - { name: cluster_id, in: query, schema: { type: string } }
+        - { name: host_uuid, in: query, schema: { type: string } }
+        - { name: state, in: query, schema: { type: string } }
+        - { name: origin, in: query, description: "managed or external (not made by SVMM)", schema: { enum: [managed, external] } }
+        - { name: q, in: query, description: "Part of the name, UUID, an IP address the guest reported, or a MAC", schema: { type: string } }
+      responses: { '200': { description: OK } }
+    post:
+      summary: "Create a VM (power_user, in their clusters; admin anywhere). Either `vm` (options) or `xml`, with optional host_uuid, cluster_id, start. With both host_uuid and cluster_id the host must be in that cluster, else 422 (cluster_id). `vm.uuid` (optional) is the VM's identity: the agent writes it on the domain and refuses to define the VM when a domain with that UUID exists on the host (the command fails with already_exists); 422 for a malformed or nil UUID. `vm.tuning` (optional) pins the VM: see the schema; 422 fields tuning_topology, tuning_vcpu_pins, tuning_emulator_cpus, tuning_iothreads, tuning_iothread_pins, tuning_numa_cells, tuning_hugepage_kib, tuning_locked_memory (locked memory together with huge pages is refused: huge pages are never swapped). Pinning, huge pages, locked memory and bound NUMA cells need a system connection (409 invalid_state on a host with a session one), and `tuning.vhostmd` needs a host whose vhostmd is ready (409 invalid_state with the reason; hosts whose agent does not report vhostmd are not refused). A VM with `tuning.hugepage_kib` needs a host that has reserved at least as many huge pages of that size as the VM's memory (409 invalid_state with how many it has; hosts that did not report their topology are not refused). The reserved total is checked, not the pages free at that moment. What a VM holds exclusively is checked against every VM defined on the host (running or not) and the creates in flight: a host CPU a vCPU is pinned to is that VM's alone (no other vCPU, emulator or I/O thread pin on it), the huge pages of all the VMs must fit in the host's reservation, and a PCI device goes to one VM; a host where they are held is skipped, a named one gives 409 invalid_state (the message names the CPUs, the pages or the device and the VM that holds them). This also applies to a raw `xml` (its `<cputune>`, `<memoryBacking>` and `<hostdev>`). `vm.host_devices` and `vm.device_requests` ask for PCI passthrough: they need a system connection and svmm-agent 0.6.0 or later, and a host whose devices are free and assignable, else 409 invalid_state with the reason; 422 fields host_devices, device_requests. The agent checks the CPUs, NUMA nodes, huge page sizes and devices against the host before it creates anything."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                vm:
+                  type: object
+                  properties:
+                    name: { type: string }
+                    memory_mib: { type: integer }
+                    vcpus: { type: integer }
+                    os_variant: { type: string }
+                    firmware: { enum: [bios, uefi] }
+                    disk_kind: { enum: [new_qcow2, new_raw, existing, none] }
+                    disk_size_gib: { type: integer }
+                    pool: { type: string }
+                    disk_path: { type: string, description: "for disk_kind existing: a volume of an active storage pool of the host" }
+                    source_kind: { enum: [none, iso, pxe] }
+                    source_path: { type: string }
+                    network: { type: string }
+                    vnc: { type: boolean }
+                    serial: { type: boolean }
+                    uuid: { type: string, description: "8-4-4-4-12, any case; written in lowercase" }
+                    tuning:
+                      type: object
+                      properties:
+                        sockets: { type: integer }
+                        cores: { type: integer }
+                        threads: { type: integer, description: "sockets x cores x threads must equal vcpus; all absent leaves libvirt's default" }
+                        vcpu_pins: { type: array, items: { type: object, properties: { vcpu: { type: integer }, host_cpus: { type: string, description: "CPU list such as 4-7 or 4,6" } } } }
+                        emulator_cpus: { type: string }
+                        iothreads: { type: integer }
+                        iothread_pins: { type: array, items: { type: object, properties: { iothread: { type: integer, description: "from 1" }, host_cpus: { type: string } } } }
+                        numa_cells: { type: array, items: { type: object, properties: { id: { type: integer }, vcpus: { type: string }, memory_mib: { type: integer }, host_node: { type: integer, description: "bind to this host node (strict); absent: not bound" } } }, description: "Must cover every vCPU once and add up to the VM's memory" }
+                        hugepage_kib: { enum: [0, 2048, 1048576] }
+                        locked_memory: { type: boolean }
+                        no_balloon: { type: boolean }
+                        cpu_cache_passthrough: { type: boolean }
+                        vhostmd: { type: boolean, description: "add the vhostmd virtio-serial channel (host metrics for SAP)" }
+                    host_devices:
+                      type: array
+                      maxItems: 8
+                      items: { type: string, description: "PCI address such as 0000:41:00.0, as the host page lists it" }
+                      description: "Host PCI devices given to the VM through VFIO (a pinned workload). Each device's whole IOMMU group goes with it (PCI bridges excepted), so the result may hold more addresses than asked for."
+                    device_requests:
+                      type: array
+                      maxItems: 8
+                      items:
+                        type: object
+                        required: [vendor_id]
+                        properties:
+                          vendor_id: { type: string, description: "4 hex digits, for example 10de" }
+                          product_id: { type: string, description: "4 hex digits; empty or absent takes any product of the vendor" }
+                          count: { type: integer, minimum: 1, maximum: 8, default: 1 }
+                      description: "Host PCI devices by kind (a cluster-managed VM): the scheduler picks a host with that many free assignable devices and gives the VM their addresses, groups completed."
+                xml: { type: string }
+                host_uuid: { type: string }
+                cluster_id: { type: string }
+                start: { type: boolean }
+      responses: { '202': { $ref: '#/components/responses/Accepted' }, '422': { description: Field errors } }
+  /vms/{agent_id}/{uuid}:
+    get: { summary: "One VM with XML, devices and the disks a delete could remove (viewer). Also `settings` (parsed from the XML: memory, vcpus, cpu, firmware, boot, tpm, watchdog, vsock, memballoon, iothreads, cputune, numatune, clock, features, events), `inactive_xml` and `pending_changes` [{key, label, live, saved}] (what a restart will change), `placement` {mode: pinned | cluster, reasons: [cpu_pinning, numa_binding, host_devices], held: {vcpu_cpus, other_cpus (CPU lists), hugepages [{size_kib, bytes}], devices [PCI addresses]}} (a pinned VM only runs on its host; held is what it holds there exclusively), and `snapshots` [{name, parent, description, state, created_at, current, kind, memory}]. The VM lists and this answer carry `autostart` and `persistent` (null: the agent did not say), max_memory_bytes, current_memory_bytes, online_vcpus, max_vcpus (null: unknown) and snapshot_count", responses: { '200': { description: OK } } }
+    delete:
+      summary: "Delete a VM (power_user). `remove_storage` true removes the disks only this VM uses; or list `remove_paths`. The VM's snapshots are deleted with it; `remove_snapshot_files` (boolean, true by default when the VM has snapshots) also deletes the files they left."
+      requestBody: { content: { application/json: { schema: { type: object, properties: { remove_storage: { type: boolean }, remove_paths: { type: array, items: { type: string } } } } } } }
+      responses: { '202': { $ref: '#/components/responses/Accepted' } }
+  /vms/{agent_id}/{uuid}/clone:
+    post:
+      summary: "Clone a VM (power_user): a full copy on the same host, with a new UUID and new MAC addresses, left shut off. `name` is the copy's name; `pool` (optional) is a file pool of the host for the new disk images (default: next to each original). The answer has the `command` and the `uuid` the clone will have; the command's result data has `vm_uuid`, `name`, `volumes` (comma separated) and `notes` (one per line: what was changed or left out). 409 invalid_state when the VM is not shut off, the host is offline or the name is taken on that host; 422 for a bad name. The agent refuses (result error invalid_params) a VM with a shareable, block or network disk or a host device (passthrough), and a qcow2 with a backing or data file; CD-ROM images are shared, virtiofs shares are left out, the TPM state is not copied. Agents older than svmm-proto v0.7.0 answer unsupported."
+      requestBody: { content: { application/json: { schema: { type: object, required: [name], properties: { name: { type: string }, pool: { type: string } } } } } }
+      responses: { '202': { description: "Accepted: {command, uuid}" }, '409': { description: Not shut off, host offline or name taken }, '422': { description: Bad name } }
+  /vms/{agent_id}/{uuid}/settings:
+    patch:
+      summary: "Change settings of the VM's saved definition (power_user). Send any of `name`, `memory_mib`, `vcpus`, `firmware` (bios or uefi), `secure_boot` (boolean), `boot_order` (a list of hd, cdrom, network, fd), `device_boot_order` (single devices, first to last, as `disk:vda`, `cdrom:sda` or `interface:<mac>`, the ids the settings of the VM list under `boot.devices`; it replaces any other order, also the one a VM has on its devices, and cannot be sent with `boot_order`, 422; the agent answers not_found for a device the VM does not have; what is not listed follows the listed devices, so the VM still boots when one of them is gone; agents older than svmm-proto v0.12.0 ignore it) and `tuning` (an object as the `tuning` of a new VM: sockets, cores, threads, vcpu_pins, emulator_cpus, iothreads, iothread_pins, numa_cells, hugepage_kib, locked_memory, no_balloon, cpu_cache_passthrough, vhostmd; it replaces all of the VM's tuning, `{}` removes it, and it is checked against the vCPUs and memory the VM will have, 422 with `tuning_*` fields, and against what the other VMs of the host hold, 409 invalid_state when it would take another VM's pinned CPUs or more huge pages than the host reserves for all of them); only what is sent changes. A running VM keeps what it runs until its next start (the VM page lists the changes pending); a new `name` or a `firmware` needs a shut-off VM (409 invalid_state, also for an offline host, a transient VM or a name taken on the host). The agent refuses, with nothing changed, a vCPU count the CPU topology or CPU pinning does not allow, memory its NUMA cells or huge pages do not allow, secure boot without UEFI, and a boot order that is set on the devices (result error invalid_state or invalid_params). The command's result data has `vm_uuid`, `name`, `changed` (comma separated) and `notes` (one per line). Agents older than svmm-proto v0.9.0 answer unsupported, and older than v0.10.0 ignore `tuning`. 422 for a value that is not valid or when nothing is sent."
+      requestBody: { content: { application/json: { schema: { type: object, properties: { name: { type: string }, memory_mib: { type: integer }, vcpus: { type: integer }, firmware: { enum: [bios, uefi] }, secure_boot: { type: boolean }, boot_order: { type: array, items: { enum: [hd, cdrom, network, fd] } }, device_boot_order: { type: array, items: { type: string, example: "disk:vda" } } } } } } }
+      responses: { '202': { $ref: '#/components/responses/Accepted' }, '409': { description: "Offline, transient, not shut off for a rename or firmware, or name taken" }, '422': { description: Bad value or nothing to change } }
+  /vms/{agent_id}/{uuid}/xml:
+    put:
+      summary: Replace the saved definition (power_user). Name and UUID must stay; VNC must not listen on the network.
+      requestBody: { content: { application/json: { schema: { type: object, required: [xml], properties: { xml: { type: string } } } } } }
+      responses: { '202': { $ref: '#/components/responses/Accepted' }, '422': { description: Refused } }
+  /vms/{agent_id}/{uuid}/actions/{action}:
+    post:
+      summary: "Power action (power_user): start, stop, force_stop, reboot, pause, resume. 409 when the state does not allow it."
+      responses: { '202': { $ref: '#/components/responses/Accepted' }, '409': { description: Invalid state } }
+  /vms/{agent_id}/{uuid}/cdroms/{target}:
+    put:
+      summary: "Insert an image in a CD-ROM drive, or eject with an empty or null path (power_user). The path must be a volume of an active storage pool of the host (see POST disks)"
+      requestBody: { content: { application/json: { schema: { type: object, properties: { path: { type: string, nullable: true } } } } } }
+      responses: { '202': { $ref: '#/components/responses/Accepted' } }
+  /vms/{agent_id}/{uuid}/interfaces:
+    get: { summary: The network interfaces of the VM (viewer), responses: { '200': { description: OK } } }
+    post:
+      summary: Add an interface to the running VM and its saved definition (power_user). Without a mac one is generated.
+      requestBody: { content: { application/json: { schema: { type: object, required: [type], properties: { type: { enum: [network, bridge, user] }, source: { type: string }, model: { type: string, description: default virtio }, mac: { type: string } } } } } }
+      responses: { '202': { $ref: '#/components/responses/Accepted' }, '422': { description: Invalid } }
+  /vms/{agent_id}/{uuid}/interfaces/{mac}:
+    patch:
+      summary: Edit an interface of the saved definition (power_user); it applies at the next start. new_mac needs a shut-off VM.
+      requestBody: { content: { application/json: { schema: { type: object, properties: { type: { enum: [network, bridge, user] }, source: { type: string }, model: { type: string }, new_mac: { type: string } } } } } }
+      responses: { '202': { $ref: '#/components/responses/Accepted' }, '404': { description: Unknown interface } }
+    delete: { summary: Remove an interface (power_user), responses: { '202': { $ref: '#/components/responses/Accepted' } } }
+  /vms/{agent_id}/{uuid}/interfaces/{mac}/link:
+    put:
+      summary: Plug (up true) or unplug (up false) the cable, live and in the saved definition (power_user)
+      requestBody: { content: { application/json: { schema: { type: object, required: [up], properties: { up: { type: boolean } } } } } }
+      responses: { '202': { $ref: '#/components/responses/Accepted' } }
+  /vms/{agent_id}/{uuid}/disks:
+    get: { summary: The disks of the VM (viewer), responses: { '200': { description: OK } } }
+    post:
+      summary: "Add a disk (power_user; admin when it is by path). Either path alone, or pool and volume (an existing volume, or a new one when size_bytes is given, with format). Optional target, bus, cache, discard, io, readonly, shareable. A path must be a volume of an active storage pool of the host, and so must every backing file of its image: the agent refuses any other file (422 invalid_params, the answer lists the active pools); copy the file into a pool and refresh it first. On shared storage (NFS, iSCSI) a writable disk is refused (409 invalid_state) while another VM, on any host, uses the volume, and a disk next to a VM that writes to it is refused too; read-only and shareable disks may share."
+      responses: { '202': { $ref: '#/components/responses/Accepted' }, '409': { description: "The volume is in use by another VM on shared storage" }, '422': { description: Invalid } }
+  /vms/{agent_id}/{uuid}/disks/{target}:
+    patch: { summary: "Edit a disk of the saved definition: cache, discard, io, readonly, shareable (power_user)", responses: { '202': { $ref: '#/components/responses/Accepted' } } }
+    delete: { summary: "Detach a disk; delete_image true also removes its image, shut-off VM only (power_user)", responses: { '202': { $ref: '#/components/responses/Accepted' } } }
+  /vms/{agent_id}/{uuid}/snapshots:
+    get: { summary: The snapshots the agent last listed (viewer), responses: { '200': { description: "snapshots: [{name, parent, description, state, created_at, current, kind, memory}]" } } }
+    post:
+      summary: "Take a snapshot (power_user, audited vm.snapshot_create). name (optional, letters, digits, . _ - and spaces, at most 64), description, kind internal (default) or external, memory (a running VM only), quiesce. Refused early with 409 invalid_state when the host cannot (the capability reason is the message), when memory is asked of a VM that is not running, for an internal snapshot of a running VM without memory (libvirt refuses it), or for an internal snapshot of a VM with a disk that is not qcow2; 422 for a bad value."
+      requestBody: { content: { application/json: { schema: { type: object, properties: { name: { type: string }, description: { type: string }, kind: { enum: [internal, external] }, memory: { type: boolean }, quiesce: { type: boolean } } } } } }
+      responses: { '202': { $ref: '#/components/responses/Accepted' }, '409': { description: Not possible now }, '422': { description: Invalid } }
+  /vms/{agent_id}/{uuid}/snapshots/{name}/revert:
+    post:
+      summary: "Revert to an internal snapshot (power_user, audited vm.snapshot_revert). start runs the VM afterwards, force accepts a risky revert. Unsaved state of the VM is lost. 422 when the VM has no such snapshot, 409 for an external one (revert it with virsh)."
+      requestBody: { content: { application/json: { schema: { type: object, properties: { start: { type: boolean }, force: { type: boolean } } } } } }
+      responses: { '202': { $ref: '#/components/responses/Accepted' }, '409': { description: Not possible }, '422': { description: Unknown snapshot } }
+  /vms/{agent_id}/{uuid}/snapshots/{name}:
+    delete:
+      summary: "Delete an internal snapshot (power_user, audited vm.snapshot_delete): with_children also deletes its children, children_only keeps it and deletes the children, metadata_only forgets it in libvirt and keeps the data."
+      requestBody: { content: { application/json: { schema: { type: object, properties: { with_children: { type: boolean }, children_only: { type: boolean }, metadata_only: { type: boolean } } } } } }
+      responses: { '202': { $ref: '#/components/responses/Accepted' }, '409': { description: Not possible }, '422': { description: Unknown snapshot } }
+  /vms/{agent_id}/{uuid}/autostart:
+    put:
+      summary: "Set whether the VM starts with its host (power_user, audited vm.autostart). 409 for a transient VM."
+      requestBody: { content: { application/json: { schema: { type: object, required: [autostart], properties: { autostart: { type: boolean } } } } } }
+      responses: { '202': { $ref: '#/components/responses/Accepted' }, '409': { description: Transient VM }, '422': { description: autostart missing } }
+  /vms/{agent_id}/{uuid}/undefine:
+    post:
+      summary: "Remove the definition of the VM from libvirt only (power_user, audited vm.undefine): its disks and files stay on the host and SVMM forgets the VM, so it is gone from the UI. To delete a VM with its disks use DELETE /vms/{agent_id}/{uuid}. require_shutoff (default true) refuses a VM that is not off, remove_nvram removes its NVRAM, remove_snapshot_metadata its snapshot metadata."
+      requestBody: { content: { application/json: { schema: { type: object, properties: { require_shutoff: { type: boolean, description: "default true" }, remove_nvram: { type: boolean }, remove_snapshot_metadata: { type: boolean } } } } } }
+      responses: { '202': { $ref: '#/components/responses/Accepted' }, '409': { description: The VM is not shut off } }
+  /vms/{agent_id}/{uuid}/filesystems:
+
+    get: { summary: The shared directories (virtiofs) of the VM (viewer), responses: { '200': { description: OK } } }
+    post: { summary: "Share a host directory: source_dir, target (mount tag), readonly; shut-off VM only (admin: any directory of the host can be named, as raw XML can)", responses: { '202': { $ref: '#/components/responses/Accepted' } } }
+  /vms/{agent_id}/{uuid}/filesystems/{target}:
+    delete: { summary: Stop sharing the directory with that mount tag (power_user), responses: { '202': { $ref: '#/components/responses/Accepted' } } }
+  /commands: { get: { summary: "Recent commands in the caller's clusters (power_user). Each has status, result {status, error_code, message, data} and, while pending, progress {step, message, percent (null: unknown), bytes_done, bytes_total, step_index, step_count, at}. error_code: not_found, invalid_params, invalid_state, already_exists, in_use, busy, no_space, permission_denied, unsupported, timeout, cancelled, hypervisor_error, internal", responses: { '200': { description: OK } } } }
+  /commands/{id}: { get: { summary: One command and its result (power_user). See /commands for error_code and progress, responses: { '200': { description: OK } } } }
+  /tokens:
+    get: { summary: "Your tokens; all=true for everybody's (admin). Secrets are never listed.", responses: { '200': { description: OK } } }
+    post:
+      summary: Create a token for yourself; the secret is in this answer only (viewer and up)
+      requestBody: { content: { application/json: { schema: { type: object, required: [name], properties: { name: { type: string }, role: { enum: [viewer, operator, admin] }, expires_in_days: { type: integer, nullable: true } } } } } }
+      responses: { '201': { description: Created } }
+  /tokens/{id}: { delete: { summary: "Revoke your token (admin: any)", responses: { '204': { description: Revoked } } } }
+  /users:
+    get: { summary: Users (admin), responses: { '200': { description: OK } } }
+    post:
+      summary: Create a user (admin)
+      requestBody: { content: { application/json: { schema: { type: object, required: [username, password], properties: { username: { type: string }, password: { type: string }, roles: { type: array, items: { type: string } }, clusters: { type: array, items: { type: string } } } } } } }
+      responses: { '201': { description: Created }, '409': { description: Exists } }
+  /users/{username}:
+    get: { summary: One user (admin), responses: { '200': { description: OK } } }
+    patch: { summary: Change roles, clusters (which clusters an viewer or power user sees) or password (admin), responses: { '200': { description: OK } } }
+    delete: { summary: Delete a user and revoke their tokens (admin; not yourself), responses: { '204': { description: Deleted } } }
+  /server: { get: { summary: "State of the server: nodes and roles, agents, health, uptime, version, inventory counts and topology totals (admin)", responses: { '200': { description: "server, counts, topology" }, '403': { description: Not admin } } } }
+  /audit:
+    get:
+      summary: Audit trail, newest first (admin)
+      parameters:
+        - { name: actor, in: query, schema: { type: string } }
+        - { name: action, in: query, description: prefix such as vm., schema: { type: string } }
+        - { name: outcome, in: query, schema: { enum: [ok, error, denied] } }
+        - { name: limit, in: query, schema: { type: integer } }
+      responses: { '200': { description: OK } }
   /workloads:
     get:
       summary: The workloads the caller can see, by id
@@ -136,122 +568,3 @@ paths:
           description: "`generation_mismatch`"
           content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "503": {$ref: "#/components/responses/Unconfirmed"}
-components:
-  securitySchemes:
-    token: {type: http, scheme: bearer}
-  responses:
-    Workload:
-      description: The workload
-      headers:
-        ETag:
-          description: The generation in quotes, such as `"3"`.
-          schema: {type: string}
-      content:
-        application/json:
-          schema:
-            type: object
-            required: [workload]
-            properties:
-              workload: {$ref: "#/components/schemas/Workload"}
-    Error:
-      description: Refused
-      content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
-    Unconfirmed:
-      description: "`unconfirmed`: it is not known whether the change was stored. Read the workload again."
-      content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
-  schemas:
-    Error:
-      type: object
-      required: [error]
-      properties:
-        error:
-          type: object
-          required: [code, message]
-          properties:
-            code: {type: string}
-            message: {type: string}
-            fields:
-              type: object
-              additionalProperties: {type: string}
-    Workload:
-      type: object
-      required: [id, spec, managed_by, cluster_id, generation, status]
-      properties:
-        id: {type: string, format: uuid}
-        spec:
-          description: Exactly what the last PUT sent.
-          allOf: [{$ref: "#/components/schemas/WorkloadSpec"}]
-        managed_by: {type: string}
-        cluster_id:
-          type: string
-          nullable: true
-          description: |
-            The cluster the workload is in. A pinned one is in the cluster its host has now. Null is
-            no cluster: only administrators see it.
-        generation: {type: integer, minimum: 1, description: Raised by every PUT and never used twice for an id.}
-        status: {$ref: "#/components/schemas/WorkloadStatus"}
-    WorkloadStatus:
-      type: object
-      description: The same for every workload until there is a reconciler.
-      properties:
-        phase: {type: string, enum: [pending]}
-        host_uuid: {type: string, nullable: true}
-        agent_id: {type: string, nullable: true}
-        reasons: {type: array, items: {type: object}}
-        observed_generation: {type: integer, example: 0}
-    WorkloadSpec:
-      type: object
-      description: |
-        The fields of `vm` in POST /vms, with the same rules, and those of a workload. Unknown
-        fields and values of the wrong type are refused, except whole numbers sent as text. At most
-        64 KiB of JSON. `cloud_init` is not supported yet and is refused.
-      required: [name, memory_mib, vcpus]
-      additionalProperties: false
-      properties:
-        name: {type: string}
-        memory_mib: {type: integer, minimum: 64}
-        vcpus: {type: integer, minimum: 1, maximum: 1024}
-        os_variant: {type: string}
-        firmware: {type: string, enum: [bios, uefi], default: bios}
-        disk_kind: {type: string, enum: [new_qcow2, new_raw, existing, none], default: new_qcow2}
-        disk_size_gib: {type: integer, default: 10}
-        pool: {type: string}
-        disk_path: {type: string, description: For disk_kind existing.}
-        source_kind: {type: string, enum: [none, iso, pxe], default: none}
-        source_path: {type: string, description: For source_kind iso.}
-        network: {type: string}
-        vnc: {type: boolean, default: true}
-        serial: {type: boolean, default: true}
-        tuning: {type: object}
-        uuid: {type: string, format: uuid, description: The id of the workload when given.}
-        host_devices: {type: array, maxItems: 8, items: {type: string}}
-        device_requests:
-          type: array
-          maxItems: 8
-          items:
-            type: object
-            required: [vendor_id]
-            properties:
-              vendor_id: {type: string}
-              product_id: {type: string}
-              count: {type: integer, minimum: 1, maximum: 8, default: 1}
-        placement:
-          type: object
-          description: |
-            Exactly one of `pinned` and `cluster`. On a create an administrator may leave
-            `placement` out, and a user with one cluster gets that one; a replace without it keeps
-            the cluster the workload is in. `host_selector` is not supported yet.
-          additionalProperties: false
-          minProperties: 1
-          maxProperties: 1
-          properties:
-            pinned: {type: string, description: UUID of a host the caller sees.}
-            cluster: {type: string, description: Id of a cluster the caller sees.}
-        lifecycle:
-          type: string
-          enum: [create, libvirt-autostart, cluster]
-          description: libvirt-autostart needs a pinned placement.
-        failover: {type: string, enum: [none, on_goodbye, on_loss]}
-        restart_grace: {type: integer, minimum: 0, description: Seconds.}
-        power: {type: string, enum: [running, stopped]}
-        orphan: {type: string, enum: [enforce, strict]}
