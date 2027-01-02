@@ -97,7 +97,7 @@ defmodule Svmm.Storage do
     own = pools[agent_id] || []
 
     with %{} = pool <- find_pool(own, pool_name),
-         [{:shared, _, _}] = images <- volume_images(agent_id, own, pool, volume) do
+         [{:shared, _, _} | _] = images <- volume_images(agent_id, own, pool, volume) do
       Enum.reject(users_of(images, used_images(vms, pools)), &(&1.agent_id == agent_id))
     else
       _ -> []

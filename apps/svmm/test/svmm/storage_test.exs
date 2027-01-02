@@ -66,6 +66,21 @@ defmodule Svmm.StorageTest do
       assert users("/srv/sub/d.qcow2", [outer, %{inner | active: true}], "/b/d.qcow2") == []
     end
 
+    test "a volume of a directory pool there counts for every image it may be" do
+      pools = [
+        pool("outer", path: "/srv", active: true),
+        pool("inner", path: "/srv/sub", source: "nas:/export/sub/old", active: false),
+        pool("dir", path: "/srv/sub", source: "", type: "dir")
+      ]
+
+      conns = [conn("a", pools), conn("b", [pool("deep", source: "nas:/export/sub", path: "/b")])]
+
+      for path <- ["/b/d.qcow2", "/b/old/d.qcow2"] do
+        users = Storage.other_users("a", "dir", "d.qcow2", conns, [vm("b", "theirs", path)])
+        assert [%{vm_name: "theirs"}] = users
+      end
+    end
+
     test "a local file system inside a shared one is local" do
       outer = pool("outer", path: "/srv", active: true)
       inner = pool("inner", path: "/srv/sub", source: "/dev/sdb1", type: "fs", active: true)
