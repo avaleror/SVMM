@@ -152,7 +152,7 @@ defmodule Svmm.Auth.EKVBackend do
         unless verify(password, hash) do
           Logger.warning(
             "SVMM_ADMIN_PASSWORD is ignored: the admin user exists with another password. " <>
-              "To get a new one: sudo svmm rpc 'Svmm.Auth.EKVBackend.reset_admin_password()'"
+              "To get a new one: sudo svmm-reset-password"
           )
         end
     end
@@ -175,9 +175,7 @@ defmodule Svmm.Auth.EKVBackend do
 
   @doc """
   Gives `admin` a new random password and the admin role, and prints the password. Creates the
-  user when it is missing. Its API tokens stay. Run it on the primary:
-
-      sudo svmm rpc 'Svmm.Auth.EKVBackend.reset_admin_password()'
+  user when it is missing. Its API tokens stay. `svmm-reset-password` runs it on the primary.
 
   Raises, without printing a password, when it cannot be stored.
   """

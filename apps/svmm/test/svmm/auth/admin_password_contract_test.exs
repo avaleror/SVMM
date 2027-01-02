@@ -46,7 +46,7 @@ defmodule Svmm.Auth.AdminPasswordContractTest do
     assert {:error, :invalid_credentials} = login("first-pass")
 
     assert log =~ "SVMM_ADMIN_PASSWORD"
-    assert log =~ "reset_admin_password"
+    assert log =~ "sudo svmm-reset-password"
     refute log =~ "first-pass"
   end
 
@@ -123,5 +123,42 @@ defmodule Svmm.Auth.AdminPasswordContractTest do
     :ok = EKVBackend.put_user("other-admin", "other-pass", ["viewer"])
     start("first-pass")
     assert {:ok, _} = login("first-pass")
+  end
+
+  describe "svmm-reset-password" do
+    @script Path.expand("../../../../../scripts/svmm-reset-password", __DIR__)
+
+    setup do
+      dir = Path.join(System.tmp_dir!(), "reset-#{System.unique_integer([:positive])}")
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf!(dir) end)
+      {:ok, dir: dir}
+    end
+
+    # The script with a pretended `id` and `svmm`, which prints what it is called with.
+    defp script(dir, uid, args \\ []) do
+      for {name, line} <- [{"id", "echo #{uid}"}, {"svmm", ~s(printf '%s\n' "$@")}] do
+        File.write!(Path.join(dir, name), "#!/bin/sh\n#{line}\n")
+        File.chmod!(Path.join(dir, name), 0o755)
+      end
+
+      env = [{"PATH", dir <> ":" <> System.get_env("PATH")}]
+      System.cmd(@script, args, env: env, stderr_to_stdout: true)
+    end
+
+    test "runs the command in the server", %{dir: dir} do
+      assert {"rpc\n" <> code, 0} = script(dir, 0)
+      start("first-pass")
+      assert capture_io(fn -> Code.eval_string(code) end) =~ "New password of the admin user: "
+      assert {:error, :invalid_credentials} = login("first-pass")
+    end
+
+    test "needs root, and takes no arguments", %{dir: dir} do
+      assert {"svmm-reset-password: run it as root" <> _, 1} = script(dir, 1000)
+      assert {help, 0} = script(dir, 0, ["--help"])
+      assert help =~ "sudo svmm-reset-password"
+      refute help =~ "rpc"
+      assert {_, 2} = script(dir, 0, ["bob"])
+    end
   end
 end
