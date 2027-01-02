@@ -5,6 +5,8 @@ defmodule SvmmWeb.API.UserController do
   alias Svmm.Inventory
 
   @roles ["viewer", "power_user", "admin"]
+  # The same as the pages (`UserLive.Index`, `AccountLive.Password`).
+  @min_password 8
 
   def index(conn, _params) do
     with :ok <- authorize(conn, :admin),
@@ -27,6 +29,7 @@ defmodule SvmmWeb.API.UserController do
 
     with :ok <- authorize(conn, :admin),
          :ok <- validate(roles, clusters),
+         :ok <- check_password(password),
          nil <- Svmm.Auth.get_user(username) || nil,
          :ok <-
            EKVBackend.put_user(username, password, roles, clusters: Enum.uniq(clusters))
@@ -52,6 +55,7 @@ defmodule SvmmWeb.API.UserController do
 
     with :ok <- authorize(conn, :admin),
          :ok <- validate(params["roles"] || ["viewer"], params["clusters"] || []),
+         :ok <- check_password(params["password"]),
          {:ok, user} <-
            Svmm.Auth.update_user(username, %{
              roles: params["roles"],
@@ -96,6 +100,15 @@ defmodule SvmmWeb.API.UserController do
         :ok
     end
   end
+
+  # `nil` leaves the password as it is; an empty one is refused by the backend.
+  defp check_password(pw) when is_binary(pw) and pw != "" do
+    if String.length(pw) < @min_password,
+      do: {:error, {:invalid, %{password: "needs at least #{@min_password} characters"}}},
+      else: :ok
+  end
+
+  defp check_password(_), do: :ok
 
   defp invalid(:ok), do: :ok
   defp invalid({:error, _}), do: {:error, {:invalid, %{password: "and username can't be blank"}}}

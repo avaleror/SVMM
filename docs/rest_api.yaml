@@ -431,12 +431,12 @@ paths:
   /users:
     get: { summary: Users (admin), responses: { '200': { description: OK } } }
     post:
-      summary: Create a user (admin)
+      summary: Create a user (admin). 422 for a password with fewer than 8 characters.
       requestBody: { content: { application/json: { schema: { type: object, required: [username, password], properties: { username: { type: string }, password: { type: string }, roles: { type: array, items: { type: string } }, clusters: { type: array, items: { type: string } } } } } } }
       responses: { '201': { description: Created }, '409': { description: Exists } }
   /users/{username}:
     get: { summary: One user (admin), responses: { '200': { description: OK } } }
-    patch: { summary: Change roles, clusters (which clusters an viewer or power user sees) or password (admin), responses: { '200': { description: OK } } }
+    patch: { summary: "Change roles, clusters (which clusters a viewer or power user sees) or password (admin). 422 for a password with fewer than 8 characters.", responses: { '200': { description: OK } } }
     delete: { summary: Delete a user and revoke their tokens (admin; not yourself), responses: { '204': { description: Deleted } } }
   /server: { get: { summary: "State of the server: nodes and roles, agents, health, uptime, version, inventory counts and topology totals (admin)", responses: { '200': { description: "server, counts, topology" }, '403': { description: Not admin } } } }
   /audit:

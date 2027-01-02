@@ -1554,6 +1554,25 @@ defmodule SvmmWeb.APITest do
       assert call(conn, :get, "/api/v1/users/#{name}", admin).status == 404
     end
 
+    test "users: a password needs at least 8 characters, as in the pages", %{conn: conn, users: u} do
+      admin = token(u, "admin")
+      name = "short#{System.unique_integer([:positive])}"
+      on_exit(fn -> Svmm.Auth.delete_user(name) end)
+      body = %{"username" => name, "password" => "1234567"}
+
+      resp = call(conn, :post, "/api/v1/users", admin, body)
+      assert inspect(json_response(resp, 422)["error"]) =~ "needs at least 8 characters"
+      refute Svmm.Auth.get_user(name)
+
+      body = %{body | "password" => "12345678"}
+      assert call(conn, :post, "/api/v1/users", admin, body).status == 201
+
+      path = "/api/v1/users/#{name}"
+      assert call(conn, :patch, path, admin, %{"password" => "7654321"}).status == 422
+      assert {:ok, _} = Svmm.Auth.authenticate(%{"username" => name, "password" => "12345678"})
+      assert call(conn, :patch, path, admin, %{"roles" => ["viewer"]}).status == 200
+    end
+
     test "tokens: created once, listed without the secret, capped by your role", %{
       conn: conn,
       users: u
