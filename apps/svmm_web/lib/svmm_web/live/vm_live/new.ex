@@ -510,6 +510,7 @@ defmodule SvmmWeb.VmLive.New do
   defp schedule_error(reason) when reason in [:not_connected, :no_transport],
     do: "The agent of that host is not connected."
 
+  defp schedule_error({:conflict, text}), do: text
   defp schedule_error(:invalid_params), do: "The request was refused as invalid."
   defp schedule_error(reason), do: "The VM was not created (#{inspect(reason)})."
 

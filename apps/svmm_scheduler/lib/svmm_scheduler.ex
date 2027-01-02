@@ -161,7 +161,7 @@ defmodule SvmmScheduler do
       opts = opts |> Keyword.put(:reserved, reserved) |> Keyword.put(:pending_claims, pending)
 
       with {:ok, %{agent_id: agent_id, host_uuid: host_uuid} = placed} <-
-             Placement.choose_host(memory, Inventory.list_hosts(), vms, opts),
+             choose_host(action, memory, vms, opts),
            params = with_devices(params, placed),
            {:ok, id} <- Agents.command(agent_id, action, params) do
         {:ok, %{id: id, agent_id: agent_id, host_uuid: host_uuid, claim: placed.claim}}
@@ -169,6 +169,24 @@ defmodule SvmmScheduler do
     end)
     |> drop_claim()
   end
+
+  # Only agents that carry out the action (`Svmm.AgentCompat`). Without one, the error is what is
+  # wrong with all the hosts, or that the agent of the one that would do is too old.
+  defp choose_host(action, memory, vms, opts) do
+    hosts = Inventory.list_hosts()
+
+    able =
+      for h <- hosts,
+          do: %{h | connections: Enum.filter(h.connections, &(compat(&1, action) == :ok))}
+
+    with {:error, _} = error <- Placement.choose_host(memory, able, vms, opts),
+         {:ok, %{agent_id: agent_id}} <- Placement.choose_host(memory, hosts, vms, opts),
+         :ok <- check_agent(action, agent_id),
+         do: error
+  end
+
+  defp compat(connection, action),
+    do: Svmm.AgentCompat.check(connection.agent_id, connection, action)
 
   defp device_wishes({:spec, spec}),
     do: {Map.get(spec, :host_devices, []), Map.get(spec, :device_requests, [])}
@@ -211,6 +229,7 @@ defmodule SvmmScheduler do
 
     with {:ok, agent_id} <-
            Placement.target(:open_console, params, opts[:agent_id], Inventory.list_vms()),
+         :ok <- check_agent(:open_console, agent_id),
          {:ok, session} <-
            Console.create(%{
              agent_id: agent_id,

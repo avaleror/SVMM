@@ -121,7 +121,7 @@ defmodule SvmmSchedulerTest do
       {:ok, agent: agent, uuid: uuid, host: host}
     end
 
-    defp register(agent, host) do
+    defp register(agent, host, proto \\ "0.14.0") do
       Ingress.handle(%Event{
         kind: :registration,
         agent_id: agent,
@@ -130,7 +130,7 @@ defmodule SvmmSchedulerTest do
           connection_type: :system,
           user: "",
           agent_version: "0.2.0",
-          proto_version: "0.14.0",
+          proto_version: proto,
           host: %{uuid: host, hostname: "kvm", os: %{}, cpu_model: "x", cpu_count: 1}
         }
       })
@@ -375,6 +375,50 @@ defmodule SvmmSchedulerTest do
 
       assert {:error, :no_transport} = SvmmScheduler.open_console(ctx.uuid, owner: "alice")
       assert Svmm.Console.count() == before
+    end
+
+    test "an agent that is too old gets no new VM and no console", ctx do
+      register(ctx.agent, ctx.host, "")
+      before = Svmm.Console.count()
+
+      for result <- [
+            SvmmScheduler.create_vm({:xml, "<domain/>"}, host_uuid: ctx.host),
+            SvmmScheduler.create_vm({:xml, "<domain/>"},
+              host_uuid: ctx.host,
+              agent_id: ctx.agent
+            ),
+            SvmmScheduler.open_console(ctx.uuid, owner: "alice")
+          ] do
+        assert {:error, {:conflict, message}} = result
+        assert message =~ "too old"
+      end
+
+      assert Svmm.Console.count() == before
+      refute_received {:sent, _, _}
+    end
+
+    test "a new VM goes past the hosts whose agent is too old", ctx do
+      {:ok, cluster} = Svmm.Topology.create_cluster("compat-#{ctx.host}")
+      old = ctx.agent <> "-old"
+      register(ctx.agent, ctx.host)
+      register(old, ctx.host <> "-old", "0.13.0")
+      for h <- [ctx.host, ctx.host <> "-old"], do: :ok = Svmm.Topology.assign_host(h, cluster.id)
+
+      create = fn -> SvmmScheduler.create_vm({:xml, "<domain/>"}, cluster_id: cluster.id) end
+      # Without the version, the old one would win: same memory, and the higher uuid.
+      assert {:ok, %{agent_id: agent}} = create.()
+      assert agent == ctx.agent
+
+      register(ctx.agent, ctx.host, "0.13.0")
+      assert {:error, {:conflict, message}} = create.()
+      assert message =~ "svmm-proto 0.13.0"
+
+      # Another reason is not hidden: these hosts have no memory at all.
+      {:ok, spec} =
+        Svmm.Agents.VmSpec.normalize(%{name: "big", memory_bytes: 1_073_741_824, vcpus: 1})
+
+      assert {:error, :insufficient_memory} =
+               SvmmScheduler.create_vm({:spec, spec}, cluster_id: cluster.id)
     end
 
     test "nothing is sent when placement refuses", ctx do

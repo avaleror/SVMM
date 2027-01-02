@@ -52,6 +52,7 @@ defmodule SvmmWeb.VmConsoleWindowTest do
       received_at: now,
       payload: %{
         connection_type: type,
+        proto_version: "0.14.0",
         host: %{uuid: ctx.host, hostname: "h", os: %{}, cpu_model: "x", cpu_count: 1}
       }
     })

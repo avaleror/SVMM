@@ -58,6 +58,9 @@ defmodule SvmmWeb.VmLive.Console do
           {:error, :too_many_sessions} ->
             assign(socket, error: "Too many consoles are open. Close one first.")
 
+          {:error, {:conflict, message}} ->
+            assign(socket, error: message)
+
           {:error, reason} ->
             assign(socket, error: "The console could not be opened (#{inspect(reason)}).")
 
