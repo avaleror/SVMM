@@ -21,6 +21,14 @@ defmodule Svmm.Fencing.AddressTest do
     end
   end
 
+  test "the audit trail keeps only a valid address" do
+    assert Address.for_audit(" https://bmc:8443 ") == "https://bmc:8443"
+
+    for typed <- ["https://root:s3cret@bmc", "root:s3cret@bmc", "root:s3cret", "", nil, %{}] do
+      assert Address.for_audit(typed) == "(not valid)"
+    end
+  end
+
   test "anything else is refused" do
     for text <- [
           "",

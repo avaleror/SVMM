@@ -38,12 +38,16 @@ defmodule Svmm.Application do
     case StaleStartup.start(start_tree, config) do
       {:ok, pid} ->
         # Credentials and the Default cluster live in EKV; only the primary writes them.
-        if role == :primary do
-          EKVBackend.bootstrap()
-          Svmm.Topology.migrate_default_cluster()
-        end
+        case migrate(role) do
+          :ok ->
+            {:ok, pid}
 
-        {:ok, pid}
+          {:error, refusal} ->
+            message = Svmm.Topology.Migrations.message(refusal)
+            Logger.error(message)
+            Supervisor.stop(pid)
+            {:error, {:data_too_new, message}}
+        end
 
       {:error, {:stale_db_refused, message}} ->
         # Logged first: the message is multi-line and meant for the operator,
@@ -55,6 +59,17 @@ defmodule Svmm.Application do
         {:error, reason}
     end
   end
+
+  # The primary refuses data newer than this code, then migrates older data; a replica only
+  # refuses (it stores what the primary writes, and must not be promoted onto newer data).
+  defp migrate(:primary) do
+    with :ok <- Svmm.Topology.Migrations.check() do
+      EKVBackend.bootstrap()
+      Svmm.Topology.Migrations.run()
+    end
+  end
+
+  defp migrate(_role), do: Svmm.Topology.Migrations.check()
 
   defp check_settings!(config) do
     with true <- Application.get_env(:svmm, :strict_config, false),

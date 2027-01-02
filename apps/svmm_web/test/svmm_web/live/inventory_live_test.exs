@@ -23,6 +23,7 @@ defmodule SvmmWeb.InventoryLiveTest do
         connection_type: Keyword.get(opts, :type, :system),
         user: Keyword.get(opts, :user, ""),
         agent_version: "0.2.0",
+        proto_version: "0.14.0",
         host: %{
           uuid: host,
           hostname: Keyword.get(opts, :hostname, "kvm-" <> host),

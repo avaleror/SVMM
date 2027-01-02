@@ -130,6 +130,7 @@ defmodule SvmmSchedulerTest do
           connection_type: :system,
           user: "",
           agent_version: "0.2.0",
+          proto_version: "0.14.0",
           host: %{uuid: host, hostname: "kvm", os: %{}, cpu_model: "x", cpu_count: 1}
         }
       })
@@ -219,6 +220,7 @@ defmodule SvmmSchedulerTest do
           connection_type: :system,
           user: "",
           agent_version: "0.6.0",
+          proto_version: "0.14.0",
           host: %{uuid: host, hostname: "gpu", os: %{}, cpu_model: "x", cpu_count: 8}
         }
       })

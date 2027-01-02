@@ -51,6 +51,7 @@ defmodule SvmmWeb.ClusterVhostmdTest do
         connection_type: :system,
         user: "",
         agent_version: "0.2.0",
+        proto_version: "0.14.0",
         host: %{
           uuid: uuid,
           hostname: uuid,

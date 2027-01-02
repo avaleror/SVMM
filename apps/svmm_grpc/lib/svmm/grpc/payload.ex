@@ -33,6 +33,8 @@ defmodule Svmm.Grpc.Payload do
       connection_type: connection_type(reg.connection_type, libvirt),
       user: reg.user,
       agent_version: reg.agent_version,
+      proto_version: reg.proto_version,
+      supported_commands: reg.supported_commands,
       libvirt_status: libvirt,
       libvirt_error: reg.libvirt_error,
       host: host

@@ -76,6 +76,7 @@ defmodule SvmmWeb.APITest do
       connection_type: :system,
       user: "",
       agent_version: "0.2.0",
+      proto_version: "0.14.0",
       host: %{uuid: host, hostname: "kvm-#{tag}", os: %{}, cpu_model: "x", cpu_count: 1}
     })
 
@@ -826,6 +827,7 @@ defmodule SvmmWeb.APITest do
         connection_type: :system,
         user: "",
         agent_version: "0.2.0",
+        proto_version: "0.14.0",
         host: %{
           uuid: ctx.vm_a.host,
           hostname: "kvm",
@@ -926,6 +928,7 @@ defmodule SvmmWeb.APITest do
         connection_type: :session,
         user: "ana",
         agent_version: "0.2.0",
+        proto_version: "0.14.0",
         host: %{uuid: "session-host", hostname: "kvm-s", os: %{}, cpu_model: "x", cpu_count: 1}
       })
 
@@ -1059,6 +1062,7 @@ defmodule SvmmWeb.APITest do
         connection_type: :system,
         user: "",
         agent_version: "0.2.0",
+        proto_version: "0.14.0",
         host: %{uuid: host, hostname: "evil", os: %{}, cpu_model: "x", cpu_count: 99}
       })
 
@@ -1230,6 +1234,7 @@ defmodule SvmmWeb.APITest do
         connection_type: :system,
         user: "",
         agent_version: "0.4.0",
+        proto_version: "0.14.0",
         host: %{
           uuid: vm_a.host,
           hostname: "kvm-a",
@@ -1460,6 +1465,7 @@ defmodule SvmmWeb.APITest do
           connection_type: :system,
           user: "",
           agent_version: "0.2.0",
+          proto_version: "0.14.0",
           host: %{
             uuid: vm.host,
             hostname: "kvm",
@@ -1657,6 +1663,10 @@ defmodule SvmmWeb.APITest do
       refute inspect(body) =~ "s3cret"
       refute inspect(json_response(call(conn, :get, base, secret), 200)) =~ "s3cret"
 
+      # The stored password does not go to another controller.
+      other = %{"kind" => "redfish", "address" => "other.example", "username" => "root"}
+      assert call(conn, :put, base, secret, other).status == 422
+
       assert json_response(call(conn, :get, base <> "/power", secret), 200) == %{"power" => "on"}
 
       # This controller goes on saying that the host is on.
@@ -1689,6 +1699,21 @@ defmodule SvmmWeb.APITest do
 
       assert call(conn, :delete, base, secret).status == 204
       assert json_response(call(conn, :get, base, secret), 200) == %{"fencing" => nil}
+    end
+
+    test "an address that is not valid is not kept in the audit trail", ctx do
+      %{conn: conn, users: u, vm_a: vm} = ctx
+      base = "/api/v1/hosts/#{vm.host}/fencing"
+
+      # Refused for the address, and refused for the role.
+      for {role, status} <- [{"admin", 422}, {"viewer", 403}] do
+        settings = %{"kind" => "redfish", "address" => "https://root:s3cret@bmc.example"}
+        assert call(conn, :put, base, token(u, role), settings).status == status
+      end
+
+      entries = Enum.filter(Svmm.Audit.list(action: "fencing.configure"), &(&1.target == vm.host))
+      assert [%{detail: %{"address" => "(not valid)"}} | _] = entries
+      refute inspect(entries) =~ "s3cret"
     end
 
     test "only an admin may use it", %{conn: conn, users: u, vm_a: vm} do
@@ -1896,6 +1921,7 @@ defmodule SvmmWeb.APITest do
         connection_type: :system,
         user: "",
         agent_version: "0.2.0",
+        proto_version: "0.14.0",
         host: %{
           uuid: ctx.vm_a.host,
           hostname: "kvm",

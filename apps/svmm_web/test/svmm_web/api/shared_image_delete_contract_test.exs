@@ -54,6 +54,7 @@ defmodule SvmmWeb.SharedImageDeleteContractTest do
       connection_type: :system,
       user: "",
       agent_version: "0.10.0",
+      proto_version: "0.14.0",
       host: %{uuid: "host-" <> agent, hostname: agent, os: %{}, cpu_model: "x", cpu_count: 1}
     })
 

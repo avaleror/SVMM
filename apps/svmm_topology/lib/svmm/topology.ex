@@ -20,7 +20,7 @@ defmodule Svmm.Topology do
   | --- | --- |
   | `topology/clusters/<cluster_id>` | `%Svmm.Topology.Cluster{}` |
   | `topology/hosts/<host_uuid>` | host: hardware, `cluster_id`, `first_seen` |
-  | `topology/connections/<agent_id>` | connection: `host_uuid` (nil while libvirt has never worked), `checked_as` (the kinds of connection its claim to that host was checked or allowed as; missing in records of older releases), `refused_uuid` (only while a claim is refused), `refused_as` (the kind of connection that claim was made as), `refusals` (every `%{host: uuid, kind: kind}` that was refused with the agent's id, until the agent registers with its own host), `connection_type`, `user`, `agent_version`, `libvirt_status`, `libvirt_error` |
+  | `topology/connections/<agent_id>` | connection: `host_uuid` (nil while libvirt has never worked), `checked_as` (the kinds of connection its claim to that host was checked or allowed as; missing in records of older releases), `refused_uuid` (only while a claim is refused), `refused_as` (the kind of connection that claim was made as), `refusals` (every `%{host: uuid, kind: kind}` that was refused with the agent's id, until the agent registers with its own host), `connection_type`, `user`, `agent_version`, `proto_version` (the svmm-proto release the agent was built with; "" for an agent that does not send it), `supported_commands` (the command event types it carries out), `libvirt_status`, `libvirt_error` |
   | `topology/vms/<agent_id>/<vm_uuid>` | VM definition: name, vCPUs, memory, raw `xml`, `updated_at` |
 
   The EKV instance is started by the application that embeds this one; its name is
@@ -269,6 +269,8 @@ defmodule Svmm.Topology do
           connection_type: previous_type(previous, payload),
           user: Map.get(payload, :user, ""),
           agent_version: Map.get(payload, :agent_version, ""),
+          proto_version: Map.get(payload, :proto_version, ""),
+          supported_commands: Map.get(payload, :supported_commands, []),
           libvirt_status: :unavailable,
           libvirt_error: Map.get(payload, :libvirt_error, "")
         },
@@ -548,6 +550,8 @@ defmodule Svmm.Topology do
       connection_type: previous_type(previous, payload),
       user: Map.get(payload, :user, ""),
       agent_version: Map.get(payload, :agent_version, ""),
+      proto_version: Map.get(payload, :proto_version, ""),
+      supported_commands: Map.get(payload, :supported_commands, []),
       libvirt_status: :unavailable,
       libvirt_error:
         "another agent already has the host #{uuid}: an administrator must allow this one"
@@ -587,6 +591,8 @@ defmodule Svmm.Topology do
       connection_type: Map.get(payload, :connection_type, :system),
       user: Map.get(payload, :user, ""),
       agent_version: Map.get(payload, :agent_version, ""),
+      proto_version: Map.get(payload, :proto_version, ""),
+      supported_commands: Map.get(payload, :supported_commands, []),
       libvirt_status: :ok,
       libvirt_error: ""
     }

@@ -75,10 +75,29 @@ defmodule Svmm.FencingTest do
       {:ok, _} = Fencing.put(host, attrs())
       before = EKV.get(@ekv, "fencing/" <> host).password
 
-      assert {:ok, %{address: "other.example"}} =
-               Fencing.put(host, attrs(%{"address" => "other.example", "password" => ""}))
+      assert {:ok, %{username: "other"}} =
+               Fencing.put(host, attrs(%{"username" => "other", "password" => ""}))
 
       assert EKV.get(@ekv, "fencing/" <> host).password == before
+    end
+
+    test "a new address or kind, or no certificate check, needs the password again", %{host: host} do
+      {:ok, _} = Fencing.put(host, attrs())
+      before = EKV.get(@ekv, "fencing/" <> host)
+
+      for change <- [
+            %{"address" => "other.example"},
+            %{"kind" => "ipmi"},
+            %{"verify_tls" => "false"}
+          ] do
+        assert {:error, %{password: "must be entered again" <> _}} =
+                 Fencing.put(host, attrs(Map.put(change, "password", "")))
+
+        assert EKV.get(@ekv, "fencing/" <> host) == before
+        assert {:ok, _} = Fencing.put(host, attrs(change))
+        assert {:ok, _} = Fencing.put(host, attrs())
+        EKV.put(@ekv, "fencing/" <> host, before)
+      end
     end
 
     test "are validated", %{host: host} do
