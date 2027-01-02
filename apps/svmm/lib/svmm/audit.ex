@@ -55,57 +55,54 @@ defmodule Svmm.Audit do
         Map.put(attrs, :at, now)
       )
 
-    suffix = Map.get(attrs, :suffix, System.unique_integer([:positive]))
-    key = "#{@prefix}#{pad(DateTime.to_unix(now, :microsecond))}-#{suffix}"
+    key =
+      "#{@prefix}#{pad(DateTime.to_unix(now, :microsecond))}-#{System.unique_integer([:positive])}"
 
-    :ok = EKV.put(@ekv, key, Map.delete(entry, :suffix))
+    :ok = EKV.put(@ekv, key, entry)
     if :rand.uniform(200) == 1, do: prune(now)
     :ok
   end
 
   @doc """
-  Records something refused to somebody who is not identified. All of one `group` (a kind of request
-  and where it comes from, such as `{:api, address}`) in the same hour is one entry, from its first time. It is written again at 10, 100,
-  1000... times, with that number in `detail.times`. After about #{@max_groups} groups in an
-  hour, the rest of them share one entry for each kind.
+  Records something refused to somebody who is not identified. Requests are counted for each
+  `group` (a kind of request and where it comes from, such as `{:api, address}`) and hour. Only the
+  1st, 10th, 100th, 1000th... get an entry, with that number in `detail.times`. After
+  #{@max_groups} groups of a kind in an hour, the rest of them are counted together.
   """
   @spec record_anonymous({atom(), term()}, map(), DateTime.t()) :: :ok
   def record_anonymous({_kind, _source} = group, attrs, now \\ DateTime.utc_now()) do
-    {{_hour, group} = key, at} = anonymous_row(group, now)
-    times = :ets.update_counter(__MODULE__, key, 1, {key, 0, at})
+    hour = div(DateTime.to_unix(now), @hour)
+    {_kind, source} = group = admit(hour, group)
+    times = count({hour, group})
 
     if power_of_ten?(times) do
+      attrs = if source == :others, do: several(attrs), else: attrs
       detail = Map.get(attrs, :detail, %{})
-      detail = if times > 1, do: Map.put(detail, :times, "#{times} or more"), else: detail
-
-      attrs
-      |> Map.merge(%{at: at, suffix: "a#{:erlang.phash2(group)}", detail: detail})
-      |> then(&if match?({_, :others}, group), do: Map.put(&1, :remote_ip, "several"), else: &1)
-      |> record()
+      detail = if times > 1, do: Map.put(detail, :times, times), else: detail
+      record(Map.merge(attrs, %{at: now, detail: detail}))
     else
       :ok
     end
   end
 
-  defp anonymous_row({kind, source} = group, now) do
-    hour = div(DateTime.to_unix(now), @hour)
-    key = {hour, group}
+  # One request of many people says nothing about the others.
+  defp several(attrs), do: Map.merge(attrs, %{target: "several", remote_ip: "several"})
 
-    case :ets.lookup(__MODULE__, key) do
-      [{key, _times, at}] ->
-        {key, at}
-
-      [] ->
-        :ets.select_delete(__MODULE__, [{{{:"$1", :_}, :_, :_}, [{:<, :"$1", hour}], [true]}])
-
-        if source != :others and :ets.info(__MODULE__, :size) >= @max_groups do
-          anonymous_row({kind, :others}, now)
-        else
-          :ets.insert_new(__MODULE__, {key, 0, now})
-          {key, :ets.lookup_element(__MODULE__, key, 3, now)}
-        end
+  # A new group takes one of the places of the hour, or is counted with the others.
+  defp admit(hour, {kind, _source} = group) do
+    if :ets.member(__MODULE__, {hour, group}) do
+      group
+    else
+      place = count({hour, {:places, kind}})
+      if place == 1, do: forget_before(hour)
+      if place <= @max_groups, do: group, else: {kind, :others}
     end
   end
+
+  defp count(key), do: :ets.update_counter(__MODULE__, key, 1, {key, 0})
+
+  defp forget_before(hour),
+    do: :ets.select_delete(__MODULE__, [{{{:"$1", :_}, :_}, [{:<, :"$1", hour}], [true]}])
 
   defp power_of_ten?(1), do: true
   defp power_of_ten?(n) when rem(n, 10) == 0, do: power_of_ten?(div(n, 10))
