@@ -82,16 +82,28 @@ defmodule Svmm.Auth.EKVBackendTest do
       assert {:ok, _} = Auth.authenticate(%{"username" => "admin", "password" => "first"})
     end
 
-    test "resets the password when the configured one differs" do
+    test "keeps the stored password when the configured one differs" do
       Application.put_env(:svmm, :admin_password, "first")
       assert :ok = EKVBackend.bootstrap()
 
       Application.put_env(:svmm, :admin_password, "second")
       assert :ok = EKVBackend.bootstrap()
-      assert {:ok, _} = Auth.authenticate(%{"username" => "admin", "password" => "second"})
+      assert {:ok, _} = Auth.authenticate(%{"username" => "admin", "password" => "first"})
 
       assert {:error, :invalid_credentials} =
-               Auth.authenticate(%{"username" => "admin", "password" => "first"})
+               Auth.authenticate(%{"username" => "admin", "password" => "second"})
+    end
+
+    test "a replica refuses to reset the password and prints none" do
+      :ok = EKVBackend.put_user("admin", "kept")
+      Application.put_env(:svmm, :node_role, "replica")
+      on_exit(fn -> Application.delete_env(:svmm, :node_role) end)
+
+      assert ExUnit.CaptureIO.capture_io(fn ->
+               assert_raise RuntimeError, ~r/primary/, &EKVBackend.reset_admin_password/0
+             end) == ""
+
+      assert {:ok, _} = Auth.authenticate(%{"username" => "admin", "password" => "kept"})
     end
 
     test "leaves an unchanged password untouched" do

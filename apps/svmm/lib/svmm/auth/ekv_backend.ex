@@ -8,9 +8,9 @@ defmodule Svmm.Auth.EKVBackend do
   `pbkdf2-sha256$<iterations>$<salt>$<hash>` (base64). The iteration count comes
   from `config :svmm, :password_iterations` (default 210000).
 
-  `bootstrap/0` makes the `admin` user's password follow `SVMM_ADMIN_PASSWORD`
-  on the primary: it creates the user, or resets the password when it differs.
-  Without the variable an existing user is left alone.
+  `bootstrap/0` creates the `admin` user from `SVMM_ADMIN_PASSWORD` on the primary
+  and never changes an existing one. `reset_admin_password/0` gives it a new
+  password when the old one is lost.
   """
   @behaviour Svmm.Auth
 
@@ -135,48 +135,74 @@ defmodule Svmm.Auth.EKVBackend do
   defp apply_attr(_user, _key, _value), do: {:error, :invalid}
 
   @doc """
-  Applies `SVMM_ADMIN_PASSWORD` to the `admin` user.
+  Creates the `admin` user from `SVMM_ADMIN_PASSWORD`.
 
-    * variable set, no `admin`: creates it
-    * variable set, `admin` exists with another password: replaces the password
+    * another user has the admin role: does not bring back a deleted `admin`
+    * variable set, no administrator: creates it
+    * variable set, `admin` exists with another password: ignores it and logs a warning
     * variable set, password already matches: does nothing
     * variable unset, `admin` exists: keeps the stored password
 
-  Without the variable and without a user it fails loudly when
+  Without the variable and without an administrator it fails loudly when
   `config :svmm, require_admin_password: true` (set it in production) and
   otherwise only logs a warning.
-
-  TODO: the variable overriding the stored password is a stopgap until there is a
-  proper password management flow; drop it then, or a changed password would be
-  reset on every start.
   """
   @spec bootstrap() :: :ok
   def bootstrap do
     existing = EKV.get(@ekv, @prefix <> "admin")
 
     case {admin_password(), existing} do
-      {nil, nil} ->
-        if Application.get_env(:svmm, :require_admin_password, false) do
-          raise "SVMM_ADMIN_PASSWORD must be set to create the admin user"
-        else
-          Logger.warning("No admin user and SVMM_ADMIN_PASSWORD is not set: nobody can log in")
-        end
+      {password, nil} ->
+        unless Enum.any?(list_users(), &("admin" in &1.roles)), do: create_first_admin(password)
 
       {nil, _user} ->
         :ok
 
-      {password, nil} ->
-        :ok = put_user("admin", password, ["admin"])
-        Logger.info("Created the admin user")
-
       {password, %{password_hash: hash}} ->
         unless verify(password, hash) do
-          :ok = put_user("admin", password, ["admin"])
-          Logger.info("Reset the admin password from SVMM_ADMIN_PASSWORD")
+          Logger.warning(
+            "SVMM_ADMIN_PASSWORD is ignored: the admin user exists with another password. " <>
+              "To get a new one: sudo svmm-reset-password"
+          )
         end
     end
 
     :ok
+  end
+
+  defp create_first_admin(nil) do
+    if Application.get_env(:svmm, :require_admin_password, false) do
+      raise "SVMM_ADMIN_PASSWORD must be set to create the admin user"
+    else
+      Logger.warning("No admin user and SVMM_ADMIN_PASSWORD is not set: nobody can log in")
+    end
+  end
+
+  defp create_first_admin(password) do
+    :ok = put_user("admin", password, ["admin"])
+    Logger.info("Created the admin user")
+  end
+
+  @doc """
+  Gives `admin` a new random password and the admin role, and prints the password. Creates the
+  user when it is missing. Its API tokens stay. `svmm-reset-password` runs it on the primary.
+
+  Raises, without printing a password, when it cannot be stored.
+  """
+  @spec reset_admin_password() :: :ok
+  def reset_admin_password do
+    # A replica accepts the write locally, even when it never reaches the primary.
+    if Svmm.Config.node_role(Svmm.Config.load()) == :replica,
+      do: raise("The admin password was not changed: this is a replica, run it on the primary")
+
+    password = Base.url_encode64(:crypto.strong_rand_bytes(18))
+
+    case put_user("admin", password, ["admin"]) do
+      :ok -> IO.puts("New password of the admin user: #{password}")
+      {:error, reason} -> raise "The admin password was not changed: #{inspect(reason)}"
+    end
+
+    Svmm.Audit.record(%{actor: "server", action: "user.password", target: "admin"})
   end
 
   defp admin_password do

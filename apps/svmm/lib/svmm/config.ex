@@ -34,7 +34,7 @@ defmodule Svmm.Config do
   @keys [
     {"NODE_NAME", :node_name},
     {"ERLANG_COOKIE", :erlang_cookie},
-    # Password of the admin user (created or reset at boot on a primary). See Svmm.Auth.EKVBackend.
+    # Password of the admin user (only to create it, at the first boot of a primary). See Svmm.Auth.EKVBackend.
     {"SVMM_ADMIN_PASSWORD", :admin_password},
     {"NODE_ROLE", :node_role},
     {"EKV_DATA_DIR", :ekv_data_dir},

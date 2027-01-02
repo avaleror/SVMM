@@ -94,6 +94,7 @@ exec /usr/lib/svmm/bin/svmm "$@"
 WRAP
 chmod 0755 %{buildroot}%{_bindir}/svmm
 install -m 0755 scripts/svmm-promote %{buildroot}%{_bindir}/svmm-promote
+install -m 0755 scripts/svmm-reset-password %{buildroot}%{_bindir}/svmm-reset-password
 install -m 0755 scripts/dev-pki.sh %{buildroot}%{_bindir}/svmm-pki
 install -D -m 0644 packaging/svmm.service %{buildroot}%{_unitdir}/svmm.service
 install -D -m 0644 packaging/svmm.sysusers %{buildroot}%{_sysusersdir}/svmm.conf
@@ -141,6 +142,7 @@ fi
 %doc README.md
 %{_bindir}/svmm
 %{_bindir}/svmm-promote
+%{_bindir}/svmm-reset-password
 %{_bindir}/svmm-pki
 %{_prefix}/lib/svmm
 %{_unitdir}/svmm.service
