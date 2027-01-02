@@ -790,6 +790,22 @@ defmodule SvmmWeb.HostPageLiveTest do
               }} in entries
     end
 
+    test "an address that is not valid is not kept in the audit trail", %{conn: conn} = ctx do
+      setup_host(ctx, :running)
+      {:ok, view, _} = live(conn, ~p"/hosts/#{ctx.host}")
+
+      for address <- ["https://root:s3cret@bmc.example", "root:s3cret"] do
+        view
+        |> form("#fencing-form", %{"fencing" => %{"address" => address, "username" => "root"}})
+        |> render_submit()
+      end
+
+      entries = Enum.filter(Svmm.Audit.list(), &(&1.target == ctx.host))
+      assert [_, _] = entries
+      assert Enum.all?(entries, &(&1.detail["address"] == "(not valid)"))
+      refute inspect(entries) =~ "s3cret"
+    end
+
     test "a controller with several systems needs the one of this host", %{conn: conn} = ctx do
       SvmmWeb.FencingStub.install("On", ["Blade1", "Blade2"])
       setup_host(ctx, :running)

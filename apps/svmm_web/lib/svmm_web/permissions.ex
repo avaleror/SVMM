@@ -116,18 +116,26 @@ defmodule SvmmWeb.Permissions do
   end
 
   @doc "The values of the event parameters that may go in the audit trail."
-  @spec safe_detail(map()) :: map()
-  def safe_detail(params) when is_map(params) do
+  @spec safe_detail(String.t(), map()) :: map()
+  def safe_detail(event, params) when is_map(params) do
     params
     |> Enum.flat_map(fn
       {_key, %{} = nested} -> Map.to_list(nested)
       pair -> [pair]
     end)
     |> Enum.filter(fn {key, value} -> key in @safe_keys and is_binary(value) end)
-    |> Map.new(fn {key, value} -> {key, String.slice(value, 0, 120)} end)
+    |> Map.new(fn
+      # The address of a controller may have a password in it. The event is recorded before its
+      # parameters are checked, so their shape is not known here.
+      {"address", value} when event == "fencing_save" ->
+        {"address", Svmm.Fencing.Address.for_audit(value)}
+
+      {key, value} ->
+        {key, String.slice(value, 0, 120)}
+    end)
   end
 
-  def safe_detail(_params), do: %{}
+  def safe_detail(_event, _params), do: %{}
 
   defp listed?(table, view, event) do
     case Map.get(table, view) do

@@ -1701,6 +1701,21 @@ defmodule SvmmWeb.APITest do
       assert json_response(call(conn, :get, base, secret), 200) == %{"fencing" => nil}
     end
 
+    test "an address that is not valid is not kept in the audit trail", ctx do
+      %{conn: conn, users: u, vm_a: vm} = ctx
+      base = "/api/v1/hosts/#{vm.host}/fencing"
+
+      # Refused for the address, and refused for the role.
+      for {role, status} <- [{"admin", 422}, {"viewer", 403}] do
+        settings = %{"kind" => "redfish", "address" => "https://root:s3cret@bmc.example"}
+        assert call(conn, :put, base, token(u, role), settings).status == status
+      end
+
+      entries = Enum.filter(Svmm.Audit.list(action: "fencing.configure"), &(&1.target == vm.host))
+      assert [%{detail: %{"address" => "(not valid)"}} | _] = entries
+      refute inspect(entries) =~ "s3cret"
+    end
+
     test "only an admin may use it", %{conn: conn, users: u, vm_a: vm} do
       base = "/api/v1/hosts/#{vm.host}/fencing"
 

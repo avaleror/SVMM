@@ -23,6 +23,16 @@ defmodule Svmm.Fencing.Address do
     "#{scheme || "https"}://#{host}#{port && ":#{port}"}"
   end
 
+  @doc """
+  What the audit trail keeps of an address someone typed. One that is not valid may have a
+  password in it (`https://root:secret@bmc`), so its text is not kept.
+  """
+  @spec for_audit(term()) :: String.t()
+  def for_audit(address) do
+    text = if is_binary(address), do: String.trim(address), else: ""
+    if parse(text) == :error, do: "(not valid)", else: text
+  end
+
   defp parse(rest, scheme) do
     with {:ok, host, port} <- split(rest),
          {:ok, port} <- port(port) do
