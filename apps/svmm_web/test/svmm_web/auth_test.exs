@@ -93,9 +93,11 @@ defmodule SvmmWeb.AuthTest do
 
       entries = Svmm.Audit.list(action: "user.login", limit: 1000)
 
-      assert [%{outcome: :denied, detail: %{times: "10 or more"}}] =
+      # The first and the tenth.
+      assert [%{outcome: :denied, detail: %{times: 10}}, %{detail: first}] =
                for(e <- entries, e.target == name, do: e)
 
+      assert first == %{}
       assert Enum.any?(entries, &(&1.target == "(unknown user)"))
       refute inspect(entries) =~ "s3cret"
     end
@@ -115,6 +117,21 @@ defmodule SvmmWeb.AuthTest do
       login = %{"user" => %{"username" => name, "password" => "password123"}}
       conn = post(conn, ~p"/login", login)
       assert conn |> recycle() |> get(~p"/vms") |> redirected_to() == "/login"
+    end
+
+    test "of a login without a key is not valid", %{conn: conn, name: name} do
+      user = Svmm.Auth.get_user(name)
+
+      session = fn key ->
+        conn
+        |> Plug.Test.init_test_session(%{})
+        |> UserAuth.log_in_user(user, key)
+        |> get_session()
+      end
+
+      assert UserAuth.session_user(session.(Svmm.Auth.session_key(name))) == user
+      # The user was created after the key was read, and has one now.
+      assert UserAuth.session_user(session.(nil)) == nil
     end
 
     defp status(conn, session),

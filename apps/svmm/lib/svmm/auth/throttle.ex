@@ -23,15 +23,15 @@ defmodule Svmm.Auth.Throttle do
     # The address goes first: it limits how many user names can be added to the table.
     with :ok <- count(address, @address_free, now),
          {:wait, _} = wait <- count(user_key(address, username), @user_free, now) do
-      give_back(address)
+      give_back(address, now)
       wait
     end
   end
 
   @doc "The attempt was a good login: it does not count."
-  @spec succeeded(term(), String.t()) :: :ok
-  def succeeded(address, username) do
-    give_back(address)
+  @spec succeeded(term(), String.t(), integer()) :: :ok
+  def succeeded(address, username, now \\ now()) do
+    give_back(address, now)
     :ets.delete(@table, user_key(address, username))
     :ok
   end
@@ -41,12 +41,15 @@ defmodule Svmm.Auth.Throttle do
   # What the client sends may be long.
   defp user_key(address, username), do: {address, :crypto.hash(:sha256, username)}
 
-  defp give_back(address) do
-    # Without the row (forgotten meanwhile) there is nothing to give back.
-    if :ets.member(@table, address),
-      do: :ets.update_counter(@table, address, {2, -1, 0, 0}, {address, 1, now()})
-
-    :ok
+  # The wait goes too: the attempt could only start because the one before it was over.
+  defp give_back(address, now) do
+    with [{_key, failed, _until} = row] <- :ets.lookup(@table, address),
+         false <- swap(row, {address, max(failed - 1, 0), now}) do
+      give_back(address, now)
+    else
+      # Done, or forgotten meanwhile.
+      _ -> :ok
+    end
   end
 
   # Replaces the row only when it is still the one it read, and tries again when it is not.
@@ -54,20 +57,19 @@ defmodule Svmm.Auth.Throttle do
     row = List.first(:ets.lookup(@table, key))
 
     case row do
-      {_key, _failed, until} when until > now ->
+      # Under the free ones the time is only when it was counted.
+      {_key, failed, until} when failed >= free and until > now ->
         {:wait, div(until - now + 999, 1000)}
 
       _ ->
         failed = if row && elem(row, 2) + @forget_ms > now, do: elem(row, 1) + 1, else: 1
         new = {key, failed, now + wait_ms(failed - free)}
+        if :rand.uniform(100) == 1, do: forget(now)
         if swap(row, new), do: :ok, else: count(key, free, now)
     end
   end
 
-  defp swap(nil, new) do
-    forget(elem(new, 2))
-    :ets.insert_new(@table, new)
-  end
+  defp swap(nil, new), do: :ets.insert_new(@table, new)
 
   defp swap(old, new),
     do: :ets.select_replace(@table, [{old, [], [{:const, new}]}]) == 1
@@ -75,6 +77,8 @@ defmodule Svmm.Auth.Throttle do
   defp wait_ms(over) when over < 0, do: 0
   defp wait_ms(over), do: 1000 * min(Integer.pow(2, min(over, 10)), @max_wait)
 
-  defp forget(now),
+  @doc false
+  # It reads the whole table, so not at every attempt.
+  def forget(now),
     do: :ets.select_delete(@table, [{{:_, :_, :"$1"}, [{:<, :"$1", now - @forget_ms}], [true]}])
 end

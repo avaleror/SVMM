@@ -92,13 +92,13 @@ defmodule SvmmWeb.UserLive.Index do
              clusters: clusters,
              password: if(password == "", do: nil, else: password)
            }) do
+      SvmmWeb.UserAuth.disconnect(username)
+
       audit(socket, "user.update", username, %{
         role: role,
         clusters: clusters,
         password: if(password != "", do: "changed")
       })
-
-      SvmmWeb.UserAuth.disconnect(username)
 
       {:noreply,
        socket

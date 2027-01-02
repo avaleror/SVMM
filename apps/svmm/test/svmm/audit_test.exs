@@ -54,32 +54,43 @@ defmodule Svmm.AuditTest do
           now
         )
 
-    test "is one entry per group and hour, with how many times" do
+    test "has an entry at 1, 10, 100... times, for each group and hour" do
       now = ~U[2027-01-01 12:00:00.000000Z]
-      for s <- 1..150, do: refuse(:a, DateTime.add(now, s))
+      for s <- 1..150, do: refuse(:a, DateTime.add(now, s), "/#{s}")
       refuse(:b, DateTime.add(now, 200))
       refuse(:a, DateTime.add(now, 3600))
 
-      assert [next_hour, b, a] = Audit.list()
-      assert a.at == DateTime.add(now, 1) and a.detail == %{times: "100 or more"}
+      assert [next_hour, b, a100, a10, a1] = Audit.list()
+
+      # Each one is about its own request.
+      for {entry, n} <- [{a1, 1}, {a10, 10}, {a100, 100}],
+          do: assert(entry.at == DateTime.add(now, n) and entry.target == "/#{n}")
+
+      assert Enum.map([a1, a10, a100], & &1.detail) == [%{}, %{times: 10}, %{times: 100}]
       assert b.detail == %{} and next_hour.detail == %{}
-      refute Map.has_key?(a, :suffix)
     end
 
     test "has a limit of entries in an hour, also with requests at the same time" do
       now = ~U[2027-01-01 12:00:00.000000Z]
 
       1..2_000
-      |> Task.async_stream(&refuse({:ip, &1}, now), max_concurrency: 50)
+      |> Task.async_stream(&refuse({:ip, &1}, now), max_concurrency: 200)
       |> Stream.run()
 
-      entries = Audit.list(limit: 10_000)
-      assert length(entries) in 21..70
-      assert Enum.any?(entries, &(&1.remote_ip == "several" and &1.detail[:times]))
+      # 20 addresses, and the others at 1, 10, 100 and 1000 times.
+      {others, alone} = Enum.split_with(Audit.list(limit: 10_000), &(&1.remote_ip == "several"))
+      assert length(alone) == 20
+      assert Enum.sort(Enum.map(others, & &1.detail[:times])) == [10, 100, 1000, nil]
+      assert Enum.all?(others, &(&1.target == "several"))
 
-      # Another kind does not get lost in that entry.
-      Audit.record_anonymous({:login, :x}, %{action: "user.login"}, now)
-      assert [%{remote_ip: "several"}] = Audit.list(action: "user.login")
+      # Another kind has its own places.
+      Audit.record_anonymous({:login, :x}, %{action: "user.login", remote_ip: "ip"}, now)
+      assert [%{remote_ip: "ip"}] = Audit.list(action: "user.login")
+
+      # The next hour starts again, and the counts of this one are gone.
+      refuse({:ip, 2_000}, DateTime.add(now, 3600))
+      assert [%{remote_ip: "ip", target: "/x"} | _] = Audit.list()
+      assert :ets.info(Audit, :size) == 2
     end
   end
 end

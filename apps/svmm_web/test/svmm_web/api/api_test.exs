@@ -1616,7 +1616,7 @@ defmodule SvmmWeb.APITest do
       assert Enum.all?(only, &(&1["outcome"] == "denied"))
     end
 
-    test "requests without a token are one entry, whatever they ask for", %{conn: conn} do
+    test "requests without a token are counted together, whatever they ask for", %{conn: conn} do
       before = length(Svmm.Audit.list(limit: 10_000))
 
       for n <- 1..30 do
@@ -1629,9 +1629,10 @@ defmodule SvmmWeb.APITest do
         assert call(conn, :post, "/api/v1/users", "svmm_wrong#{n}", %{}).status == 401
       end
 
+      # 60 requests: the first and the tenth.
       assert [entry | _] = entries = Svmm.Audit.list(limit: 10_000)
-      assert length(entries) == before + 1
-      assert %{actor: nil, outcome: :denied, status: 401, detail: %{times: "10 or more"}} = entry
+      assert length(entries) == before + 2
+      assert %{actor: nil, outcome: :denied, status: 401, detail: %{times: 10}} = entry
       assert String.length(entry.target) <= 200
     end
 

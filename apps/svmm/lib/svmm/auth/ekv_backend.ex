@@ -39,7 +39,7 @@ defmodule Svmm.Auth.EKVBackend do
 
       nil ->
         # Same work as a real check, so timing does not reveal which users exist.
-        verify(password, dummy_hash())
+        hash(password)
         invalid()
     end
   end
@@ -70,21 +70,23 @@ defmodule Svmm.Auth.EKVBackend do
   defp key_of(%{session_key: key}), do: key
   defp key_of(%{password_hash: hash}), do: b64(:crypto.hash(:sha256, hash))
 
-  # The user is read again: somebody may have changed them while the hash was made.
+  # The user is read again: somebody may have changed or deleted them while the hash was made.
   defp hash_again(_username, _password, _old, false), do: :ok
 
   defp hash_again(username, password, old, true) do
     new = hash(password)
 
-    case EKV.get(@ekv, @prefix <> username) do
-      %{password_hash: ^old} = user ->
+    alone(username, fn ->
+      with %{password_hash: ^old} = user <- EKV.get(@ekv, @prefix <> username) do
         user = Map.merge(user, %{password_hash: new, session_key: key_of(user)})
         EKV.put(@ekv, @prefix <> username, user)
-
-      _ ->
-        :ok
-    end
+      end
+    end)
   end
+
+  # One change of a user at a time, from its read to its write. Only the primary changes users. (A
+  # conditional write of EKV is no help: after one, the key refuses the plain writes.)
+  defp alone(username, fun), do: :global.trans({{__MODULE__, username}, self()}, fun, [node()])
 
   @doc """
   Creates or replaces a user. The clusters the user may see (`opts[:clusters]`, ids) are kept
@@ -95,16 +97,18 @@ defmodule Svmm.Auth.EKVBackend do
 
   def put_user(username, password, roles, opts)
       when is_binary(username) and is_binary(password) and password != "" and username != "" do
-    existing = EKV.get(@ekv, @prefix <> username)
+    alone(username, fn ->
+      existing = EKV.get(@ekv, @prefix <> username)
 
-    user = %{
-      password_hash: hash(password),
-      roles: roles,
-      clusters: Keyword.get(opts, :clusters, (existing && existing[:clusters]) || []),
-      created_at: (existing && existing.created_at) || DateTime.utc_now()
-    }
+      user = %{
+        password_hash: hash(password),
+        roles: roles,
+        clusters: Keyword.get(opts, :clusters, (existing && existing[:clusters]) || []),
+        created_at: (existing && existing.created_at) || DateTime.utc_now()
+      }
 
-    EKV.put(@ekv, @prefix <> username, user)
+      EKV.put(@ekv, @prefix <> username, user)
+    end)
   end
 
   def put_user(_username, _password, _roles, _opts), do: {:error, :invalid}
@@ -121,7 +125,10 @@ defmodule Svmm.Auth.EKVBackend do
   @doc "Changes a user's `roles`, `clusters` and/or `password`; `nil` or absent leaves it."
   @spec update_user(String.t(), map()) ::
           {:ok, Svmm.Auth.user()} | {:error, :not_found | :invalid}
-  def update_user(username, attrs) when is_binary(username) and is_map(attrs) do
+  def update_user(username, attrs) when is_binary(username) and is_map(attrs),
+    do: alone(username, fn -> change_user(username, attrs) end)
+
+  defp change_user(username, attrs) do
     case EKV.get(@ekv, @prefix <> username) do
       nil ->
         {:error, :not_found}
@@ -138,7 +145,8 @@ defmodule Svmm.Auth.EKVBackend do
 
   @doc "Deletes a user."
   @spec delete_user(String.t()) :: :ok
-  def delete_user(username) when is_binary(username), do: EKV.delete(@ekv, @prefix <> username)
+  def delete_user(username) when is_binary(username),
+    do: alone(username, fn -> EKV.delete(@ekv, @prefix <> username) end)
 
   @roles ["viewer", "power_user", "admin"]
 
@@ -256,16 +264,4 @@ defmodule Svmm.Auth.EKVBackend do
 
   defp derive(password, salt, n), do: :crypto.pbkdf2_hmac(:sha256, password, salt, n, @key_length)
   defp b64(bin), do: Base.encode64(bin, padding: false)
-
-  defp dummy_hash do
-    case :persistent_term.get({__MODULE__, :dummy}, nil) do
-      nil ->
-        h = hash("dummy-password")
-        :persistent_term.put({__MODULE__, :dummy}, h)
-        h
-
-      h ->
-        h
-    end
-  end
 end

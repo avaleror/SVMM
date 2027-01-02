@@ -35,6 +35,22 @@ defmodule Svmm.Auth.UserManagementTest do
     assert {:error, :not_found} = Auth.update_user("nobody-#{name}", %{roles: ["viewer"]})
   end
 
+  test "changes of one user at the same time do not undo each other", %{name: name} do
+    :ok = EKVBackend.put_user(name, "pw-one", ["viewer"])
+
+    for n <- 1..50 do
+      role = Enum.at(["viewer", "power_user"], rem(n, 2))
+
+      [%{roles: [role]}, %{clusters: ["c#{n}"]}, %{password: "pw-#{n}"}]
+      |> Enum.map(&Task.async(fn -> {:ok, _} = Auth.update_user(name, &1) end))
+      |> Task.await_many()
+
+      cluster = "c#{n}"
+      assert %{roles: [^role], clusters: [^cluster]} = Auth.get_user(name)
+      assert {:ok, _} = Auth.authenticate(%{"username" => name, "password" => "pw-#{n}"})
+    end
+  end
+
   test "list_users and delete_user, which also revokes the tokens", %{name: name} do
     :ok = EKVBackend.put_user(name, "pw-one", ["viewer"])
     {:ok, secret, _} = Tokens.create(name, %{name: "t"})

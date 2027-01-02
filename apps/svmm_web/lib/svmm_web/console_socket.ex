@@ -28,22 +28,23 @@ defmodule SvmmWeb.ConsoleSocket do
 
     with %{} = user <- SvmmWeb.UserAuth.session_user(session),
          id when is_binary(id) and id != "" <- params["session"] do
-      {:ok, %{owner: user.username, session_id: id}}
+      {:ok, %{user: user, login: session, session_id: id}}
     else
       _ -> {:error, :unauthorized}
     end
   end
 
   @impl true
-  def init(%{owner: owner, session_id: id} = state) do
-    :ok = SvmmWeb.Endpoint.subscribe(SvmmWeb.UserAuth.topic(owner))
+  def init(%{user: user, login: login, session_id: id} = state) do
+    :ok = SvmmWeb.Endpoint.subscribe(SvmmWeb.UserAuth.topic(user.username))
 
-    case Console.attach_browser(id, owner, self()) do
-      {:ok, _session} ->
-        {:ok, Map.put(state, :attached?, true)}
-
+    # The user is read again, because nobody told this socket of a change before it subscribed.
+    with ^user <- SvmmWeb.UserAuth.session_user(login),
+         {:ok, _session} <- Console.attach_browser(id, user.username, self()) do
+      {:ok, Map.put(state, :attached?, true)}
+    else
       # Close right after the upgrade: the socket cannot refuse from init.
-      {:error, _reason} ->
+      _ ->
         send(self(), :refused)
         {:ok, Map.put(state, :attached?, false)}
     end

@@ -53,6 +53,20 @@ defmodule Svmm.Auth.ThrottleTest do
     assert {:wait, 1} = Throttle.attempt(@a, "user21", 0)
   end
 
+  test "a good login takes back the wait of the address too" do
+    for n <- 1..19, do: assert(Throttle.attempt(@a, "user#{n}", 0) == :ok)
+    assert Throttle.attempt(@a, "good", 0) == :ok
+    assert {:wait, 1} = Throttle.attempt(@a, "other", 0)
+    Throttle.succeeded(@a, "good", 0)
+    assert Throttle.attempt(@a, "other", 0) == :ok
+    assert {:wait, 1} = Throttle.attempt(@a, "another", 0)
+  end
+
+  test "an attempt that started a moment before another does not wait" do
+    assert Throttle.attempt(@a, "admin", 10) == :ok
+    assert Throttle.attempt(@a, "admin", 0) == :ok
+  end
+
   test "attempts at the same time do not get more tries" do
     for round <- 1..200 do
       # They all wait for the same message, to start together.
@@ -75,8 +89,10 @@ defmodule Svmm.Auth.ThrottleTest do
 
   test "an old count is forgotten, and leaves the table" do
     for _ <- 1..5, do: Throttle.attempt(@a, "admin", 0)
-    assert Throttle.attempt(@b, "x", 3_700_000) == :ok
-    assert :ets.lookup(Throttle, @a) == []
+    Throttle.forget(3_500_000)
+    assert [_] = :ets.lookup(Throttle, @a)
+    Throttle.forget(3_700_000)
+    assert :ets.tab2list(Throttle) == []
     for _ <- 1..5, do: assert(Throttle.attempt(@a, "admin", 3_700_000) == :ok)
   end
 end
