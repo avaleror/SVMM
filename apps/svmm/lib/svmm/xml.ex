@@ -132,7 +132,7 @@ defmodule Svmm.Xml do
   # A document that declares another encoding is refused: libvirt would follow it, and read other
   # names and paths than the ones checked here. The values are short, so the parser is quick too.
   defp utf8_declaration?(xml) do
-    not Regex.match?(~r/\A\s*\x{FEFF}?\s*<\?xml\s/u, xml) or
+    not Regex.match?(~r/\A[\s\x{FEFF}]*+<\?xml\s/u, xml) or
       Regex.match?(
         ~r/\A\x{FEFF}?<\?xml\s+version\s*=\s*["']1\.[01]["'](\s+encoding\s*=\s*["']utf-8["'])?(\s+standalone\s*=\s*["'](yes|no)["'])?\s*\?>/iu,
         xml

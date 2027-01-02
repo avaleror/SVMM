@@ -42,6 +42,9 @@ defmodule Svmm.XmlLimitsContractTest do
      quote(do: "<?xml version='" <> fill("&amp;") <> "'?><d/>")},
     {"references in the encoding of the XML declaration",
      quote(do: "\uFEFF<?xml version='1.0' encoding='" <> fill("&lt;") <> "'?><d/>")},
+    {"nothing but spaces", quote(do: fill(" "))},
+    {"very many spaces in the XML declaration",
+     quote(do: "<?xml version='1.0'" <> fill(" ") <> "encoding='latin1'?><d/>")},
     {"many namespaces and many elements",
      quote do
        "<d " <>
